@@ -1,64 +1,221 @@
 // mocks/horarios.ts
 import { Horario } from '../types/types';
 
-// export const HORARIOS_MOCK: Horario[] = [
-//   { id: 'h1', materiaId: '1', diaSemana: 1, horaInicio: '19:00', horaFim: '20:40', sala: '505' },
-//   { id: 'h2', materiaId: '1', diaSemana: 3, horaInicio: '19:00', horaFim: '20:40', sala: '505' },
-//   { id: 'h3', materiaId: '2', diaSemana: 2, horaInicio: '19:00', horaFim: '20:40', sala: '302' },
-//   { id: 'h4', materiaId: '2', diaSemana: 2, horaInicio: '19:00', horaFim: '20:40', sala: '302' },
-//   { id: 'h5', materiaId: '2', diaSemana: 2, horaInicio: '19:00', horaFim: '20:40', sala: '302' },
-//   { id: 'h6', materiaId: '2', diaSemana: 2, horaInicio: '19:00', horaFim: '20:40', sala: '302' },
-//   { id: 'h7', materiaId: '2', diaSemana: 2, horaInicio: '19:00', horaFim: '20:40', sala: '302' },
-//   { id: 'h8', materiaId: '2', diaSemana: 2, horaInicio: '19:00', horaFim: '20:40', sala: '302' },
-//   { id: 'h9', materiaId: '2', diaSemana: 2, horaInicio: '19:00', horaFim: '20:40', sala: '302' },
-//   { id: 'h10', materiaId: '2', diaSemana: 2, horaInicio: '19:00', horaFim: '20:40', sala: '302' },
-//   { id: 'h11', materiaId: '2', diaSemana: 2, horaInicio: '19:00', horaFim: '20:40', sala: '302' },
-//   { id: 'h12', materiaId: '2', diaSemana: 2, horaInicio: '19:00', horaFim: '20:40', sala: '302' },
-// ];
-
-// Mica
 export const HORARIOS_MOCK: Horario[] = [
+  // Segunda-feira
   {
     id: 'h1',
-    materiaId: '1', // Tecnologias Digitais de Informação e Comunicação na Educação
-    diaSemana: 1, // Segunda
+    materiaId: '1',
+    diaSemana: 1,
     horaInicio: '19:00',
-    horaFim: '22:00',
-    sala: '00',
+    horaFim: '19:50',
+    sala: '101',
   },
   {
     id: 'h2',
-    materiaId: '2', // História da Educação II
-    diaSemana: 2, // Terça
-    horaInicio: '19:00',
-    horaFim: '22:00',
-    sala: '00',
+    materiaId: '2',
+    diaSemana: 1,
+    horaInicio: '19:50',
+    horaFim: '20:40',
+    sala: '101',
   },
   {
     id: 'h3',
-    materiaId: '3', // Sociologia da Educação II
-    diaSemana: 3, // Quarta
-    horaInicio: '19:00',
-    horaFim: '22:00',
-    sala: '00',
+    materiaId: '2',
+    diaSemana: 1,
+    horaInicio: '20:50',
+    horaFim: '21:40',
+    sala: '101',
   },
   {
     id: 'h4',
-    materiaId: '4', // Filosofia da Educação II
-    diaSemana: 4, // Quinta
-    horaInicio: '19:00',
-    horaFim: '22:00',
-    sala: '00',
+    materiaId: '3',
+    diaSemana: 1,
+    horaInicio: '21:40',
+    horaFim: '22:30',
+    sala: '101',
   },
+
+  // Terça-feira
   {
     id: 'h5',
-    materiaId: '5', // Psicologia do Desenvolvimento I
-    diaSemana: 5, // Sexta
+    materiaId: '2',
+    diaSemana: 2,
     horaInicio: '19:00',
-    horaFim: '22:00',
-    sala: '00',
+    horaFim: '19:50',
+    sala: '203',
+  },
+  {
+    id: 'h6',
+    materiaId: '2',
+    diaSemana: 2,
+    horaInicio: '19:50',
+    horaFim: '20:40',
+    sala: '203',
+  },
+  {
+    id: 'h7',
+    materiaId: '2',
+    diaSemana: 2,
+    horaInicio: '20:50',
+    horaFim: '21:40',
+    sala: '203',
+  },
+  {
+    id: 'h8',
+    materiaId: '2',
+    diaSemana: 2,
+    horaInicio: '21:40',
+    horaFim: '22:30',
+    sala: '203',
+  },
+
+  // Quarta-feira
+  {
+    id: 'h9',
+    materiaId: '3',
+    diaSemana: 3,
+    horaInicio: '19:00',
+    horaFim: '19:50',
+    sala: '305',
+  },
+  {
+    id: 'h10',
+    materiaId: '3',
+    diaSemana: 3,
+    horaInicio: '19:50',
+    horaFim: '20:40',
+    sala: '305',
+  },
+  {
+    id: 'h11',
+    materiaId: '3',
+    diaSemana: 3,
+    horaInicio: '20:50',
+    horaFim: '21:40',
+    sala: '305',
+  },
+  {
+    id: 'h12',
+    materiaId: '3',
+    diaSemana: 3,
+    horaInicio: '21:40',
+    horaFim: '22:30',
+    sala: '305',
+  },
+
+  // Quinta-feira
+  {
+    id: 'h13',
+    materiaId: '4',
+    diaSemana: 4,
+    horaInicio: '19:00',
+    horaFim: '19:50',
+    sala: '207',
+  },
+  {
+    id: 'h14',
+    materiaId: '4',
+    diaSemana: 4,
+    horaInicio: '19:50',
+    horaFim: '20:40',
+    sala: '207',
+  },
+  {
+    id: 'h15',
+    materiaId: '4',
+    diaSemana: 4,
+    horaInicio: '20:50',
+    horaFim: '21:40',
+    sala: '207',
+  },
+  {
+    id: 'h16',
+    materiaId: '4',
+    diaSemana: 4,
+    horaInicio: '21:40',
+    horaFim: '22:30',
+    sala: '207',
+  },
+
+  // Sexta-feira
+  {
+    id: 'h17',
+    materiaId: '5',
+    diaSemana: 5,
+    horaInicio: '19:00',
+    horaFim: '19:50',
+    sala: '112',
+  },
+  {
+    id: 'h18',
+    materiaId: '5',
+    diaSemana: 5,
+    horaInicio: '19:50',
+    horaFim: '20:40',
+    sala: '112',
+  },
+  {
+    id: 'h19',
+    materiaId: '5',
+    diaSemana: 5,
+    horaInicio: '20:50',
+    horaFim: '21:40',
+    sala: '112',
+  },
+  {
+    id: 'h20',
+    materiaId: '5',
+    diaSemana: 5,
+    horaInicio: '21:40',
+    horaFim: '22:30',
+    sala: '112',
   },
 ];
+
+// // Mica
+// export const HORARIOS_MOCK: Horario[] = [
+//   {
+//     id: 'h1',
+//     materiaId: '1', // Tecnologias Digitais de Informação e Comunicação na Educação
+//     diaSemana: 1, // Segunda
+//     horaInicio: '19:00',
+//     horaFim: '22:00',
+//     sala: '00',
+//   },
+//   {
+//     id: 'h2',
+//     materiaId: '2', // História da Educação II
+//     diaSemana: 2, // Terça
+//     horaInicio: '19:00',
+//     horaFim: '22:00',
+//     sala: '00',
+//   },
+//   {
+//     id: 'h3',
+//     materiaId: '3', // Sociologia da Educação II
+//     diaSemana: 3, // Quarta
+//     horaInicio: '19:00',
+//     horaFim: '22:00',
+//     sala: '00',
+//   },
+//   {
+//     id: 'h4',
+//     materiaId: '4', // Filosofia da Educação II
+//     diaSemana: 4, // Quinta
+//     horaInicio: '19:00',
+//     horaFim: '22:00',
+//     sala: '00',
+//   },
+//   {
+//     id: 'h5',
+//     materiaId: '5', // Psicologia do Desenvolvimento I
+//     diaSemana: 5, // Sexta
+//     horaInicio: '19:00',
+//     horaFim: '22:00',
+//     sala: '00',
+//   },
+// ];
 
 
 //Lucas

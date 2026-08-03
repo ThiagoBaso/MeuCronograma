@@ -52,7 +52,7 @@ export default function Index() {
                 ItemSeparatorComponent={() => <View style={styles.separator} />}
                 renderItem={({ item }) => (
                   <Pressable onPress={() => router.push(`/notes/${item.materiaId}`)}>
-                    <Class_card showTask={true} materia={item.materiaNome} horario={item.horaInicio} horarioF={item.horaFim} sala={item.sala } cor={item.cor} prof={item.prof}/>
+                    <Class_card showTask={item.materiaId==='3'} materia={item.materiaNome} horario={item.horaInicio} horarioF={item.horaFim} sala={item.sala } cor={item.cor} prof={item.prof}/>
                   </Pressable>  
                 )}
             />

@@ -55,8 +55,6 @@ const updateBlock = (id: string, content: string) => {
   );
 };
 
-
-
   const addBlock = (afterId: string, content: string) => {
     const newBlock: Block = {
       id: uuidv4(),
