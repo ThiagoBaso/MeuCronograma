@@ -14,13 +14,13 @@ export default function AulaDetailScreen() {
   const pendingFocusId = useRef<string | null>(null);
 
   const SLASH_COMMANDS: Record<string, BlockType> = {
-  '/h1': 'heading1',
-  '/h2': 'heading2',
-  '/txt': 'text',
-  '/todo': 'todo',
-  '/quote': 'quote',
-  '/code': 'code',
-};
+    '/h1': 'heading1',
+    '/h2': 'heading2',
+    '/txt': 'text',
+    '/todo': 'todo',
+    '/quote': 'quote',
+    '/code': 'code',
+  };
 
   useEffect(() => {
     if (!pendingFocusId.current) {
@@ -35,34 +35,40 @@ export default function AulaDetailScreen() {
     });
   }, [blocks]);
 
-const updateBlock = (id: string, content: string) => {
-  const comandoDetectado = Object.keys(SLASH_COMMANDS).find((cmd) =>
-    content.startsWith(cmd + ' ') || content === cmd
-  );
+  const updateBlock = (id: string, content: string) => {
+    const comandoDetectado = Object.keys(SLASH_COMMANDS).find((cmd) =>
+      content.startsWith(cmd + ' ') || content === cmd
+    );
 
-  setBlocks((prev) =>
-    prev.map((block) => {
-      if (block.id !== id) return block;
+    setBlocks((prev) =>
+      prev.map((block) => {
+        if (block.id !== id) return block;
 
-      if (comandoDetectado) {
-        const novoTipo = SLASH_COMMANDS[comandoDetectado];
-        const conteudoLimpo = content.slice(comandoDetectado.length).trimStart();
-        return { ...block, content: conteudoLimpo, type: novoTipo };
-      }
+        if (comandoDetectado) {
+          const novoTipo = SLASH_COMMANDS[comandoDetectado];
+          const conteudoLimpo = content.slice(comandoDetectado.length).trimStart();
+          return { ...block, content: conteudoLimpo, type: novoTipo };
+        }
 
-      return { ...block, content };
-    })
-  );
-};
+        return { ...block, content };
+      })
+    );
 
-  const addBlock = (afterId: string, content: string) => {
+    if (comandoDetectado == '/code') {
+      addBlock(id, "", false)
+    }
+  };
+
+  const addBlock = (afterId: string, content: string, focus: boolean) => {
     const newBlock: Block = {
       id: uuidv4(),
       type: 'text',
       content: content,
     };
 
-    pendingFocusId.current = newBlock.id;
+    if (focus) {
+      pendingFocusId.current = newBlock.id;
+    }
 
     setBlocks((prev) => {
       const index = prev.findIndex((b) => b.id === afterId);

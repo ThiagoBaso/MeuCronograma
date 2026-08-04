@@ -5,7 +5,7 @@ import { Block } from '../../types/block';
 type Props = {
     block: Block;
     onChange: (id: string, text: string) => void;
-    addBlock: (id: string, content: string) => void;
+    addBlock: (id: string, content: string, focus:boolean) => void;
     removeBlock: (id: string) => void;
 };
 
@@ -45,7 +45,7 @@ function TextBlockInner(
                     return;
                 }
 
-                if (text.includes('\n')) { // se press enter
+                if (text.includes('\n') && block.type != 'code') { // se press enter
                     const index = text.indexOf('\n');
 
                     if (index !== -1) { // se tem enter 
@@ -55,7 +55,7 @@ function TextBlockInner(
                         // muda bloco para oq tem antes do \n
                         onChange(block.id, before);
                         // add new bloco com oque tinha depois do \n
-                        addBlock(block.id, after);
+                        addBlock(block.id, after, true);
                         return;
                     }
                 }

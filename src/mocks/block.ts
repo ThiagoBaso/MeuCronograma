@@ -6,7 +6,7 @@ export const mockBlocks: Block[] = [
   {
     id: "1",
     type: "heading1",
-    content: "Projeto Notion Clone",
+    content: "Anotações da Aula",
   },
   {
     id: "2",
@@ -19,37 +19,6 @@ export const mockBlocks: Block[] = [
     type: "heading2",
     content: "Objetivos",
   },
-//   {
-//     id: "4",
-//     type: "todo",
-//     content: "Criar renderização dos blocos",
-//     checked: true,
-//   },
-//   {
-//     id: "5",
-//     type: "todo",
-//     content: "Adicionar criação de novos blocos",
-//     checked: false,
-//   },
-//   {
-//     id: "6",
-//     type: "quote",
-//     content:
-//       "A simplicidade é o último grau de sofisticação.",
-//   },
-//   {
-//     id: "7",
-//     type: "code",
-//     language: "typescript",
-//     content: `const hello = () => {
-//   console.log("Olá mundo");
-// };`,
-//   },
-//   {
-//     id: "8",
-//     type: "divider",
-//     content: "",
-//   },
   {
     id: "9",
     type: "text",
