@@ -1,5 +1,5 @@
 // utils/getAulasDoDia.ts
-import { Horario, Materia } from '../types/types';
+import { Horario, Materia } from '../types/aulas';
 
 export interface AulaDoDia {
   horarioId: string;

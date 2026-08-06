@@ -1,32 +1,38 @@
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import Checkbox from 'expo-checkbox';
-import { useState } from 'react';
 import { StyleSheet, Text, View } from "react-native";
+import { Task } from '../types/task';
 
-export default function Class_card() {
+interface TaskCardProps {
+    task: Task;
+}
 
-    const [isChecked, setChecked] = useState(false);
+export default function Class_card({ task }: TaskCardProps) {
+
+    //const [isChecked, setChecked] = useState(false);
 
     return (
         <View style={styles.container}>
             <Text style={{ fontSize: 18, fontWeight: 500 }}>
-                Engenharia de Sof.
+                {task.titulo}
             </Text>
             <Text style={{ fontSize: 16 }}>
-                Projeto MeuCronograma
+                {task.descricao}
             </Text>
             <View style={{ flexDirection: 'row', gap: 5, alignItems: 'center' }}>
                 <FontAwesome size={14} name="calendar-o" color='#99BDFF' />
                 <Text style={{ fontSize: 14 }}>
-                    Hoje 13/02/26
+                    {task.dataEntrega}
                 </Text>
             </View>
 
             <Checkbox
                 style={styles.checkbox}
-                value={isChecked}
-                onValueChange={setChecked}
-                color={isChecked ? '#1C6EA4' : undefined}
+                value={task.concluida}
+                onValueChange={(value) => {
+                    // Handle checkbox change if needed
+                }}
+                color={task.concluida ? '#1C6EA4' : undefined}
             />
 
         </View>

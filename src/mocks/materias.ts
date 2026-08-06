@@ -1,5 +1,5 @@
 // mocks/materias.ts
-import { Materia } from '../types/types';
+import { Materia } from '../types/aulas';
 
 // export const MATERIAS_MOCK: Materia[] = [
 //   { id: '1', nome: 'Engenharia de Software', professor: 'Prof. Carlos', cor: '#1E4C9A' },

@@ -1,5 +1,5 @@
 // mocks/horarios.ts
-import { Horario } from '../types/types';
+import { Horario } from '../types/aulas';
 
 export const HORARIOS_MOCK: Horario[] = [
   // Segunda-feira

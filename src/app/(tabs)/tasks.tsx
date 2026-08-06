@@ -1,23 +1,14 @@
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import { FlatList, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import Task_card from '../../components/Task_card';
+import { TASKS_MOCK } from '../../mocks/tasks';
+import { Task } from '../../types/task';
 
-const DATA = [
-  { id: '1', title: 'First Item' },
-  { id: '2', title: 'Second Item' },
-  { id: '3', title: 'Third Item' },
-  { id: '4', title: 'First Item' },
-  { id: '5', title: 'Second Item' },
-  { id: '6', title: 'Third Item' },
-  { id: '7', title: 'First Item' },
-  { id: '8', title: 'Second Item' },
-  { id: '9', title: 'Third Item' },
-];
 
 export default function Index() {
 
-    const renderItem = ({ item }: { item: { title: string } }) => (
-        <Task_card/>
+    const renderItem = ({ item }: { item: Task }) => (
+        <Task_card task={item}/>
     );
 
     return (
@@ -28,7 +19,7 @@ export default function Index() {
                         Status Geral
                     </Text>
                     <Text style={{ fontSize: 16, color: '#1A4B8C' }}>
-                        6 atividades pendentes
+                        {TASKS_MOCK.filter(t => !t.concluida).length} atividades pendentes
                     </Text>
                 </View>
                 <View style={styles.icom}>
@@ -38,7 +29,7 @@ export default function Index() {
 
             <FlatList
                 showsVerticalScrollIndicator={false}
-                data={DATA}
+                data={TASKS_MOCK}
                 renderItem={renderItem}
                 keyExtractor={(item) => item.id}
                 style={styles.task_list}
