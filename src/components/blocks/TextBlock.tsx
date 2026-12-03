@@ -11,7 +11,7 @@ type Props = {
 
 function TextBlockInner(
     { block, onChange, addBlock, removeBlock }: Props,
-    ref: React.ForwardedRef<TextInput>
+    ref: React.ForwardedRef<React.ElementRef<typeof TextInput>>
 ) {
     const estiloDoBloco = styles[block.type as keyof typeof styles] || styles.text;
 
@@ -65,7 +65,7 @@ function TextBlockInner(
     );
 }
 
-export default forwardRef<TextInput, Props>(TextBlockInner);
+export default forwardRef<React.ElementRef<typeof TextInput>, Props>(TextBlockInner);
 
 const styles = StyleSheet.create({
     heading1: {

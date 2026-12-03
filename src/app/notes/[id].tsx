@@ -10,7 +10,7 @@ import { Block, BlockType } from '../../types/block';
 export default function AulaDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const [blocks, setBlocks] = useState(mockBlocks);
-  const inputRefs = useRef<Record<string, TextInput | null>>({});
+  const inputRefs = useRef<Record<string, React.ElementRef<typeof TextInput> | null>>({});
   const pendingFocusId = useRef<string | null>(null);
 
   const SLASH_COMMANDS: Record<string, BlockType> = {

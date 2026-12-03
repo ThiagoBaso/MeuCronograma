@@ -1,153 +1,30 @@
-# 📅 MeuCronograma
+# MeuCronograma
 
-> An all-in-one student productivity app built with React Native and Expo.
+Aplicativo de rotina acadêmica feito com Expo e React Native. O MVP funciona offline no Android e sincroniza com Supabase quando a pessoa entra numa conta e há conexão.
 
-MeuCronograma is a mobile application designed to help students organize their academic life in a single place. Instead of switching between calendar apps, note-taking apps, and task managers, users can manage their entire study routine from one intuitive interface.
+## Fluxos do MVP
 
-The project combines **class scheduling**, **task management**, and **rich note-taking** into a clean, modern, and offline-friendly experience.
+- Cadastro e edição de disciplinas, professor, cor e vários horários semanais.
+- Agenda diária com navegação entre datas.
+- Cadastro, edição, conclusão, reabertura, exclusão e filtro de atividades.
+- Uso como visitante sem conexão; os dados permanecem no aparelho.
+- Conta por e-mail e senha, confirmação por e-mail, recuperação de senha e sincronização automática.
+- Ao entrar numa conta, os dados do visitante são preservados junto aos dados já existentes. A sincronização escolhe a edição com `updated_at` mais recente; a nuvem vence empates.
 
-> **Status:** 🚧 Under active development
+Notas, importação do portal da instituição, login Google, web, iOS e pagamentos não fazem parte do MVP.
 
----
+## Configuração local
 
-## ✨ Features
+1. Instale as dependências com `npm install`.
+2. Crie um projeto Supabase e aplique `supabase/migrations/202611300001_initial_schema.sql` pelo SQL Editor.
+3. Copie `.env.example` para `.env` e configure `EXPO_PUBLIC_SUPABASE_URL` e `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
+4. No Supabase Auth, habilite cadastro por e-mail, confirmação de e-mail e recuperação de senha. Adicione `meucronograma://auth/callback` à lista de URLs de redirecionamento.
+5. Inicie com `npm run android` ou `npm start`.
 
-### 📚 Class Schedule
+Sem variáveis Supabase, o app continua disponível em modo visitante; login e sincronização ficam desabilitados. Nunca coloque uma chave `service_role` no app. Para envio de e-mails em produção, configure um provedor SMTP próprio no Supabase.
 
-* Weekly class timetable
-* Color-coded subjects
-* Classroom and professor information
-* Daily overview of upcoming classes
+## Desenvolvimento e validação
 
-### ✅ Task Management
-
-* Create and organize academic tasks
-* Mark tasks as completed
-* Associate tasks with specific subjects
-* Daily task visualization
-* Planned notification support
-
-### 📝 Rich Notes
-
-* Block-based editor inspired by Notion
-* Multiple content block types
-* Fast editing experience
-* Designed for lecture notes and study material
-
-### 🎨 Modern UI
-
-* Clean and minimal design
-* Smooth animations
-* Responsive layouts
-* Built with React Native components
-
----
-
-## 🛠 Tech Stack
-
-* **React Native**
-* **Expo**
-* **TypeScript**
-* **React Navigation**
-* **Expo Router**
-* **React Native Reanimated**
-* **Expo SQLite** *(planned)*
-* **Expo Notifications** *(planned)*
-
----
-
-## 📱 Screens
-
-> Screenshots will be added as development progresses.
-
-| Home        | Notes       | Tasks       |
-| ----------- | ----------- | ----------- |
-| Coming Soon | Coming Soon | Coming Soon |
-
----
-
-## 🚀 Roadmap
-
-* [x] Project setup
-* [x] Subject management
-* [x] Weekly schedule
-* [x] Daily classes
-* [x] Task list
-* [x] Rich note editor
-* [ ] Local database
-* [ ] Notifications
-* [ ] Home screen widgets
-* [ ] Cloud synchronization
-* [ ] Backup & Restore
-* [ ] Search functionality
-* [ ] Calendar integration
-* [ ] Material Design improvements
-
----
-
-## 💡 Motivation
-
-As a university student, I found myself constantly switching between different applications just to manage my studies.
-
-I wanted a single application that could answer questions like:
-
-* *What classes do I have today?*
-* *What assignments are due?*
-* *Where are my notes for this subject?*
-
-MeuCronograma was created to solve this problem by bringing everything together into one focused experience.
-
----
-
-## 🏗 Project Structure
-
-```
-src/
-├── components/
-├── screens/
-├── navigation/
-├── hooks/
-├── services/
-├── database/
-├── utils/
-├── types/
-└── assets/
-```
-
----
-
-## 🎯 Future Vision
-
-MeuCronograma aims to become a complete academic companion, featuring:
-
-* Smart reminders
-* AI-powered study assistant
-* Attendance tracking
-* Grade management
-* Assignment planner
-* Study statistics
-* Cross-device synchronization
-
----
-
-## 🤝 Contributing
-
-Contributions, ideas, and feedback are always welcome.
-
-Feel free to open an issue or submit a pull request.
-
----
-
-## 📄 License
-
-This project is licensed under the MIT License.
-
----
-
-## 👨‍💻 Author
-
-**Thiago Baso**
-
-Software Developer passionate about building practical applications that solve real-world problems.
-
-GitHub: https://github.com/ThiagoBaso
+- `npm run typecheck` verifica os tipos TypeScript.
+- `npm test` executa os testes unitários de regras de data e resolução de conflitos.
+- O banco local usa migrações versionadas por `PRAGMA user_version`. Registros de demonstração não são inseridos automaticamente.

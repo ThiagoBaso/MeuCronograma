@@ -1,20 +1,19 @@
 import { Stack } from 'expo-router';
+import { SQLiteProvider } from 'expo-sqlite';
+import { DATABASE_NAME, migrateDatabase } from '@/data/database';
+import { AuthProvider } from '@/features/auth/AuthProvider';
 
 export default function Layout() {
   return (
-    <Stack>
-      <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-      <Stack.Screen
-        name="notes/[id]"
-        options={{
-          title: "Anotaçoes",
-          headerShown: true,
-          headerStyle: {
-            backgroundColor: '#1A4B8C',
-          },
-          headerTintColor: '#ffffff',
-        }}
-      />
-    </Stack>
+    <SQLiteProvider databaseName={DATABASE_NAME} onInit={migrateDatabase}>
+      <AuthProvider>
+        <Stack screenOptions={{ headerStyle: { backgroundColor: '#1A4B8C' }, headerTintColor: '#fff' }}>
+          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+          <Stack.Screen name="auth" options={{ title: 'Conta', presentation: 'modal' }} />
+          <Stack.Screen name="auth/callback" options={{ headerShown: false }} />
+          <Stack.Screen name="notes/[id]" options={{ title: 'Anotações' }} />
+        </Stack>
+      </AuthProvider>
+    </SQLiteProvider>
   );
 }

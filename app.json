@@ -34,7 +34,9 @@
           "backgroundColor": "#ffffff"
         }
       ],
-      ["@react-native-vector-icons/fontawesome"]
+      ["@react-native-vector-icons/fontawesome"],
+      "expo-sqlite",
+      "expo-secure-store"
     ],
     "experiments": {
       "typedRoutes": true
