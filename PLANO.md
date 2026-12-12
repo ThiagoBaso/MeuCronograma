@@ -1,0 +1,112 @@
+# Plano do MeuCronograma
+
+**Atualizado em:** 09/12/2026  
+**Status:** três etapas da ampliação implementadas; aguardando validação visual no aparelho e integração com Supabase real.
+
+## Objetivo
+
+Construir o MeuCronograma como um organizador pessoal simples de usar, confiável sem internet e preparado para evoluir para produção e monetização. O produto deve servir para estudos e para a rotina do dia a dia. A prioridade continua sendo definir e fazer o núcleo funcionar bem antes de ampliar a implementação.
+
+## Direção ampliada em definição
+
+- Além de estudos e matérias, o app deve comportar tarefas pessoais do cotidiano.
+- O usuário confirmou que quer contemplar tarefas pontuais e recorrentes.
+- Para cada rotina recorrente, a pessoa poderá escolher o que fazer com uma ocorrência não concluída: mantê-la pendente/atrasada ou marcá-la como não concluída e seguir para a próxima ocorrência.
+- Cada data prevista deve ter uma ocorrência própria com estado e histórico, independentemente dessa preferência. Isso permite relatórios futuros de conclusão e evita sobrescrever ocorrências anteriores.
+- A ampliação foi autorizada e implementada em etapas: disciplinas e atividades opcionais; recorrência e histórico por ocorrência; cards de anotações livres de andamento.
+- Manter o nome **Disciplina** para os dois usos. No topo do cadastro, o seletor entre **Matéria** e **Cotidiano** define os campos apresentados. Matéria inclui professor e horários de aula; Cotidiano usa nome e cor, para exemplos como Trabalho, Saúde, Casa e Alimentação.
+- A escolha de disciplina no cadastro de atividade será opcional. Atividades sem vínculo devem aparecer no agrupamento **Sem disciplina**.
+- **Decidido:** atividades sem disciplina devem armazenar `subject_id = null`. "Sem disciplina" será um agrupamento da interface, sem criar uma disciplina especial no banco.
+- **Decidido:** oferecer arquivamento de disciplinas para ocultá-las da lista principal, preservando os registros e seus vínculos com atividades e ocorrências para relatórios futuros. Arquivamento não deve apagar nem converter o histórico em "Sem disciplina". Permitir consultar e restaurar disciplinas arquivadas, manter atividades pendentes visíveis e interromper novas ocorrências e aulas futuras durante o arquivamento. O arquivamento não deve alterar retroativamente a taxa de conclusão. Ao restaurar, retomar aulas e recorrências a partir da restauração, sem gerar atrasos referentes ao período arquivado.
+- Tarefas recorrentes precisam separar a definição da rotina de suas ocorrências por data, cada uma com estado e histórico. A preferência por manter uma ocorrência pendente ou encerrá-la como não concluída deve pertencer à rotina. As regras iniciais aprovadas estão detalhadas abaixo; notificações e detalhes dos relatórios ficam para definição futura.
+
+## MVP atual e ampliação planejada
+
+- Cadastro e edição de disciplinas dos tipos Matéria e Cotidiano, com professor e vários horários semanais para matérias.
+- Agenda inicial por dia, com navegação entre datas e exibição das aulas e atividades daquele dia.
+- Cadastro, edição, conclusão, reabertura, exclusão e filtro de atividades, com disciplina e data opcionais. Horário opcional quando houver data.
+- Arquivamento e restauração de disciplinas, mantendo atividades e seus vínculos.
+- Recorrência diária, por dias da semana ou mensal, com término opcional, tratamento de pendências e histórico por ocorrência.
+- Cards de anotações livres de andamento vinculadas à atividade/ocorrência, com consulta conjunta pelo histórico da rotina.
+- Uso como visitante, sem exigir conta ou internet.
+- Conta por e-mail e senha, recuperação de senha e sincronização em nuvem.
+
+Um módulo independente de notas, importação de dados de instituições, login Google e pagamentos ficam fora do escopo atual. Cards de texto vinculados ao andamento de atividades fazem parte da terceira etapa implementada, descrita abaixo.
+
+## Decisões técnicas
+
+- **Plataforma inicial:** Android, usando Expo e React Native.
+- **Offline-first:** SQLite local é a fonte de dados usada pelo app. Criar, editar e consultar o núcleo do produto não depende da rede.
+- **Nuvem:** Supabase Auth e Postgres para contas e sincronização. A nuvem complementa o modo local; não substitui o funcionamento offline.
+- **Fila de sincronização:** alterações locais aguardam conexão e são enviadas ao entrar no app, voltar ao primeiro plano ou recuperar a conexão. Configurações também oferece sincronização manual.
+- **Conflitos:** vence o registro com `updated_at` mais recente; em empate, vence a nuvem.
+- **Ocorrências geradas:** usam IDs determinísticos por rotina e data. Uma geração automática não deve sobrescrever uma edição ou conclusão explícita recebida de outro aparelho. A política de última edição continua valendo entre alterações explícitas.
+- **Migração do visitante:** ao entrar numa conta, preservar tanto os dados locais quanto os já existentes na conta. Duplicatas podem permanecer nesta primeira versão.
+- **Saída da conta:** sincronizar alterações pendentes antes de sair e remover do aparelho os dados locais pertencentes à conta.
+- **Credenciais:** somente a chave pública/publicável do Supabase pode estar no app. Nunca incluir `service_role` no cliente.
+
+## Direção visual
+
+Usar o Figma MeuCronograma como referência para Home, disciplinas, atividades e formulários. A Home atual ainda está em avaliação: primeiro visualizar com dados reais de exemplo e depois decidir se deve voltar ao desenho anterior. O seletor de tema deve permanecer compacto, com faixa cinza, círculos de cor e anel azul na seleção.
+
+O usuário pediu confirmação antes de mudanças maiores no layout. As três etapas mantêm a estrutura atual das telas e acrescentam os controles necessários às funcionalidades aprovadas. O histórico da rotina usa o modal existente; a seção Andamento foi incluída nos detalhes da atividade.
+
+## Estado atual
+
+- O app tem estrutura local com SQLite e repositórios para disciplinas, horários e atividades.
+- As telas principais estão conectadas aos dados locais.
+- Primeira etapa implementada: seletor Matéria/Cotidiano, vínculo nulo para atividades sem disciplina, data/horário opcionais e arquivamento/restauração. Os dados anteriores de disciplinas são migrados como Matéria.
+- A migração local para a versão 2 preserva registros e fila de sincronização. A nova migration Supabase está pronta, mas não foi aplicada a um serviço real neste ambiente.
+- Segunda etapa implementada: repetição diária/semanal/mensal, ocorrências independentes, edição individual ou das próximas, cancelamento individual, encerramento da repetição e histórico. A migração local 3 preserva dados e fila anteriores e registra períodos de arquivamento. A migration Supabase correspondente está pronta e ainda não foi aplicada a um serviço real.
+- A data/hora efetiva de conclusão é registrada para futuros relatórios, sem inventar datas para conclusões de registros antigos.
+- Terceira etapa implementada: cards de texto com data/hora de criação e atualização, edição, remoção e sincronização. Cada card pertence à atividade/ocorrência original. O histórico da rotina reúne anotações de todas as ocorrências, inclusive as canceladas.
+- A migração local 4 preserva dados e fila existentes e cria a tabela de anotações. A migration Supabase `202612090003_task_notes.sql` está pronta, mas ainda não foi aplicada ao serviço real.
+- Atividades canceladas com anotações saem das pendências e permanecem no histórico para leitura dos textos. Adicionar uma anotação não altera a conclusão; protege a ocorrência contra descarte automático. Uma conversão de atividade pontual em recorrente transfere as notas apenas para a primeira ocorrência, sem duplicá-las.
+- Ocorrências com encerramento automático são classificadas como não concluídas após o dia previsto, inclusive ao reabrir o app offline. O histórico distingue concluídas, pendentes e não concluídas.
+- Arquivamento preserva pendências até o próprio dia e suspende as datas posteriores. Na restauração, os dias inteiros arquivados não viram pendências. Conclusões e edições individuais explícitas são preservadas.
+- Aulas ficam ocultas quando a disciplina está arquivada ou é do tipo Cotidiano. Trocar o tipo preserva professor e horários anteriores para uma eventual volta a Matéria.
+- Atividades sem data permanecem na lista de atividades, depois das datadas; não aparecem na agenda de um dia específico.
+- A estrutura de autenticação, sincronização e migration do Supabase está preparada; falta configurar um projeto Supabase para validar a conexão real.
+- Existe uma ação de desenvolvimento para carregar dados de exemplo sem inseri-los automaticamente em instalações normais.
+- O carregamento de exemplos usa `expo-crypto`, grava disciplinas sequencialmente para evitar transações sobrepostas e pode retomar uma carga parcial. O fluxo passou em teste com SQLite real; falta confirmar no aparelho.
+- O seletor de cores foi ajustado para ficar menor a pedido do usuário.
+- TypeScript passou na última verificação após as alterações recentes. A execução em aparelho depende de conseguir acessar os logs Android/ADB.
+
+## Próximos passos
+
+1. Conferir no celular os cards de andamento, edição de rascunhos, recorrência, histórico e arquivamento/restauração.
+2. Aplicar as migrations pendentes, incluindo `202612090003_task_notes.sql`, em um projeto Supabase configurado e validar a sincronização real.
+3. Avaliar a Home com dados e apresentar para confirmação qualquer proposta de mudança maior de layout.
+4. Depois de estabilizar o núcleo, preparar relatórios e requisitos de produção, privacidade e monetização.
+
+## Critério para ampliar o escopo
+
+Antes de iniciar uma nova funcionalidade, registrar o problema do usuário que ela resolve, seu impacto no funcionamento offline, os dados envolvidos e se ela pertence ao MVP atual ou a uma fase posterior. Novas decisões do usuário prevalecem sobre este plano.
+
+## Regras aprovadas para a ampliação
+
+As regras abaixo estão implementadas; a validação no aparelho e na nuvem real continua pendente:
+
+- **Cadastro Cotidiano:** nome e cor; horários definidos nas atividades.
+- **Data e hora de atividades:** tarefas pontuais podem ficar sem data; horário opcional. Recorrentes precisam de data inicial.
+- **Repetição:** diária, dias da semana e mensal, com término opcional. Datas como dia 31 usam o último dia disponível em meses menores.
+- **Encerramento de ocorrências:** quando a rotina estiver configurada para encerramento automático, marcar a ocorrência como não concluída ao fim do dia previsto. A opção de manter pendente continua disponível.
+- **Edição de recorrências:** escolher entre "somente esta" e "esta e as próximas", preservando o histórico passado.
+- **Alcance da edição:** "esta e as próximas" vale para ocorrências de hoje ou futuras ainda não concluídas. Preservar outras exceções individuais e conclusões. A ocorrência selecionada recebe a alteração; edições de ocorrências passadas usam "somente esta".
+- **Restauração de disciplina:** retomar aulas e recorrências a partir da restauração, sem criar atrasos durante o intervalo arquivado.
+
+## Cards de andamento: anotações livres
+
+O usuário aprovou e autorizou anotações livres em cards dentro dos detalhes de uma atividade para registrar seu andamento, inclusive em atividades recorrentes. A terceira etapa está implementada.
+
+- Registros de andamento com texto, data e hora, apresentados em cards dos mais recentes para os mais antigos dentro da atividade.
+- Nas recorrentes, o registro pertence à ocorrência; o histórico da rotina reúne as anotações das ocorrências sem copiá-las entre datas.
+- **Decidido:** os cards são anotações livres de texto, sem checklist ou conclusão própria. Adicionar uma anotação não marca a atividade como concluída nem aumenta sua taxa de conclusão.
+- O recurso deve funcionar offline e preservar seus registros após arquivamento, seguindo as regras de sincronização do app.
+- Textos podem ser editados e removidos explicitamente. A data original é mantida; a atualização é indicada no card. Rascunhos não são apagados após falha de gravação, e fechar o formulário com um texto não salvo pede confirmação de descarte.
+- Cancelamentos com anotações ficam disponíveis como registros de consulta no histórico. Uma ocorrência cancelada é distinta de uma não concluída; a regra de cálculo dos relatórios ainda será definida.
+
+## Outras definições futuras
+
+- **Agenda inicial:** definir a apresentação conjunta de aulas, atividades do cotidiano e pendências antigas.
+- **Relatórios e notificações:** detalhar em uma etapa posterior.

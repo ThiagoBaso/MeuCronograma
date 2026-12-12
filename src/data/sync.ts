@@ -3,9 +3,11 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { chooseConflictWinner } from './syncPolicy';
 import { supabase as configuredClient } from './supabase';
 import type { Database } from './database.types';
+import { localTransaction } from './localTransaction';
+import { refreshRecurringTasks } from './recurringTasks';
 
-type Table = 'subjects' | 'schedule_slots' | 'tasks';
-const TABLES: Table[] = ['subjects', 'schedule_slots', 'tasks'];
+type Table = keyof Database['public']['Tables'];
+const TABLES: Table[] = ['subjects', 'subject_pauses', 'schedule_slots', 'task_series', 'tasks', 'task_notes'];
 
 interface QueueRow {
   entity_type: Table;
@@ -30,12 +32,13 @@ function getClient(client: SupabaseClient<Database> | null | undefined): Supabas
 }
 
 async function loadLocal(db: SQLiteDatabase, table: Table, id: string, ownerId: string): Promise<SyncRow | null> {
-  return db.getFirstAsync<SyncRow>(`SELECT * FROM ${table} WHERE id=? AND owner_id=?`, id, ownerId);
+  return localTransaction(db, () => db.getFirstAsync<SyncRow>(`SELECT * FROM ${table} WHERE id=? AND owner_id=?`, id, ownerId));
 }
 
 function remotePayload(row: SyncRow, userId: string): Record<string, unknown> {
   const { owner_id: _ownerId, sync_version: _version, ...rest } = row;
   if (rest.completed !== undefined) rest.completed = Boolean(rest.completed);
+  if (rest.is_override !== undefined) rest.is_override = Boolean(rest.is_override);
   return { ...rest, user_id: userId };
 }
 
@@ -49,6 +52,7 @@ async function applyRemoteRow(
   const values = { ...row, owner_id: ownerId } as Record<string, unknown>;
   delete values.user_id;
   if (table === 'tasks' && values.completed !== undefined) values.completed = values.completed ? 1 : 0;
+  if (table === 'tasks' && values.is_override !== undefined) values.is_override = values.is_override ? 1 : 0;
   values.sync_version = expectedLocalVersion ?? 1;
   const columns = Object.keys(values);
   const placeholders = columns.map(() => '?').join(', ');
@@ -64,17 +68,17 @@ async function applyRemoteRow(
   const ownerMatch = expectedLocalVersion === undefined
     ? `NOT EXISTS (SELECT 1 FROM sync_queue WHERE entity_type='${table}' AND entity_id=excluded.id AND owner_id=excluded.owner_id)`
     : `${table}.sync_version=?`;
-  await db.runAsync(
+  await localTransaction(db, () => db.runAsync(
     `INSERT INTO ${table} (${columns.join(', ')}) VALUES (${placeholders})
      ON CONFLICT (id) DO UPDATE SET ${updates}
      WHERE ${table}.owner_id=excluded.owner_id AND ${ownerMatch}`,
     ...params,
     ...(expectedLocalVersion === undefined ? [] : [expectedLocalVersion]),
-  );
+  ));
 }
 
 async function moveGuestRecords(db: SQLiteDatabase, guestOwnerId: string, userId: string): Promise<void> {
-  await db.withTransactionAsync(async () => {
+  await localTransaction(db, async () => {
     for (const table of TABLES) {
       await db.runAsync(`UPDATE ${table} SET owner_id=? WHERE owner_id=?`, userId, guestOwnerId);
     }
@@ -85,17 +89,18 @@ async function moveGuestRecords(db: SQLiteDatabase, guestOwnerId: string, userId
 async function pushPending(db: SQLiteDatabase, client: SupabaseClient<Database>, userId: string): Promise<void> {
   const pending = await db.getAllAsync<QueueRow>(
     `SELECT entity_type, entity_id, owner_id, version FROM sync_queue WHERE owner_id=?
-     ORDER BY CASE entity_type WHEN 'subjects' THEN 0 WHEN 'schedule_slots' THEN 1 ELSE 2 END, queued_at`,
+     ORDER BY CASE entity_type WHEN 'subjects' THEN 0 WHEN 'subject_pauses' THEN 1
+       WHEN 'schedule_slots' THEN 2 WHEN 'task_series' THEN 3 WHEN 'tasks' THEN 4 ELSE 5 END, queued_at`,
     userId,
   );
 
   for (const item of pending) {
     const local = await loadLocal(db, item.entity_type, item.entity_id, userId);
     if (!local) {
-      await db.runAsync(
+      await localTransaction(db, () => db.runAsync(
         'DELETE FROM sync_queue WHERE entity_type=? AND entity_id=? AND owner_id=? AND version=?',
         item.entity_type, item.entity_id, userId, item.version,
-      );
+      ));
       continue;
     }
 
@@ -104,7 +109,10 @@ async function pushPending(db: SQLiteDatabase, client: SupabaseClient<Database>,
     if (remoteResult.error) throw remoteResult.error;
 
     let resolvedRemote = remoteResult.data as Record<string, unknown> | null;
-    if (resolvedRemote && chooseConflictWinner(local.updated_at, String(resolvedRemote.updated_at)) === 'remote') {
+    // Generated snapshots must never replace an explicit edit/completion from another device.
+    const preserveRemoteOccurrence = item.entity_type === 'tasks' && Boolean(local.series_id) && !local.is_override &&
+      (resolvedRemote?.is_override === true || resolvedRemote?.completed === true);
+    if (resolvedRemote && (preserveRemoteOccurrence || chooseConflictWinner(local.updated_at, String(resolvedRemote.updated_at)) === 'remote')) {
       await applyRemoteRow(db, item.entity_type, resolvedRemote, userId, item.version);
     } else {
       const upload = await client.from(item.entity_type as never)
@@ -116,10 +124,10 @@ async function pushPending(db: SQLiteDatabase, client: SupabaseClient<Database>,
 
     const latestLocal = await loadLocal(db, item.entity_type, item.entity_id, userId);
     if (!latestLocal || latestLocal.sync_version !== item.version) continue;
-    await db.runAsync(
+    await localTransaction(db, () => db.runAsync(
       'DELETE FROM sync_queue WHERE entity_type=? AND entity_id=? AND owner_id=? AND version=?',
       item.entity_type, item.entity_id, userId, item.version,
-    );
+    ));
   }
 }
 
@@ -155,6 +163,8 @@ export async function synchronizeAccount(
   await moveGuestRecords(db, guestOwnerId, userId);
   await pushPending(db, client, userId);
   await pullRemote(db, client, userId);
+  await refreshRecurringTasks(db, userId);
+  await pushPending(db, client, userId);
 }
 
 export async function getPendingCount(db: SQLiteDatabase, ownerId: string): Promise<number> {

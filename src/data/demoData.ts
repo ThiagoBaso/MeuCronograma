@@ -12,7 +12,7 @@ function daysFromToday(days: number): string {
 }
 
 export async function loadDemoData(db: SQLiteDatabase, ownerId: string): Promise<void> {
-  const [subjects, tasks] = await Promise.all([listSubjects(db, ownerId), listTasks(db, ownerId)]);
+  const [subjects, tasks] = await Promise.all([listSubjects(db, ownerId, 'all'), listTasks(db, ownerId)]);
   const expectedSubjects = [
     { key: 'math', name: 'Matemática', teacher: 'Prof. Carlos', colorId: 'blue' as const },
     { key: 'biology', name: 'Biologia', teacher: 'Profa. Ana', colorId: 'green' as const },
@@ -35,11 +35,14 @@ export async function loadDemoData(db: SQLiteDatabase, ownerId: string): Promise
   }
 
   const today = new Date().getDay();
-  const subjectIds = Object.fromEntries(await Promise.all(expectedSubjects.map(async (item) => {
+  const subjectEntries: Array<[string, string]> = [];
+  // Each save owns a SQLite transaction; keep these writes sequential on the same connection.
+  for (const item of expectedSubjects) {
     const existing = subjects.find((subject) => subject.name === item.name);
     const id = existing?.id ?? await saveSubject(db, ownerId, item);
-    return [item.key, id] as const;
-  }))) as Record<(typeof expectedSubjects)[number]['key'], string>;
+    subjectEntries.push([item.key, id]);
+  }
+  const subjectIds = Object.fromEntries(subjectEntries) as Record<(typeof expectedSubjects)[number]['key'], string>;
 
   const schedule = [
     { subjectId: subjectIds.math, weekday: today, startTime: '08:00', endTime: '09:30', room: 'Sala 12' },

@@ -8,11 +8,26 @@ export const SUBJECT_COLORS = [
 ] as const;
 
 export type ColorId = (typeof SUBJECT_COLORS)[number]['id'];
+export type SubjectKind = 'academic' | 'everyday';
+export type RecurrenceFrequency = 'daily' | 'weekly' | 'monthly';
+export type MissedPolicy = 'carry' | 'close';
+export type TaskStatus = 'pending' | 'completed' | 'missed' | 'cancelled';
+
+export interface RecurrenceRule {
+  frequency: RecurrenceFrequency;
+  weekdays: number[];
+  startDate: string;
+  endDate: string | null;
+  anchorDate: string;
+  missedPolicy: MissedPolicy;
+}
 
 export interface Subject {
   id: string;
   name: string;
   teacher: string | null;
+  kind: SubjectKind;
+  archivedAt: string | null;
   colorId: ColorId;
   updatedAt: string;
 }
@@ -29,12 +44,19 @@ export interface ScheduleSlot {
 
 export interface StudyTask {
   id: string;
-  subjectId: string;
+  subjectId: string | null;
   title: string;
   description: string;
-  dueDate: string;
+  dueDate: string | null;
+  dueTime: string | null;
   colorId: ColorId;
   completed: boolean;
+  completedAt: string | null;
+  seriesId: string | null;
+  recurrenceRootId: string | null;
+  occurrenceDate: string | null;
+  isOverride: boolean;
+  missedPolicy: MissedPolicy;
   updatedAt: string;
 }
 
@@ -44,5 +66,23 @@ export interface SubjectWithSchedule extends Subject {
 
 export interface TaskWithSubject extends StudyTask {
   subjectName: string;
-  subjectColorId: ColorId;
+  subjectColorId: ColorId | null;
+  subjectArchivedAt: string | null;
+  status: TaskStatus;
+  recurrence: RecurrenceRule | null;
+}
+
+export interface TaskNote {
+  id: string;
+  taskId: string;
+  text: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RoutineTaskNote extends TaskNote {
+  taskTitle: string;
+  dueDate: string | null;
+  occurrenceDate: string | null;
+  taskCancelled: boolean;
 }

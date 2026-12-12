@@ -9,8 +9,8 @@ import { EmptyState } from '@/components/EmptyState';
 import { FormField } from '@/components/FormField';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { useSQLiteContext } from 'expo-sqlite';
-import { deleteScheduleSlot, deleteSubject, listSubjects, saveScheduleSlot, saveSubject } from '@/data/repositories';
-import { SUBJECT_COLORS, type ColorId, type SubjectWithSchedule } from '@/types/domain';
+import { deleteScheduleSlot, listSubjects, saveScheduleSlot, saveSubject, setSubjectArchived } from '@/data/repositories';
+import { SUBJECT_COLORS, type ColorId, type SubjectKind, type SubjectWithSchedule } from '@/types/domain';
 import { useAuth } from '@/features/auth/AuthProvider';
 
 const WEEKDAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
@@ -20,17 +20,19 @@ export default function SubjectsScreen() {
   const db = useSQLiteContext();
   const { ownerId, isReady, syncNow } = useAuth();
   const [subjects, setSubjects] = useState<SubjectWithSchedule[]>([]);
+  const [showArchived, setShowArchived] = useState(false);
   const [visible, setVisible] = useState(false);
   const [editing, setEditing] = useState<SubjectWithSchedule | null>(null);
   const [name, setName] = useState('');
   const [teacher, setTeacher] = useState('');
+  const [kind, setKind] = useState<SubjectKind>('academic');
   const [colorId, setColorId] = useState<ColorId>('blue');
   const [slots, setSlots] = useState<SlotDraft[]>([]);
   const [saving, setSaving] = useState(false);
 
   const reload = useCallback(async () => {
-    if (isReady && ownerId) setSubjects(await listSubjects(db, ownerId));
-  }, [db, isReady, ownerId]);
+    if (isReady && ownerId) setSubjects(await listSubjects(db, ownerId, showArchived ? 'archived' : 'active'));
+  }, [db, isReady, ownerId, showArchived]);
 
   useFocusEffect(useCallback(() => { void reload(); }, [reload]));
 
@@ -38,6 +40,7 @@ export default function SubjectsScreen() {
     setEditing(subject ?? null);
     setName(subject?.name ?? '');
     setTeacher(subject?.teacher ?? '');
+    setKind(subject?.kind ?? 'academic');
     setColorId(subject?.colorId ?? 'blue');
     setSlots(subject?.schedule.map((slot) => ({
       id: slot.id, weekday: slot.weekday, startTime: slot.startTime, endTime: slot.endTime, room: slot.room ?? '',
@@ -48,20 +51,20 @@ export default function SubjectsScreen() {
   async function save() {
     if (!ownerId) return;
     if (!name.trim()) { Alert.alert('Falta o nome', 'Informe o nome da disciplina.'); return; }
-    const invalidTime = slots.some((slot) => !/^([01]\d|2[0-3]):[0-5]\d$/.test(slot.startTime)
+    const invalidTime = kind === 'academic' && slots.some((slot) => !/^([01]\d|2[0-3]):[0-5]\d$/.test(slot.startTime)
       || !/^([01]\d|2[0-3]):[0-5]\d$/.test(slot.endTime) || slot.startTime >= slot.endTime);
     if (invalidTime) { Alert.alert('Horário inválido', 'Use horários HH:MM e confira início e fim.'); return; }
 
     setSaving(true);
     try {
       const subjectId = await saveSubject(db, ownerId, {
-        id: editing?.id, name, teacher, colorId,
+        id: editing?.id, name, teacher, colorId, kind,
       });
       const keptIds = new Set(slots.flatMap((slot) => slot.id ? [slot.id] : []));
-      for (const slot of slots) {
+      for (const slot of kind === 'academic' ? slots : []) {
         await saveScheduleSlot(db, ownerId, { ...slot, subjectId });
       }
-      if (editing) {
+      if (editing && kind === 'academic') {
         for (const old of editing.schedule) {
           if (!keptIds.has(old.id)) await deleteScheduleSlot(db, ownerId, old.id);
         }
@@ -76,14 +79,21 @@ export default function SubjectsScreen() {
     }
   }
 
-  function remove(subject: SubjectWithSchedule) {
-    Alert.alert('Excluir disciplina?', 'Os horários e as atividades vinculadas também serão excluídos.', [
+  function changeArchive(subject: SubjectWithSchedule) {
+    const archived = !subject.archivedAt;
+    Alert.alert(archived ? 'Arquivar disciplina?' : 'Restaurar disciplina?',
+      archived ? 'A disciplina e suas aulas saem da rotina ativa. As atividades pendentes e o histórico serão mantidos.'
+        : 'A disciplina volta à lista ativa e seus horários de aula voltam a aparecer.', [
       { text: 'Cancelar', style: 'cancel' },
-      { text: 'Excluir', style: 'destructive', onPress: () => {
-        void deleteSubject(db, ownerId, subject.id).then(reload).then(syncNow).catch((error) =>
-          Alert.alert('Não foi possível excluir', error instanceof Error ? error.message : 'Tente novamente.'),
-        );
-        setVisible(false);
+      { text: archived ? 'Arquivar' : 'Restaurar', onPress: () => {
+        setSaving(true);
+        void setSubjectArchived(db, ownerId, subject.id, archived).then(async () => {
+          setVisible(false);
+          await reload();
+          void syncNow();
+        }).catch((error) =>
+          Alert.alert('Não foi possível atualizar', error instanceof Error ? error.message : 'Tente novamente.'),
+        ).finally(() => setSaving(false));
       } },
     ]);
   }
@@ -96,11 +106,15 @@ export default function SubjectsScreen() {
     <View style={styles.screen}>
       <ScrollView contentContainerStyle={styles.content}>
         <View style={styles.sectionHeader}>
-          <Text style={styles.heading}>Minhas disciplinas</Text>
+          <Text style={styles.heading}>{showArchived ? 'Disciplinas arquivadas' : 'Minhas disciplinas'}</Text>
           <Text style={styles.count}>{subjects.length}</Text>
         </View>
+        <Pressable accessibilityRole="button" onPress={() => setShowArchived((value) => !value)} style={styles.archiveFilter}>
+          <Text style={styles.link}>{showArchived ? 'Ver ativas' : 'Ver arquivadas'}</Text>
+        </Pressable>
         {subjects.length === 0 ? (
-          <EmptyState title="Sua rotina começa aqui" description="Cadastre uma disciplina e adicione os horários das aulas." />
+          <EmptyState title={showArchived ? 'Nenhuma disciplina arquivada' : 'Sua rotina começa aqui'}
+            description={showArchived ? 'As disciplinas arquivadas ficam disponíveis aqui para consulta e restauração.' : 'Cadastre uma disciplina de matéria ou do cotidiano.'} />
         ) : subjects.map((subject) => {
           const color = SUBJECT_COLORS.find((item) => item.id === subject.colorId)?.value ?? '#1A4B8C';
           return (
@@ -110,23 +124,24 @@ export default function SubjectsScreen() {
                 <View style={styles.cardTop}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.subjectName}>{subject.name}</Text>
-                    {subject.teacher ? <Text style={styles.teacher}>Prof. {subject.teacher}</Text> : null}
+                    {subject.kind === 'academic' && subject.teacher ? <Text style={styles.teacher}>Prof. {subject.teacher}</Text> : null}
                   </View>
                   <FontAwesome name="pencil" size={17} color="#0061B7" />
                 </View>
                 <View style={styles.pills}>
-                  {subject.schedule.map((slot) => (
+                  <Text style={styles.pill}>{subject.kind === 'academic' ? 'Matéria' : 'Cotidiano'}</Text>
+                  {subject.kind === 'academic' && subject.schedule.map((slot) => (
                     <Text key={slot.id} style={styles.pill}>{WEEKDAYS[slot.weekday]} • {slot.startTime}</Text>
                   ))}
-                  {subject.schedule.length === 0 ? <Text style={styles.noSchedule}>Sem horários cadastrados</Text> : null}
+                  {subject.kind === 'academic' && subject.schedule.length === 0 ? <Text style={styles.noSchedule}>Sem horários cadastrados</Text> : null}
                 </View>
               </View>
             </Pressable>
           );
         })}
-        <Pressable accessibilityRole="button" disabled={!isReady} onPress={() => openForm()} style={[styles.addButton, !isReady && { opacity: 0.55 }]}>
+        {!showArchived && <Pressable accessibilityRole="button" accessibilityLabel="Adicionar disciplina" disabled={!isReady} onPress={() => openForm()} style={[styles.addButton, !isReady && { opacity: 0.55 }]}>
           <FontAwesome name="plus" size={20} color="#fff" />
-        </Pressable>
+        </Pressable>}
       </ScrollView>
 
       <Modal visible={visible} animationType="slide" onRequestClose={() => setVisible(false)}>
@@ -134,14 +149,24 @@ export default function SubjectsScreen() {
           <View style={styles.modalHeader}>
             <Pressable onPress={() => setVisible(false)}><Text style={styles.cancel}>Cancelar</Text></Pressable>
             <Text style={styles.modalTitle}>{editing ? 'Editar disciplina' : 'Adicionar disciplina'}</Text>
-            {editing ? <Pressable onPress={() => remove(editing)}><FontAwesome name="trash-o" size={21} color="#BA1A1A" /></Pressable> : <View style={{ width: 50 }} />}
+            {editing ? <Pressable disabled={saving} accessibilityLabel={editing.archivedAt ? 'Restaurar disciplina' : 'Arquivar disciplina'}
+              onPress={() => changeArchive(editing)} style={styles.archiveAction}>
+              <FontAwesome name={editing.archivedAt ? 'undo' : 'archive'} size={21} color="#fff" />
+            </Pressable> : <View style={{ width: 50 }} />}
           </View>
           <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
-            <FormField label="Nome da disciplina" value={name} onChangeText={setName} placeholder="Ex.: Engenharia de Software" />
-            <FormField label="Professor (opcional)" value={teacher} onChangeText={setTeacher} placeholder="Nome do professor" />
-            <Text style={styles.label}>Cor da disciplina</Text>
+            <View style={styles.kindSelector}>
+              {(['academic', 'everyday'] as const).map((option) => (
+                <Pressable key={option} accessibilityRole="radio" accessibilityState={{ selected: kind === option }}
+                  onPress={() => setKind(option)} style={[styles.kindOption, kind === option && styles.kindSelected]}>
+                  <Text style={[styles.kindText, kind === option && styles.kindTextSelected]}>{option === 'academic' ? 'Matéria' : 'Cotidiano'}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <FormField label="Nome da disciplina" value={name} onChangeText={setName} placeholder={kind === 'academic' ? 'Ex.: Engenharia de Software' : 'Ex.: Alimentação, Exercícios, Trabalho'} />
+            {kind === 'academic' && <FormField label="Professor (opcional)" value={teacher} onChangeText={setTeacher} placeholder="Nome do professor" />}
             <ColorOptions value={colorId} onChange={setColorId} />
-            <View style={styles.scheduleTitle}>
+            {kind === 'academic' && <><View style={styles.scheduleTitle}>
               <Text style={styles.heading}>Horários</Text>
               <Pressable style={styles.addTime} onPress={() => setSlots((current) => [...current, {
                 weekday: 1, startTime: '19:00', endTime: '20:00', room: '',
@@ -170,7 +195,7 @@ export default function SubjectsScreen() {
                   </Pressable>
                 </View>
               </View>
-            ))}
+            ))}</>}
             <PrimaryButton label="Salvar disciplina" onPress={() => void save()} loading={saving} />
           </ScrollView>
         </View>
@@ -201,6 +226,13 @@ const styles = StyleSheet.create({
   cancel: { color: '#fff', width: 58 },
   form: { padding: 18, gap: 13 },
   label: { color: '#434750', fontSize: 14, fontWeight: '600' },
+  archiveFilter: { alignSelf: 'flex-start', paddingVertical: 8 },
+  archiveAction: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  kindSelector: { flexDirection: 'row', borderRadius: 12, padding: 4, backgroundColor: '#E9EDF3', gap: 4 },
+  kindOption: { flex: 1, alignItems: 'center', paddingVertical: 10, borderRadius: 9 },
+  kindSelected: { backgroundColor: '#1A4B8C' },
+  kindText: { color: '#434750', fontWeight: '600', fontSize: 14 },
+  kindTextSelected: { color: '#fff' },
   scheduleTitle: { marginTop: 10, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   addTime: { flexDirection: 'row', alignItems: 'center', gap: 6, padding: 6 },
   link: { color: '#005DB7', fontWeight: '600' },

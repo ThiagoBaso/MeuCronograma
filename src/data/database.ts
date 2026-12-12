@@ -69,6 +69,138 @@ export async function migrateDatabase(db: SQLiteDatabase): Promise<void> {
       PRAGMA user_version = 1;
     `);
   }
+
+  if (currentVersion < 2) {
+    await db.withTransactionAsync(async () => {
+      await db.execAsync(`
+        ALTER TABLE subjects ADD COLUMN kind TEXT NOT NULL DEFAULT 'academic'
+          CHECK (kind IN ('academic', 'everyday'));
+        ALTER TABLE subjects ADD COLUMN archived_at TEXT;
+
+        CREATE TABLE tasks_v2 (
+          id TEXT PRIMARY KEY NOT NULL,
+          owner_id TEXT NOT NULL,
+          subject_id TEXT REFERENCES subjects(id),
+          title TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          due_date TEXT,
+          due_time TEXT CHECK (due_time IS NULL OR (
+            length(due_time) = 5 AND due_time GLOB '[0-2][0-9]:[0-5][0-9]'
+            AND due_time < '24:00' AND due_date IS NOT NULL
+          )),
+          color_id TEXT NOT NULL CHECK (color_id IN ('red', 'blue', 'purple', 'yellow', 'green', 'orange')),
+          completed INTEGER NOT NULL DEFAULT 0 CHECK (completed IN (0, 1)),
+          updated_at TEXT NOT NULL,
+          deleted_at TEXT,
+          sync_version INTEGER NOT NULL DEFAULT 1
+        );
+        INSERT INTO tasks_v2
+          (id, owner_id, subject_id, title, description, due_date, color_id, completed, updated_at, deleted_at, sync_version)
+          SELECT id, owner_id, subject_id, title, description, due_date, color_id, completed, updated_at, deleted_at, sync_version
+          FROM tasks;
+        DROP TABLE tasks;
+        ALTER TABLE tasks_v2 RENAME TO tasks;
+        CREATE INDEX idx_tasks_owner_due ON tasks(owner_id, due_date, deleted_at);
+        CREATE INDEX idx_subjects_owner_archive ON subjects(owner_id, archived_at, deleted_at);
+        PRAGMA user_version = 2;
+      `);
+    });
+  }
+
+  if (currentVersion < 3) {
+    await db.withTransactionAsync(async () => {
+      await db.execAsync(`
+        CREATE TABLE task_series (
+          id TEXT PRIMARY KEY NOT NULL,
+          root_id TEXT NOT NULL,
+          owner_id TEXT NOT NULL,
+          subject_id TEXT REFERENCES subjects(id),
+          title TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          color_id TEXT NOT NULL CHECK (color_id IN ('red', 'blue', 'purple', 'yellow', 'green', 'orange')),
+          due_time TEXT,
+          frequency TEXT NOT NULL CHECK (frequency IN ('daily', 'weekly', 'monthly')),
+          weekdays_mask INTEGER NOT NULL DEFAULT 0 CHECK (weekdays_mask BETWEEN 0 AND 127),
+          start_date TEXT NOT NULL,
+          end_date TEXT,
+          anchor_date TEXT NOT NULL,
+          missed_policy TEXT NOT NULL CHECK (missed_policy IN ('carry', 'close')),
+          updated_at TEXT NOT NULL,
+          deleted_at TEXT,
+          sync_version INTEGER NOT NULL DEFAULT 1
+        );
+        CREATE INDEX idx_series_owner ON task_series(owner_id, deleted_at, start_date);
+        CREATE TABLE subject_pauses (
+          id TEXT PRIMARY KEY NOT NULL,
+          owner_id TEXT NOT NULL,
+          subject_id TEXT NOT NULL REFERENCES subjects(id),
+          started_at TEXT NOT NULL,
+          ended_at TEXT,
+          updated_at TEXT NOT NULL,
+          deleted_at TEXT,
+          sync_version INTEGER NOT NULL DEFAULT 1
+        );
+        CREATE INDEX idx_pauses_subject ON subject_pauses(owner_id, subject_id);
+        INSERT INTO subject_pauses (id, owner_id, subject_id, started_at, updated_at)
+          SELECT id, owner_id, id, archived_at, updated_at FROM subjects
+          WHERE archived_at IS NOT NULL AND deleted_at IS NULL;
+        ALTER TABLE tasks ADD COLUMN series_id TEXT REFERENCES task_series(id);
+        ALTER TABLE tasks ADD COLUMN recurrence_root_id TEXT;
+        ALTER TABLE tasks ADD COLUMN occurrence_date TEXT;
+        ALTER TABLE tasks ADD COLUMN is_override INTEGER NOT NULL DEFAULT 0 CHECK (is_override IN (0, 1));
+        ALTER TABLE tasks ADD COLUMN missed_policy TEXT NOT NULL DEFAULT 'carry' CHECK (missed_policy IN ('carry', 'close'));
+        ALTER TABLE tasks ADD COLUMN completed_at TEXT;
+        CREATE UNIQUE INDEX idx_task_occurrence ON tasks(owner_id, recurrence_root_id, occurrence_date);
+
+        CREATE TABLE sync_queue_v3 (
+          entity_type TEXT NOT NULL CHECK (entity_type IN ('subjects', 'schedule_slots', 'tasks', 'task_series', 'subject_pauses')),
+          entity_id TEXT NOT NULL,
+          owner_id TEXT NOT NULL,
+          version INTEGER NOT NULL,
+          queued_at TEXT NOT NULL,
+          PRIMARY KEY (entity_type, entity_id, owner_id)
+        );
+        INSERT INTO sync_queue_v3 SELECT * FROM sync_queue;
+        DROP TABLE sync_queue;
+        ALTER TABLE sync_queue_v3 RENAME TO sync_queue;
+        CREATE INDEX idx_sync_queue_owner ON sync_queue(owner_id, queued_at);
+        INSERT INTO sync_queue (entity_type, entity_id, owner_id, version, queued_at)
+          SELECT 'subject_pauses', id, owner_id, sync_version, updated_at FROM subject_pauses;
+        PRAGMA user_version = 3;
+      `);
+    });
+  }
+
+  if (currentVersion < 4) {
+    await db.withTransactionAsync(async () => {
+      await db.execAsync(`
+        CREATE TABLE task_notes (
+          id TEXT PRIMARY KEY NOT NULL,
+          owner_id TEXT NOT NULL,
+          task_id TEXT NOT NULL REFERENCES tasks(id),
+          text TEXT NOT NULL CHECK (length(trim(text)) > 0),
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          deleted_at TEXT,
+          sync_version INTEGER NOT NULL DEFAULT 1
+        );
+        CREATE INDEX idx_task_notes_owner_task ON task_notes(owner_id, task_id, created_at);
+        CREATE TABLE sync_queue_v4 (
+          entity_type TEXT NOT NULL CHECK (entity_type IN ('subjects', 'schedule_slots', 'tasks', 'task_series', 'subject_pauses', 'task_notes')),
+          entity_id TEXT NOT NULL,
+          owner_id TEXT NOT NULL,
+          version INTEGER NOT NULL,
+          queued_at TEXT NOT NULL,
+          PRIMARY KEY (entity_type, entity_id, owner_id)
+        );
+        INSERT INTO sync_queue_v4 SELECT * FROM sync_queue;
+        DROP TABLE sync_queue;
+        ALTER TABLE sync_queue_v4 RENAME TO sync_queue;
+        CREATE INDEX idx_sync_queue_owner ON sync_queue(owner_id, queued_at);
+        PRAGMA user_version = 4;
+      `);
+    });
+  }
 }
 
 export async function getGuestOwnerId(db: SQLiteDatabase): Promise<string> {
@@ -84,7 +216,7 @@ export async function getGuestOwnerId(db: SQLiteDatabase): Promise<string> {
 
 export async function queueSync(
   db: SQLiteDatabase,
-  entityType: 'subjects' | 'schedule_slots' | 'tasks',
+  entityType: 'subjects' | 'schedule_slots' | 'tasks' | 'task_series' | 'subject_pauses' | 'task_notes',
   entityId: string,
   ownerId: string,
   version: number,

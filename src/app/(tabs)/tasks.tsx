@@ -1,6 +1,5 @@
 import Checkbox from 'expo-checkbox';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
-import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import {
   Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View,
@@ -9,15 +8,20 @@ import { ColorOptions } from '@/components/ColorOptions';
 import { EmptyState } from '@/components/EmptyState';
 import { FormField } from '@/components/FormField';
 import { PrimaryButton } from '@/components/PrimaryButton';
+import { TaskNotes } from '@/components/TaskNotes';
+import { FREQUENCY_LABELS, RecurrenceOptions, type FrequencyChoice } from '@/components/RecurrenceOptions';
 import { useSQLiteContext } from 'expo-sqlite';
 import { deleteTask, listSubjects, listTasks, saveTask, setTaskCompleted } from '@/data/repositories';
-import { formatDateDisplay, parseDateInput, toDateInput } from '@/data/time';
+import { formatDateDisplay, localDateKey, parseDateInput, toDateInput } from '@/data/time';
+import { refreshRecurringTasks, saveRecurringTask, stopRecurringTask } from '@/data/recurringTasks';
+import { dateFromKey } from '@/data/recurrence';
+import { useTaskRefresh } from '@/features/useTaskRefresh';
 import { useAuth } from '@/features/auth/AuthProvider';
-import { SUBJECT_COLORS, type ColorId, type SubjectWithSchedule, type TaskWithSubject } from '@/types/domain';
+import { SUBJECT_COLORS, type ColorId, type MissedPolicy, type SubjectWithSchedule, type TaskWithSubject } from '@/types/domain';
 
 export default function TasksScreen() {
   const db = useSQLiteContext();
-  const { ownerId, isReady, syncNow } = useAuth();
+  const { ownerId, isReady, syncNow, syncStatus } = useAuth();
   const [tasks, setTasks] = useState<TaskWithSubject[]>([]);
   const [subjects, setSubjects] = useState<SubjectWithSchedule[]>([]);
   const [showCompleted, setShowCompleted] = useState(false);
@@ -26,44 +30,81 @@ export default function TasksScreen() {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [dueDateInput, setDueDateInput] = useState(toDateInput(new Date()));
+  const [dueTimeInput, setDueTimeInput] = useState('');
   const [subjectId, setSubjectId] = useState('');
   const [colorId, setColorId] = useState<ColorId>('red');
   const [saving, setSaving] = useState(false);
+  const [frequency, setFrequency] = useState<FrequencyChoice>('none');
+  const [weekdays, setWeekdays] = useState<number[]>([new Date().getDay()]);
+  const [endDateInput, setEndDateInput] = useState('');
+  const [missedPolicy, setMissedPolicy] = useState<MissedPolicy>('carry');
+  const [editScope, setEditScope] = useState<'only' | 'following'>('only');
+  const [routineHistory, setRoutineHistory] = useState<TaskWithSubject[] | null>(null);
+  const [noteBusy, setNoteBusy] = useState(false);
+  const [noteHasDraft, setNoteHasDraft] = useState(false);
+  const formLocked = saving || noteBusy;
 
   const reload = useCallback(async () => {
     if (!isReady || !ownerId) return;
+    await refreshRecurringTasks(db, ownerId);
     const [nextTasks, nextSubjects] = await Promise.all([
-      listTasks(db, ownerId, showCompleted ? 'completed' : 'pending'), listSubjects(db, ownerId),
+      listTasks(db, ownerId, showCompleted ? 'history' : 'pending'), listSubjects(db, ownerId, 'all'),
     ]);
     setTasks(nextTasks);
     setSubjects(nextSubjects);
-  }, [db, isReady, ownerId, showCompleted]);
+  }, [db, isReady, ownerId, showCompleted, syncStatus]);
 
-  useFocusEffect(useCallback(() => { void reload(); }, [reload]));
+  useTaskRefresh(reload);
 
   function openForm(task?: TaskWithSubject) {
     setEditing(task ?? null);
     setTitle(task?.title ?? '');
     setDescription(task?.description ?? '');
-    setDueDateInput(task ? formatDateDisplay(task.dueDate) : toDateInput(new Date()));
-    setSubjectId(task?.subjectId ?? subjects[0]?.id ?? '');
+    setDueDateInput(task ? (task.dueDate ? formatDateDisplay(task.dueDate) : '') : toDateInput(new Date()));
+    setDueTimeInput(task?.dueTime ?? '');
+    setSubjectId(task?.subjectId ?? '');
     setColorId(task?.colorId ?? 'red');
+    setFrequency(task?.recurrence?.frequency ?? 'none');
+    setWeekdays(task?.recurrence?.weekdays ?? [new Date().getDay()]);
+    setEndDateInput(task?.recurrence?.endDate ? formatDateDisplay(task.recurrence.endDate) : '');
+    setMissedPolicy(task?.recurrence?.missedPolicy ?? 'carry');
+    setEditScope('only');
+    setRoutineHistory(null);
+    setNoteBusy(false);
+    setNoteHasDraft(false);
     setVisible(true);
   }
 
   async function save() {
-    if (!ownerId) return;
-    const dueDate = parseDateInput(dueDateInput);
+    if (!ownerId || formLocked) return;
+    if (noteHasDraft) { Alert.alert('Anotação em edição', 'Salve a anotação ou cancele a edição antes de salvar a atividade.'); return; }
+    const dueDate = dueDateInput.trim() ? parseDateInput(dueDateInput) : null;
+    const dueTime = dueTimeInput.trim() || null;
     if (!title.trim()) { Alert.alert('Falta o título', 'Informe o nome da atividade.'); return; }
-    if (!subjectId) { Alert.alert('Selecione uma disciplina', 'Cadastre uma disciplina antes de criar atividades.'); return; }
-    if (!dueDate) { Alert.alert('Data inválida', 'Informe a data no formato DD/MM/AAAA.'); return; }
+    if (dueDateInput.trim() && !dueDate) { Alert.alert('Data inválida', 'Informe a data no formato DD/MM/AAAA ou deixe em branco.'); return; }
+    if (dueTime && (!dueDate || !/^([01]\d|2[0-3]):[0-5]\d$/.test(dueTime))) {
+      Alert.alert('Horário inválido', 'Para definir um horário, informe uma data e use o formato HH:MM.'); return;
+    }
 
     setSaving(true);
     try {
-      await saveTask(db, ownerId, {
-        id: editing?.id, title, description, dueDate, subjectId, colorId,
+      const input = {
+        id: editing?.id, title, description, dueDate, dueTime, subjectId: subjectId || null, colorId,
         completed: editing?.completed ?? false,
-      });
+      };
+      if (frequency === 'none') await saveTask(db, ownerId, input);
+      else {
+        if (!dueDate) throw new Error('Informe a data inicial da atividade recorrente.');
+        const endDate = endDateInput.trim() ? parseDateInput(endDateInput) : null;
+        if ((!editing?.seriesId || editScope === 'following') && endDateInput.trim() && !endDate) {
+          throw new Error('Informe a data final no formato DD/MM/AAAA ou deixe em branco.');
+        }
+        const keepAnchor = editing?.recurrence?.frequency === frequency && editing.occurrenceDate === dueDate;
+        await saveRecurringTask(db, ownerId, input, {
+          frequency, weekdays, startDate: dueDate, endDate,
+          anchorDate: keepAnchor ? editing.recurrence!.anchorDate : dueDate, missedPolicy,
+        }, editScope);
+      }
       setVisible(false);
       await reload();
       void syncNow();
@@ -75,23 +116,75 @@ export default function TasksScreen() {
   }
 
   function remove(task: TaskWithSubject) {
+    if (noteHasDraft) { Alert.alert('Anotação em edição', 'Salve a anotação ou cancele a edição antes de remover a atividade.'); return; }
+    if (task.seriesId) {
+      Alert.alert('Cancelar ocorrência?', 'Somente esta ocorrência será removida. As outras datas e o histórico continuam disponíveis.', [
+        { text: 'Voltar', style: 'cancel' },
+        { text: 'Cancelar ocorrência', style: 'destructive', onPress: () => {
+          setSaving(true);
+          void stopRecurringTask(db, ownerId, task.id, 'only').then(() => { setVisible(false); return reload(); })
+            .then(syncNow).catch(showError).finally(() => setSaving(false));
+        } },
+      ]);
+      return;
+    }
     Alert.alert('Excluir atividade?', 'Ela será removida das listas e sincronizada com sua conta.', [
       { text: 'Cancelar', style: 'cancel' },
       { text: 'Excluir', style: 'destructive', onPress: () => {
+        setSaving(true);
         void deleteTask(db, ownerId, task.id).then(() => {
           setVisible(false);
           return reload();
         }).then(syncNow).catch((error) =>
           Alert.alert('Não foi possível excluir', error instanceof Error ? error.message : 'Tente novamente.'),
-        );
+        ).finally(() => setSaving(false));
       } },
     ]);
   }
 
   async function toggle(task: TaskWithSubject, completed: boolean) {
-    await setTaskCompleted(db, ownerId, task.id, completed);
-    await reload();
-    void syncNow();
+    try {
+      await setTaskCompleted(db, ownerId, task.id, completed);
+      await reload();
+      void syncNow();
+    } catch (error) { showError(error); }
+  }
+
+  function showError(error: unknown) {
+    Alert.alert('Não foi possível atualizar', error instanceof Error ? error.message : 'Tente novamente.');
+  }
+
+  function stopFollowing(task: TaskWithSubject) {
+    if (noteHasDraft) { Alert.alert('Anotação em edição', 'Salve a anotação ou cancele a edição antes de encerrar a repetição.'); return; }
+    Alert.alert('Encerrar repetição?', 'As próximas ocorrências pendentes serão canceladas a partir da ocorrência escolhida ou de hoje, se ela já passou. Conclusões e ocorrências anteriores serão preservadas.', [
+      { text: 'Voltar', style: 'cancel' },
+      { text: 'Encerrar', onPress: () => {
+        setSaving(true);
+        void stopRecurringTask(db, ownerId, task.id, 'following').then(() => { setVisible(false); return reload(); })
+          .then(syncNow).catch(showError).finally(() => setSaving(false));
+      } },
+    ]);
+  }
+
+  async function openHistory() {
+    if (noteHasDraft) { Alert.alert('Anotação em edição', 'Salve a anotação ou cancele a edição antes de abrir o histórico.'); return; }
+    try {
+      const all = await listTasks(db, ownerId);
+      setRoutineHistory(all.filter((task) => task.recurrenceRootId === editing?.recurrenceRootId &&
+        ((task.occurrenceDate ?? '') <= localDateKey() || task.completed || task.status === 'cancelled'))
+        .sort((a, b) => (b.occurrenceDate ?? '').localeCompare(a.occurrenceDate ?? '')));
+    } catch (error) { showError(error); }
+  }
+
+  function closeForm() {
+    if (formLocked) return;
+    if (routineHistory) { setRoutineHistory(null); return; }
+    if (noteHasDraft) {
+      Alert.alert('Descartar anotação não salva?', 'O texto em edição ainda não foi salvo.', [
+        { text: 'Continuar escrevendo', style: 'cancel' },
+        { text: 'Descartar', style: 'destructive', onPress: () => setVisible(false) },
+      ]);
+    } else setVisible(false);
   }
 
   return (
@@ -99,7 +192,7 @@ export default function TasksScreen() {
       <View style={styles.summary}>
         <View>
           <Text style={styles.summaryTitle}>Status geral</Text>
-          <Text style={styles.summaryText}>{tasks.length} atividades {showCompleted ? 'concluídas' : 'pendentes'}</Text>
+          <Text style={styles.summaryText}>{tasks.length} atividades {showCompleted ? 'no histórico' : 'pendentes'}</Text>
         </View>
         <View style={styles.summaryIcon}><FontAwesome name="list-alt" size={22} color="#9C000F" /></View>
       </View>
@@ -107,8 +200,8 @@ export default function TasksScreen() {
       <ScrollView contentContainerStyle={styles.list}>
         {tasks.length === 0 ? (
           <EmptyState
-            title={showCompleted ? 'Nenhuma atividade concluída' : 'Nenhuma atividade por enquanto'}
-            description={showCompleted ? 'As atividades concluídas aparecerão aqui.' : 'Adicione uma atividade para acompanhar seus prazos.'}
+            title={showCompleted ? 'Nenhuma atividade no histórico' : 'Nenhuma atividade por enquanto'}
+            description={showCompleted ? 'Conclusões, ocorrências não concluídas e atividades canceladas com anotações ficam aqui.' : 'Adicione uma atividade para acompanhar seus prazos.'}
           />
         ) : tasks.map((task) => {
           const subjectColor = SUBJECT_COLORS.find((color) => color.id === task.subjectColorId)?.value ?? '#1A4B8C';
@@ -118,19 +211,22 @@ export default function TasksScreen() {
               <View style={[styles.accent, { backgroundColor: taskColor }]} />
               <Pressable style={styles.cardBody} onPress={() => openForm(task)}>
                 <View style={[styles.subjectTag, { backgroundColor: `${subjectColor}24` }]}>
-                  <Text style={[styles.subjectText, { color: subjectColor }]} numberOfLines={1}>{task.subjectName}</Text>
+                  <Text style={[styles.subjectText, { color: subjectColor }]} numberOfLines={1}>{task.subjectName}{task.subjectArchivedAt ? ' · Arquivada' : ''}</Text>
                 </View>
                 <Text style={[styles.taskTitle, task.completed && styles.completedTitle]}>{task.title}</Text>
                 {task.description ? <Text style={styles.description} numberOfLines={2}>{task.description}</Text> : null}
-                <Text style={styles.date}><FontAwesome name="calendar-o" size={13} color="#505761" />  {formatDateDisplay(task.dueDate)}</Text>
+                <Text style={styles.date}><FontAwesome name="calendar-o" size={13} color="#505761" />  {task.dueDate ? formatDateDisplay(task.dueDate) : 'Sem data'}{task.dueTime ? ` · ${task.dueTime}` : ''}</Text>
+                {task.recurrence && <Text style={styles.description}><FontAwesome name="repeat" size={11} /> {FREQUENCY_LABELS[task.recurrence.frequency]}</Text>}
+                {task.status === 'missed' && <Text style={styles.missed}>Não concluída</Text>}
+                {task.status === 'cancelled' && <Text style={styles.description}>Cancelada · anotações preservadas</Text>}
               </Pressable>
-              <Checkbox
+              {task.status !== 'cancelled' && <Checkbox
                 accessibilityLabel={`${task.completed ? 'Reabrir' : 'Concluir'} ${task.title}`}
                 value={task.completed}
                 onValueChange={(value) => void toggle(task, value)}
                 color={task.completed ? '#1A4B8C' : undefined}
                 style={styles.checkbox}
-              />
+              />}
             </View>
           );
         })}
@@ -138,51 +234,102 @@ export default function TasksScreen() {
 
       <View style={styles.footer}>
         <Pressable style={styles.secondaryButton} onPress={() => setShowCompleted((value) => !value)}>
-          <Text style={styles.secondaryText}>{showCompleted ? 'Ver pendentes' : 'Ver concluídas'}</Text>
+          <Text style={styles.secondaryText}>{showCompleted ? 'Ver pendentes' : 'Ver histórico'}</Text>
         </Pressable>
-        <Pressable disabled={!isReady} style={[styles.addButton, !isReady && { opacity: 0.55 }]} onPress={() => {
-          if (subjects.length === 0) {
-            Alert.alert('Cadastre uma disciplina', 'Uma atividade precisa estar associada a uma disciplina.');
-            return;
-          }
-          openForm();
-        }}>
+        <Pressable accessibilityLabel="Adicionar atividade" disabled={!isReady} style={[styles.addButton, !isReady && { opacity: 0.55 }]} onPress={() => openForm()}>
           <FontAwesome name="plus" size={18} color="#fff" />
         </Pressable>
       </View>
 
-      <Modal visible={visible} animationType="slide" onRequestClose={() => setVisible(false)}>
+      <Modal visible={visible} animationType="slide" onRequestClose={closeForm}>
         <View style={styles.modal}>
           <View style={styles.modalHeader}>
-            <Pressable onPress={() => setVisible(false)}><Text style={styles.cancel}>Voltar</Text></Pressable>
-            <Text style={styles.modalTitle}>{editing ? 'Editar atividade' : 'Adicionar atividade'}</Text>
-            {editing ? <Pressable onPress={() => remove(editing)}><FontAwesome name="trash-o" size={21} color="#fff" /></Pressable> : <View style={{ width: 44 }} />}
+            <Pressable disabled={formLocked} onPress={closeForm}><Text style={styles.cancel}>Voltar</Text></Pressable>
+            <Text style={styles.modalTitle}>{routineHistory ? 'Histórico da rotina' : editing?.status === 'cancelled' ? 'Histórico da atividade' : editing ? 'Editar atividade' : 'Adicionar atividade'}</Text>
+            {editing && editing.status !== 'cancelled' && !routineHistory ? <Pressable disabled={formLocked} accessibilityLabel={editing.seriesId ? 'Cancelar ocorrência' : 'Excluir atividade'} onPress={() => remove(editing)}><FontAwesome name="trash-o" size={21} color="#fff" /></Pressable> : <View style={{ width: 44 }} />}
           </View>
           <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
+            {routineHistory ? <>
+              {routineHistory.length === 0 && <EmptyState title="Sem ocorrências anteriores" description="O andamento desta rotina ficará disponível aqui." />}
+              {routineHistory.map((task) => <View key={task.id} style={styles.historyCard}>
+                <Text style={styles.taskTitle}>{task.title}</Text>
+                <Text style={styles.date}>{task.dueDate ? formatDateDisplay(task.dueDate) : 'Sem data'}{task.dueTime ? ` · ${task.dueTime}` : ''}</Text>
+                <Text style={task.status === 'missed' ? styles.missed : styles.description}>
+                  {task.status === 'completed' ? 'Concluída' : task.status === 'missed' ? 'Não concluída' : task.status === 'cancelled' ? 'Cancelada' : 'Pendente'}
+                </Text>
+                {task.completedAt && <Text style={styles.description}>Concluída em {new Date(task.completedAt).toLocaleString('pt-BR')}</Text>}
+              </View>)}
+              {visible && editing?.recurrenceRootId && <TaskNotes key={`routine:${editing.recurrenceRootId}`} rootId={editing.recurrenceRootId} />}
+            </> : editing?.status === 'cancelled' ? <>
+              <Text style={styles.taskTitle}>{editing.title}</Text>
+              <Text style={styles.description}>Esta atividade foi cancelada. Suas anotações continuam disponíveis para consulta.</Text>
+              {visible && <TaskNotes key={editing.id} taskId={editing.id} readOnly />}
+              {editing.recurrenceRootId && <Pressable style={styles.secondaryButton} onPress={() => void openHistory()}>
+                <Text style={styles.secondaryText}>Ver histórico da rotina</Text>
+              </Pressable>}
+            </> : <>
+            {editing?.seriesId && <>
+              <Text style={styles.label}>Aplicar alterações a</Text>
+              <View style={styles.subjectChoices}>
+                {(['only', 'following'] as const).filter((scope) => scope === 'only' || (!editing.completed &&
+                  (editing.occurrenceDate ?? '') >= localDateKey() && (editing.dueDate ?? '') >= localDateKey())).map((scope) => (
+                  <Pressable key={scope} accessibilityRole="radio" accessibilityState={{ selected: editScope === scope }}
+                    onPress={() => setEditScope(scope)} style={[styles.subjectChoice, editScope === scope && styles.subjectChoiceSelected]}>
+                    <Text style={[styles.subjectChoiceText, editScope === scope && styles.subjectChoiceTextSelected]}>{scope === 'only' ? 'Somente esta' : 'Esta e as próximas'}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            </>}
             <FormField label="Título" value={title} onChangeText={setTitle} placeholder="Título da atividade..." returnKeyType="next" />
             <FormField label="Descrição (opcional)" value={description} onChangeText={setDescription} placeholder="Adicione uma descrição detalhada..." multiline />
-            <Text style={styles.label}>Disciplina</Text>
+            <Text style={styles.label}>Disciplina (opcional)</Text>
             <View style={styles.subjectChoices}>
-              {subjects.map((subject) => (
+              <Pressable accessibilityRole="radio" accessibilityState={{ selected: !subjectId }} onPress={() => setSubjectId('')}
+                style={[styles.subjectChoice, !subjectId && styles.subjectChoiceSelected]}>
+                <Text style={[styles.subjectChoiceText, !subjectId && styles.subjectChoiceTextSelected]}>Sem disciplina</Text>
+              </Pressable>
+              {subjects.filter((subject) => !subject.archivedAt || subject.id === editing?.subjectId).map((subject) => (
                 <Pressable key={subject.id} onPress={() => setSubjectId(subject.id)}
+                  accessibilityRole="radio" accessibilityState={{ selected: subjectId === subject.id }}
                   style={[styles.subjectChoice, subjectId === subject.id && styles.subjectChoiceSelected]}>
-                  <Text numberOfLines={1} style={[styles.subjectChoiceText, subjectId === subject.id && styles.subjectChoiceTextSelected]}>{subject.name}</Text>
+                  <Text numberOfLines={1} style={[styles.subjectChoiceText, subjectId === subject.id && styles.subjectChoiceTextSelected]}>{subject.name}{subject.archivedAt ? ' · Arquivada' : ''}</Text>
                 </Pressable>
               ))}
             </View>
             <FormField
-              label="Data de entrega"
+              label={frequency === 'none' ? 'Data de entrega (opcional)' : editing?.seriesId && editScope === 'only' ? 'Data desta ocorrência' : 'Data inicial da repetição'}
               value={dueDateInput}
               onChangeText={setDueDateInput}
               placeholder="DD/MM/AAAA"
               keyboardType="numbers-and-punctuation"
               maxLength={10}
             />
+            {dueDateInput && frequency === 'none' ? <Pressable accessibilityRole="button" onPress={() => { setDueDateInput(''); setDueTimeInput(''); }} style={styles.clearDate}>
+              <Text style={styles.clearDateText}>Deixar sem data</Text>
+            </Pressable> : null}
+            <FormField label="Horário (opcional)" value={dueTimeInput} onChangeText={setDueTimeInput}
+              placeholder="HH:MM" keyboardType="numbers-and-punctuation" maxLength={5} />
+            {(!editing?.seriesId || editScope === 'following') && !editing?.completed && <RecurrenceOptions
+              frequency={frequency} onFrequencyChange={(value) => {
+                setFrequency(value);
+                if (value === 'weekly' && weekdays.length === 0) {
+                  const date = parseDateInput(dueDateInput);
+                  setWeekdays([date ? dateFromKey(date).getDay() : new Date().getDay()]);
+                }
+              }} weekdays={weekdays} onWeekdaysChange={setWeekdays} endDate={endDateInput}
+              onEndDateChange={setEndDateInput} missedPolicy={missedPolicy} onMissedPolicyChange={setMissedPolicy}
+              allowNone={!editing?.seriesId} />}
             <View style={styles.colorWrap}>
-              <Text style={styles.label}>Cor da atividade</Text>
               <ColorOptions value={colorId} onChange={setColorId} />
             </View>
-            <PrimaryButton label="Salvar atividade" onPress={() => void save()} loading={saving} />
+            <PrimaryButton label="Salvar atividade" onPress={() => void save()} loading={saving} disabled={noteBusy} />
+            {visible && <TaskNotes key={editing?.id ?? 'new'} taskId={editing?.id} disabled={saving}
+              onBusyChange={setNoteBusy} onDraftChange={setNoteHasDraft} />}
+            {editing?.seriesId && <View style={styles.routineActions}>
+              <Pressable disabled={formLocked} style={styles.secondaryButton} onPress={() => void openHistory()}><Text style={styles.secondaryText}>Ver histórico da rotina</Text></Pressable>
+              <Pressable disabled={formLocked} style={styles.clearDate} onPress={() => stopFollowing(editing)}><Text style={styles.missed}>Encerrar próximas repetições</Text></Pressable>
+            </View>}
+            </>}
           </ScrollView>
         </View>
       </Modal>
@@ -223,4 +370,9 @@ const styles = StyleSheet.create({
   subjectChoiceText: { color: '#434750', fontSize: 13 },
   subjectChoiceTextSelected: { color: '#1A4B8C', fontWeight: '700' },
   colorWrap: { backgroundColor: '#F0F2F5', borderRadius: 14, padding: 15, marginBottom: 20, gap: 6 },
+  clearDate: { alignSelf: 'flex-start', paddingVertical: 8, marginBottom: 10 },
+  clearDateText: { color: '#005DB7', fontSize: 13, fontWeight: '600' },
+  missed: { color: '#BA1A1A', fontSize: 13 },
+  routineActions: { gap: 12, marginTop: 14 },
+  historyCard: { padding: 14, borderRadius: 12, backgroundColor: '#fff', gap: 6, marginBottom: 10 },
 });

@@ -1,22 +1,29 @@
 # MeuCronograma
 
-Aplicativo de rotina acadêmica feito com Expo e React Native. O MVP funciona offline no Android e sincroniza com Supabase quando a pessoa entra numa conta e há conexão.
+Aplicativo de organização pessoal e acadêmica feito com Expo e React Native. O MVP funciona offline no Android e sincroniza com Supabase quando a pessoa entra numa conta e há conexão. As decisões de produto e próximas etapas estão em `PLANO.md`.
 
 ## Fluxos do MVP
 
-- Cadastro e edição de disciplinas, professor, cor e vários horários semanais.
+- Disciplinas dos tipos Matéria (professor e horários de aula) e Cotidiano (nome e cor).
+- Arquivamento e restauração de disciplinas, preservando atividades e seus vínculos. Aulas de disciplinas arquivadas saem da agenda ativa; atividades pendentes continuam visíveis.
 - Agenda diária com navegação entre datas.
-- Cadastro, edição, conclusão, reabertura, exclusão e filtro de atividades.
+- Cadastro, edição, conclusão, reabertura, exclusão e filtro de atividades, com disciplina e data opcionais. Horário opcional quando houver data.
+- Atividades sem disciplina aparecem com o rótulo "Sem disciplina"; atividades sem data ficam depois das datadas na lista de atividades e não entram na agenda de um dia específico.
+- Repetição diária, por dias da semana ou mensal, com término opcional. Meses menores usam o último dia disponível sem perder o dia original da rotina.
+- Cada ocorrência tem conclusão e data de conclusão próprias. É possível manter atrasadas pendentes ou marcá-las como não concluídas ao terminar o dia.
+- Edição de somente uma ocorrência ou desta e das próximas, cancelamento individual e encerramento das próximas repetições, preservando o histórico anterior.
+- O botão "Ver histórico" mostra conclusões e ocorrências não concluídas. Dentro de uma recorrência, "Ver histórico da rotina" reúne as ocorrências anteriores e a atual.
+- Cards de anotações livres no andamento da atividade, com data/hora, edição e remoção. Nas recorrentes, os textos pertencem à ocorrência e podem ser consultados juntos no histórico da rotina.
 - Uso como visitante sem conexão; os dados permanecem no aparelho.
 - Conta por e-mail e senha, confirmação por e-mail, recuperação de senha e sincronização automática.
 - Ao entrar numa conta, os dados do visitante são preservados junto aos dados já existentes. A sincronização escolhe a edição com `updated_at` mais recente; a nuvem vence empates.
 
-Notas, importação do portal da instituição, login Google, web, iOS e pagamentos não fazem parte do MVP.
+Importação do portal da instituição, módulo independente de notas, login Google, web, iOS e pagamentos não fazem parte desta entrega.
 
 ## Configuração local
 
-1. Instale as dependências com `npm install`.
-2. Crie um projeto Supabase e aplique `supabase/migrations/202611300001_initial_schema.sql` pelo SQL Editor.
+1. Use Node.js 24 ou superior e instale as dependências com `npm install`.
+2. Crie um projeto Supabase e aplique os arquivos em `supabase/migrations` em ordem de nome pelo SQL Editor. Em um projeto existente, aplique somente as migrations ainda não executadas. Esta versão requer também `202612090003_task_notes.sql`, após as migrations de disciplinas e recorrência, antes de sincronizar.
 3. Copie `.env.example` para `.env` e configure `EXPO_PUBLIC_SUPABASE_URL` e `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
 4. No Supabase Auth, habilite cadastro por e-mail, confirmação de e-mail e recuperação de senha. Adicione `meucronograma://auth/callback` à lista de URLs de redirecionamento.
 5. Inicie com `npm run android` ou `npm start`.
@@ -26,5 +33,29 @@ Sem variáveis Supabase, o app continua disponível em modo visitante; login e s
 ## Desenvolvimento e validação
 
 - `npm run typecheck` verifica os tipos TypeScript.
-- `npm test` executa os testes unitários de regras de data e resolução de conflitos.
-- O banco local usa migrações versionadas por `PRAGMA user_version`. Registros de demonstração não são inseridos automaticamente.
+- `npm test` executa os testes de datas, conflitos e integração dos repositórios/migrações com SQLite real via `node:sqlite`. Esses testes não equivalem a testes em aparelho Android ou no Supabase real.
+- Os testes de sincronização usam SQLite local real e um transporte Supabase simulado. Eles verificam ordem de envio, tipos, IDs e conflitos; não executam as migrations PostgreSQL ou as políticas RLS.
+- O banco local usa migrações versionadas por `PRAGMA user_version`; a versão 4 adiciona anotações, preservando atividades, recorrências e a fila anterior. A migração local ocorre automaticamente ao abrir o app atualizado.
+- Há testes da interface de anotações com renderização simulada de React Native, incluindo preservação de rascunhos após falha e remoção recebida da nuvem. Ainda é necessário conferir o comportamento e o layout no aparelho.
+- Registros de demonstração não são inseridos automaticamente. Em desenvolvimento e modo visitante, use Configurações → Carregar dados de exemplo.
+
+## Comportamento da recorrência
+
+- `task_series` guarda a regra e suas versões por período; `tasks` guarda os dados de cada ocorrência. IDs derivados da rotina e da data evitam duplicatas quando dois aparelhos geram as mesmas ocorrências.
+- O app prepara uma prévia de aproximadamente um mês e materializa datas adicionais ao navegar na agenda. O histórico é recuperado desde o início da rotina, inclusive após um período offline.
+- Os estados são calculados pelas datas locais do aparelho: uma ocorrência com encerramento automático fica não concluída quando seu dia termina. O app atualiza a apresentação ao abrir, retomar, trocar de aba ou passar da meia-noite. Não depende de execução em segundo plano nem de internet.
+- Concluir depois do prazo mantém a data prevista e registra a data/hora efetiva. Conclusões antigas migradas não recebem uma data de conclusão inventada.
+- "Esta e as próximas" está disponível para ocorrências de hoje ou futuras ainda não concluídas. Preserva ocorrências anteriores, conclusões e outras exceções editadas individualmente; a ocorrência selecionada recebe a alteração. Editar uma ocorrência passada usa "Somente esta".
+- Arquivar preserva pendências anteriores e do próprio dia e suspende ocorrências posteriores. Restaurar retoma a partir do dia da restauração, sem gerar ocorrências dos dias inteiros arquivados. Conclusões e edições individuais explícitas continuam preservadas.
+- Registros gerados automaticamente não substituem conclusões ou edições explícitas recebidas da nuvem. Entre alterações explícitas continua valendo a política de última edição.
+
+## Anotações de andamento
+
+- Salve uma atividade e abra seus detalhes. Na seção **Andamento**, escreva e use **Adicionar anotação**. O card é salvo independentemente das demais alterações do formulário.
+- As anotações mantêm a data/hora original de criação; atualizações exibem também a data/hora da última alteração. Os cards mais recentes aparecem primeiro e preservam quebras de linha.
+- Nas recorrentes, cada anotação pertence a uma ocorrência. **Ver histórico da rotina** reúne os registros de todas as ocorrências, identificando atividade, data e eventuais cancelamentos.
+- Uma anotação não conclui a atividade nem altera sua data de conclusão. Ocorrências anotadas são preservadas como registros explícitos quando regras ou arquivamentos retiram outras ocorrências automáticas da agenda.
+- Cancelar uma atividade com anotações retira-a das pendências, mas mantém uma entrada de consulta no histórico. Ela aparece como cancelada, sem controles de conclusão ou edição. As anotações dessa entrada ficam disponíveis para leitura.
+- Ao converter uma atividade pontual em recorrente, as anotações acompanham apenas a primeira ocorrência, mantendo IDs e datas de criação; não são copiadas para cada repetição.
+- A remoção de uma anotação é sincronizada como exclusão lógica. Arquivar uma disciplina não apaga os textos. Ao sair de uma conta já sincronizada, as anotações também são retiradas do cache local daquela conta.
+- Tudo funciona em modo visitante/offline. Ao entrar numa conta, atividades são enviadas antes das anotações para preservar seus vínculos. Edições da mesma anotação seguem a política de última edição; notas criadas separadamente em aparelhos diferentes são preservadas como cards distintos.

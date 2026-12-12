@@ -1,5 +1,4 @@
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
-import { useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { EmptyState } from '@/components/EmptyState';
@@ -7,6 +6,8 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { listDaySchedule, listTasks } from '@/data/repositories';
 import { useAuth } from '@/features/auth/AuthProvider';
 import { SUBJECT_COLORS, type TaskWithSubject } from '@/types/domain';
+import { refreshRecurringTasks } from '@/data/recurringTasks';
+import { useTaskRefresh } from '@/features/useTaskRefresh';
 
 const DAY_NAMES = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
 const MONTH_NAMES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -17,7 +18,7 @@ function localDateKey(date: Date): string {
 
 export default function HomeScreen() {
   const db = useSQLiteContext();
-  const { ownerId, isReady } = useAuth();
+  const { ownerId, isReady, syncStatus } = useAuth();
   const [selectedDate, setSelectedDate] = useState(() => new Date());
   const [schedule, setSchedule] = useState<Awaited<ReturnType<typeof listDaySchedule>>>([]);
   const [tasks, setTasks] = useState<TaskWithSubject[]>([]);
@@ -28,14 +29,15 @@ export default function HomeScreen() {
 
   const reload = useCallback(async () => {
     if (!isReady || !ownerId) return;
+    await refreshRecurringTasks(db, ownerId, localDateKey(selectedDate));
     const [nextSchedule, allTasks] = await Promise.all([
       listDaySchedule(db, ownerId, selectedDate.getDay()), listTasks(db, ownerId),
     ]);
     setSchedule(nextSchedule);
-    setTasks(allTasks.filter((task) => !task.completed && task.dueDate === localDateKey(selectedDate)));
-  }, [db, isReady, ownerId, selectedDate]);
+    setTasks(allTasks.filter((task) => task.status === 'pending' && task.dueDate === localDateKey(selectedDate)));
+  }, [db, isReady, ownerId, selectedDate, syncStatus]);
 
-  useFocusEffect(useCallback(() => { void reload(); }, [reload]));
+  useTaskRefresh(reload);
 
   function shiftDate(days: number) {
     setSelectedDate((current) => {

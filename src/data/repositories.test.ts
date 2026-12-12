@@ -1,0 +1,609 @@
+/// <reference types="node" />
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import type { SQLiteDatabase } from 'expo-sqlite';
+import { migrateDatabase } from './database';
+import { loadDemoData } from './demoData';
+import { refreshRecurringTasks, saveRecurringTask, stopRecurringTask, occurrenceId } from './recurringTasks';
+import type { RecurrenceRule } from '@/types/domain';
+import { synchronizeAccount } from './sync';
+import { createRemoteStore } from './testing/remoteStore';
+import { deleteTaskNote, listRoutineNotes, listTaskNotes, saveTaskNote } from './taskNotes';
+import {
+  clearOwnerData, listDaySchedule, listSubjects, listTasks, saveScheduleSlot, saveSubject, saveTask,
+  setSubjectArchived, setTaskCompleted,
+} from './repositories';
+
+jest.mock('expo-crypto', () => ({
+  randomUUID: () => require('node:crypto').randomUUID(),
+  CryptoDigestAlgorithm: { SHA256: 'sha256' },
+  digestStringAsync: async (algorithm: string, text: string) => require('node:crypto').createHash(algorithm).update(text).digest('hex'),
+}));
+jest.mock('./supabase', () => ({ supabase: null }));
+
+// Execute the application's SQL against real SQLite. Only the Expo native bridge is replaced.
+let sqlite: DatabaseSync;
+let db: SQLiteDatabase;
+const ownerId = 'guest:local';
+
+beforeEach(() => {
+  sqlite = new DatabaseSync(':memory:');
+  db = {
+    execAsync: async (sql: string) => { sqlite.exec(sql); },
+    getFirstAsync: async (sql: string, ...params: SQLInputValue[]) => sqlite.prepare(sql).get(...params) ?? null,
+    getAllAsync: async (sql: string, ...params: SQLInputValue[]) => sqlite.prepare(sql).all(...params),
+    runAsync: async (sql: string, ...params: SQLInputValue[]) => sqlite.prepare(sql).run(...params),
+    withTransactionAsync: async (task: () => Promise<void>) => {
+      sqlite.exec('BEGIN');
+      try {
+        await task();
+        sqlite.exec('COMMIT');
+      } catch (error) {
+        sqlite.exec('ROLLBACK');
+        throw error;
+      }
+    },
+  } as unknown as SQLiteDatabase;
+});
+
+afterEach(() => { sqlite.close(); jest.useRealTimers(); });
+
+it('upgrades v1 without losing tasks, completed/deleted state, schedules or pending sync', async () => {
+  // Stop just before v2, leaving the original v1 schema installed.
+  jest.spyOn(db, 'withTransactionAsync').mockRejectedValueOnce(new Error('before v2'));
+  await expect(migrateDatabase(db)).rejects.toThrow('before v2');
+  sqlite.exec(`
+    INSERT INTO subjects VALUES ('subject', '${ownerId}', 'Matemática', 'Ana', 'blue', '2026-12-01', NULL, 4);
+    INSERT INTO schedule_slots VALUES ('slot', '${ownerId}', 'subject', 1, '08:00', '09:00', '12', '2026-12-01', NULL, 1);
+    INSERT INTO tasks VALUES ('task', '${ownerId}', 'subject', 'Revisar', '', '2026-12-10', 'blue', 1, '2026-12-01', NULL, 3);
+    INSERT INTO tasks VALUES ('deleted', '${ownerId}', 'subject', 'Antiga', '', '2026-12-09', 'red', 0, '2026-12-01', '2026-12-01', 2);
+    INSERT INTO sync_queue VALUES ('tasks', 'task', '${ownerId}', 3, '2026-12-01');
+  `);
+  const tasksBefore = sqlite.prepare('SELECT * FROM tasks ORDER BY id').all();
+  await migrateDatabase(db);
+  await migrateDatabase(db);
+  expect(sqlite.prepare('SELECT * FROM tasks ORDER BY id').all()).toEqual(
+    tasksBefore.map((task) => ({ ...task, due_time: null, series_id: null, recurrence_root_id: null,
+      occurrence_date: null, is_override: 0, missed_policy: 'carry', completed_at: null })),
+  );
+  expect(await listSubjects(db, ownerId)).toEqual([
+    expect.objectContaining({ kind: 'academic', archivedAt: null, schedule: [expect.objectContaining({ id: 'slot' })] }),
+  ]);
+  expect(sqlite.prepare('SELECT * FROM sync_queue').all()).toHaveLength(1);
+  expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 });
+});
+
+it('creates, edits and completes tasks without a discipline or date; sorts undated tasks last', async () => {
+  await migrateDatabase(db);
+  const id = await saveTask(db, ownerId, {
+    title: 'Comprar pão', description: '', subjectId: null, dueDate: null, colorId: 'orange',
+  });
+  await saveTask(db, ownerId, {
+    title: 'Consulta', description: '', subjectId: null, dueDate: '2026-12-10', dueTime: '09:30', colorId: 'green',
+  });
+  const tasks = await listTasks(db, ownerId);
+  expect(tasks.map((task) => task.title)).toEqual(['Consulta', 'Comprar pão']);
+  expect(tasks[1]).toMatchObject({ id, subjectId: null, subjectName: 'Sem disciplina', dueDate: null });
+  await saveTask(db, ownerId, { ...tasks[1], title: 'Comprar frutas' });
+  await setTaskCompleted(db, ownerId, id, true);
+  expect(await listTasks(db, ownerId, 'completed')).toEqual([
+    expect.objectContaining({ id, title: 'Comprar frutas', completed: true, subjectId: null, dueDate: null }),
+  ]);
+});
+
+it('rolls back an interrupted upgrade so the existing database can be upgraded again', async () => {
+  jest.spyOn(db, 'withTransactionAsync').mockRejectedValueOnce(new Error('before v2'));
+  await expect(migrateDatabase(db)).rejects.toThrow('before v2');
+  const originalExec = db.execAsync.bind(db);
+  jest.spyOn(db, 'execAsync').mockImplementationOnce(originalExec).mockImplementationOnce(async () => {
+    sqlite.exec("ALTER TABLE subjects ADD COLUMN kind TEXT NOT NULL DEFAULT 'academic'");
+    throw new Error('interrupted migration');
+  });
+  await expect(migrateDatabase(db)).rejects.toThrow('interrupted migration');
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 1 });
+  expect(sqlite.prepare('PRAGMA table_info(subjects)').all().some((column) => column.name === 'kind')).toBe(false);
+  await migrateDatabase(db);
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 });
+});
+
+it('archives/restores without touching activities, schedules or their historical links', async () => {
+  await migrateDatabase(db);
+  const subjectId = await saveSubject(db, ownerId, { name: 'História', colorId: 'blue' });
+  await saveScheduleSlot(db, ownerId, { subjectId, weekday: 1, startTime: '08:00', endTime: '09:00' });
+  await saveTask(db, ownerId, { subjectId, title: 'Revisar', description: '', dueDate: null, colorId: 'blue' });
+  const taskBefore = sqlite.prepare('SELECT * FROM tasks').get();
+  const slotBefore = sqlite.prepare('SELECT * FROM schedule_slots').get();
+
+  await setSubjectArchived(db, ownerId, subjectId, true);
+  await saveSubject(db, ownerId, { id: subjectId, name: 'História', colorId: 'blue' });
+  expect(await listSubjects(db, ownerId)).toEqual([]);
+  expect(await listSubjects(db, ownerId, 'archived')).toHaveLength(1);
+  expect(await listDaySchedule(db, ownerId, 1)).toEqual([]);
+  expect(await listTasks(db, ownerId, 'pending')).toEqual([
+    expect.objectContaining({ subjectId, subjectName: 'História', subjectArchivedAt: expect.any(String) }),
+  ]);
+  expect(sqlite.prepare('SELECT * FROM tasks').get()).toEqual(taskBefore);
+  expect(sqlite.prepare('SELECT * FROM schedule_slots').get()).toEqual(slotBefore);
+  expect(sqlite.prepare("SELECT version FROM sync_queue WHERE entity_type='subjects'").get()).toEqual({ version: 3 });
+
+  await setSubjectArchived(db, ownerId, subjectId, false);
+  expect(await listSubjects(db, ownerId)).toHaveLength(1);
+  expect(await listDaySchedule(db, ownerId, 1)).toHaveLength(1);
+  expect(sqlite.prepare('SELECT * FROM tasks').get()).toEqual(taskBefore);
+});
+
+it('keeps hidden academic schedules when switching a discipline to everyday and back', async () => {
+  await migrateDatabase(db);
+  const id = await saveSubject(db, ownerId, { name: 'Estudos', colorId: 'purple' });
+  await saveScheduleSlot(db, ownerId, { subjectId: id, weekday: 2, startTime: '10:00', endTime: '11:00' });
+  await saveSubject(db, ownerId, { id, name: 'Estudos', colorId: 'purple', kind: 'everyday' });
+  expect(await listDaySchedule(db, ownerId, 2)).toEqual([]);
+  await saveSubject(db, ownerId, { id, name: 'Estudos', colorId: 'purple', kind: 'academic' });
+  expect(await listDaySchedule(db, ownerId, 2)).toHaveLength(1);
+});
+
+it('prevents assigning new tasks to archived or other users disciplines, while allowing existing tasks to be edited', async () => {
+  await migrateDatabase(db);
+  const subjectId = await saveSubject(db, ownerId, { name: 'Trabalho', kind: 'everyday', colorId: 'green' });
+  const input = { subjectId, title: 'Enviar proposta', description: '', dueDate: null, colorId: 'green' as const };
+  const id = await saveTask(db, ownerId, input);
+  await setSubjectArchived(db, ownerId, subjectId, true);
+  await expect(saveTask(db, ownerId, input)).rejects.toThrow('disciplina ativa');
+  await expect(saveTask(db, 'other-owner', input)).rejects.toThrow('disciplina ativa');
+  await saveTask(db, ownerId, { ...input, id, title: 'Revisar proposta' });
+  expect(await listTasks(db, ownerId)).toEqual([expect.objectContaining({ title: 'Revisar proposta', subjectId })]);
+  expect(await listTasks(db, 'other-owner')).toEqual([]);
+});
+
+it('rejects a time without a date and keeps the database and sync queue untouched on failure', async () => {
+  await migrateDatabase(db);
+  await expect(saveTask(db, ownerId, {
+    subjectId: null, title: 'Consulta', description: '', dueDate: null, dueTime: '09:00', colorId: 'blue',
+  })).rejects.toThrow('data e um horário');
+  expect(await listTasks(db, ownerId)).toEqual([]);
+  expect(sqlite.prepare('SELECT * FROM sync_queue').all()).toEqual([]);
+});
+
+it('loads example data without nested transactions and can resume without duplicating records', async () => {
+  await migrateDatabase(db);
+  await loadDemoData(db, ownerId);
+  await loadDemoData(db, ownerId);
+  expect(await listSubjects(db, ownerId)).toHaveLength(4);
+  expect(await listTasks(db, ownerId)).toHaveLength(5);
+  expect(sqlite.prepare('SELECT * FROM schedule_slots').all()).toHaveLength(5);
+});
+
+const dailyRule: RecurrenceRule = {
+  frequency: 'daily', weekdays: [], startDate: '2026-12-09', endDate: '2026-12-15',
+  anchorDate: '2026-12-09', missedPolicy: 'carry',
+};
+const routineInput = { title: 'Treino', description: 'Caminhada', subjectId: null, dueDate: '2026-12-09', colorId: 'green' as const };
+
+async function prepareRecurringTest() {
+  jest.useFakeTimers().setSystemTime(new Date('2026-12-09T12:00:00'));
+  await migrateDatabase(db);
+}
+
+it('materializes independently addressable occurrences and does not duplicate/requeue on refresh', async () => {
+  await prepareRecurringTest();
+  await saveRecurringTask(db, ownerId, routineInput, dailyRule);
+  const initial = await listTasks(db, ownerId);
+  expect(initial).toHaveLength(7);
+  expect(new Set(initial.map((task) => task.id)).size).toBe(7);
+  expect(initial[0].id).toBe(await occurrenceId(initial[0].recurrenceRootId!, '2026-12-09'));
+  expect(initial[0].id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  const queue = sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all();
+  await Promise.all([refreshRecurringTasks(db, ownerId), refreshRecurringTasks(db, ownerId)]);
+  expect(await listTasks(db, ownerId)).toEqual(initial);
+  expect(sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all()).toEqual(queue);
+  await setTaskCompleted(db, ownerId, initial[0].id, true);
+  await refreshRecurringTasks(db, ownerId);
+  expect(await listTasks(db, ownerId, 'completed')).toEqual([
+    expect.objectContaining({ id: initial[0].id, completedAt: expect.any(String) }),
+  ]);
+  expect(await listTasks(db, ownerId, 'pending')).toHaveLength(6);
+});
+
+it('edits and cancels only one occurrence, preserving the exception through later generation', async () => {
+  await prepareRecurringTest();
+  await saveRecurringTask(db, ownerId, routineInput, dailyRule);
+  const initial = await listTasks(db, ownerId);
+  await saveRecurringTask(db, ownerId, { ...initial[1], title: 'Treino leve', dueDate: '2026-12-11' }, dailyRule, 'only');
+  await stopRecurringTask(db, ownerId, initial[2].id, 'only');
+  await refreshRecurringTasks(db, ownerId);
+  const after = await listTasks(db, ownerId);
+  expect(after).toHaveLength(6);
+  expect(after.find((task) => task.id === initial[1].id)).toMatchObject({ title: 'Treino leve', occurrenceDate: '2026-12-10', dueDate: '2026-12-11', isOverride: true });
+  expect(after.find((task) => task.id === initial[0].id)).toEqual(initial[0]);
+  expect(after.some((task) => task.id === initial[2].id)).toBe(false);
+});
+
+it('changes this and following occurrences without rewriting earlier history or duplicating dates', async () => {
+  await prepareRecurringTest();
+  await saveRecurringTask(db, ownerId, routineInput, dailyRule);
+  const initial = await listTasks(db, ownerId);
+  await setTaskCompleted(db, ownerId, initial[0].id, true);
+  const history = sqlite.prepare('SELECT * FROM tasks WHERE id=?').get(initial[0].id);
+  const previousPending = sqlite.prepare('SELECT * FROM tasks WHERE id=?').get(initial[1].id);
+  await saveRecurringTask(db, ownerId, { ...initial[2], title: 'Treino novo' }, { ...dailyRule, startDate: initial[2].dueDate! }, 'following');
+  await refreshRecurringTasks(db, ownerId);
+  const after = await listTasks(db, ownerId);
+  expect(after).toHaveLength(7);
+  expect(sqlite.prepare('SELECT * FROM tasks WHERE id=?').get(initial[1].id)).toEqual(previousPending);
+  expect(after.filter((task) => task.dueDate! >= '2026-12-11').every((task) => task.title === 'Treino novo')).toBe(true);
+  expect(after.find((task) => task.id === initial[2].id)?.recurrenceRootId).toBe(initial[0].recurrenceRootId);
+  expect(sqlite.prepare('SELECT * FROM tasks WHERE id=?').get(initial[0].id)).toEqual(history);
+  expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+});
+
+it('derives missed status offline after midnight while preserving late completion time', async () => {
+  await prepareRecurringTest();
+  await saveRecurringTask(db, ownerId, routineInput, { ...dailyRule, missedPolicy: 'close' });
+  const first = (await listTasks(db, ownerId))[0];
+  jest.setSystemTime(new Date('2026-12-10T09:00:00'));
+  await refreshRecurringTasks(db, ownerId);
+  expect(await listTasks(db, ownerId, 'history')).toEqual([expect.objectContaining({ id: first.id, status: 'missed', completed: false })]);
+  expect(await listTasks(db, ownerId, 'pending')).toHaveLength(6);
+  await setTaskCompleted(db, ownerId, first.id, true);
+  const completed = (await listTasks(db, ownerId, 'completed'))[0];
+  expect(completed.completedAt).toBe(new Date().toISOString());
+  expect(completed.dueDate).toBe('2026-12-09');
+  await expect(saveRecurringTask(db, ownerId, completed, { ...dailyRule, startDate: '2026-12-09' }, 'following'))
+    .rejects.toThrow('preservar o histórico');
+});
+
+it('does not create backlog for archived days and resumes without losing old pendencies', async () => {
+  await prepareRecurringTest();
+  const subjectId = await saveSubject(db, ownerId, { name: 'Exercícios', kind: 'everyday', colorId: 'green' });
+  await saveRecurringTask(db, ownerId, { ...routineInput, subjectId }, dailyRule);
+  const initial = await listTasks(db, ownerId);
+  await setSubjectArchived(db, ownerId, subjectId, true);
+  expect((await listTasks(db, ownerId)).map((task) => task.dueDate)).toEqual(['2026-12-09']);
+  jest.setSystemTime(new Date('2026-12-12T12:00:00'));
+  await setSubjectArchived(db, ownerId, subjectId, false);
+  const resumed = await listTasks(db, ownerId);
+  expect(resumed.map((task) => task.dueDate)).toEqual(['2026-12-09', '2026-12-12', '2026-12-13', '2026-12-14', '2026-12-15']);
+  expect(resumed[0].id).toBe(initial[0].id);
+  expect(resumed.find((task) => task.dueDate === '2026-12-12')?.id).toBe(initial[3].id);
+  expect(sqlite.prepare('SELECT ended_at FROM subject_pauses').get()?.ended_at).not.toBeNull();
+});
+
+it('removes pre-generated archived days even when a device learns about the pause after those days passed', async () => {
+  await prepareRecurringTest();
+  const subjectId = await saveSubject(db, ownerId, { name: 'Trabalho', kind: 'everyday', colorId: 'blue' });
+  await saveRecurringTask(db, ownerId, { ...routineInput, subjectId }, dailyRule);
+  // Simulate a pause received from another device after a period offline.
+  sqlite.prepare('INSERT INTO subject_pauses (id, owner_id, subject_id, started_at, ended_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run('pause', ownerId, subjectId, new Date('2026-12-09T13:00:00').toISOString(), new Date('2026-12-12T10:00:00').toISOString(), new Date('2026-12-12T10:00:00').toISOString());
+  jest.setSystemTime(new Date('2026-12-13T12:00:00'));
+  await refreshRecurringTasks(db, ownerId);
+  expect((await listTasks(db, ownerId)).some((task) => ['2026-12-10', '2026-12-11'].includes(task.dueDate!))).toBe(false);
+});
+
+it('stops future repetition while preserving completed occurrences and earlier history', async () => {
+  await prepareRecurringTest();
+  await saveRecurringTask(db, ownerId, routineInput, dailyRule);
+  const initial = await listTasks(db, ownerId);
+  await setTaskCompleted(db, ownerId, initial[4].id, true);
+  await stopRecurringTask(db, ownerId, initial[2].id, 'following');
+  await refreshRecurringTasks(db, ownerId);
+  const remaining = await listTasks(db, ownerId);
+  expect(new Set(remaining.map((task) => task.id))).toEqual(new Set([initial[0].id, initial[1].id, initial[4].id]));
+});
+
+it('materializes a future start beyond the usual preview window', async () => {
+  await prepareRecurringTest();
+  await saveRecurringTask(db, ownerId, { ...routineInput, dueDate: '2027-03-31' }, {
+    ...dailyRule, frequency: 'monthly', startDate: '2027-03-31', anchorDate: '2027-03-31', endDate: '2027-05-31',
+  });
+  expect((await listTasks(db, ownerId)).map((task) => task.dueDate)).toEqual(['2027-03-31', '2027-04-30']);
+});
+
+it('syncs series before occurrences, preserves stable IDs on login and serializes boolean flags', async () => {
+  await prepareRecurringTest();
+  const subjectId = await saveSubject(db, ownerId, { name: 'Exercícios', kind: 'everyday', colorId: 'green' });
+  await saveRecurringTask(db, ownerId, { ...routineInput, subjectId }, dailyRule);
+  const initialIds = (await listTasks(db, ownerId)).map((task) => task.id);
+  const remote = createRemoteStore();
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  expect(remote.uploads[0].table).toBe('subjects');
+  expect(remote.uploads.findIndex((item) => item.table === 'task_series')).toBeLessThan(remote.uploads.findIndex((item) => item.table === 'tasks'));
+  expect(remote.getRows('tasks')).toHaveLength(7);
+  expect(remote.getRows('tasks')[0]).toMatchObject({ completed: false, is_override: false, user_id: 'user' });
+  expect(remote.getRows('tasks')[0]).not.toHaveProperty('owner_id');
+  expect((await listTasks(db, 'user')).map((task) => task.id)).toEqual(initialIds);
+  expect(sqlite.prepare('SELECT * FROM sync_queue').all()).toEqual([]);
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  expect(remote.getRows('tasks')).toHaveLength(7);
+  expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+});
+
+it('downloads a routine on another device and generates exactly the same occurrence IDs', async () => {
+  await prepareRecurringTest();
+  await saveRecurringTask(db, ownerId, routineInput, dailyRule);
+  const remote = createRemoteStore();
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  const initialIds = (await listTasks(db, 'user')).map((task) => task.id);
+  const templatesOnly = createRemoteStore();
+  for (const series of remote.getRows('task_series')) templatesOnly.put('task_series', series);
+  sqlite.exec('DELETE FROM tasks; DELETE FROM task_series; DELETE FROM sync_queue;');
+  await synchronizeAccount(db, 'user', 'guest:other-device', templatesOnly.client);
+  expect((await listTasks(db, 'user')).map((task) => task.id)).toEqual(initialIds);
+  expect(templatesOnly.getRows('tasks')).toHaveLength(7);
+});
+
+it('does not let a generated snapshot overwrite a remote completion, even with a later timestamp', async () => {
+  await prepareRecurringTest();
+  await saveRecurringTask(db, ownerId, routineInput, dailyRule);
+  const remote = createRemoteStore();
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  const first = remote.getRows('tasks')[0];
+  remote.put('tasks', { ...first, completed: true, completed_at: '2026-12-09T13:00:00.000Z', is_override: true, updated_at: '2026-12-09T13:00:00.000Z' });
+  sqlite.prepare("UPDATE tasks SET updated_at='2026-12-10T13:00:00.000Z', sync_version=2 WHERE id=?").run(String(first.id));
+  sqlite.prepare("INSERT INTO sync_queue VALUES ('tasks', ?, 'user', 2, '2026-12-10T13:00:00.000Z')").run(String(first.id));
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  expect((await listTasks(db, 'user', 'completed'))[0]).toMatchObject({ id: first.id, completed: true });
+});
+
+it('can reopen a standalone task after syncing a completion', async () => {
+  await prepareRecurringTest();
+  const id = await saveTask(db, ownerId, routineInput);
+  await setTaskCompleted(db, ownerId, id, true);
+  const remote = createRemoteStore();
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  await setTaskCompleted(db, 'user', id, false);
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  expect(remote.getRows('tasks')[0].completed).toBe(false);
+  expect(await listTasks(db, 'user', 'pending')).toHaveLength(1);
+});
+
+it('syncs changes to future snapshots even if edits happen within the same clock tick', async () => {
+  await prepareRecurringTest();
+  await saveRecurringTask(db, ownerId, routineInput, dailyRule);
+  const remote = createRemoteStore();
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  const tasks = await listTasks(db, 'user');
+  await saveRecurringTask(db, 'user', { ...tasks[2], title: 'Novo treino' }, { ...dailyRule, startDate: tasks[2].dueDate! }, 'following');
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  expect(remote.getRows('tasks').filter((task) => String(task.due_date) >= '2026-12-11').every((task) => task.title === 'Novo treino')).toBe(true);
+  expect((await listTasks(db, 'user')).filter((task) => task.dueDate! >= '2026-12-11').every((task) => task.title === 'Novo treino')).toBe(true);
+  expect(sqlite.prepare('SELECT * FROM sync_queue').all()).toEqual([]);
+});
+
+it('rolls back an invalid series edit without truncating the existing routine or queue', async () => {
+  await prepareRecurringTest();
+  await saveRecurringTask(db, ownerId, routineInput, dailyRule);
+  const tasks = await listTasks(db, ownerId);
+  const seriesBefore = sqlite.prepare('SELECT * FROM task_series').all();
+  const queueBefore = sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all();
+  await expect(saveRecurringTask(db, ownerId, tasks[2], { ...dailyRule, frequency: 'weekly', weekdays: [], startDate: tasks[2].dueDate! }, 'following'))
+    .rejects.toThrow('dia da semana');
+  expect(sqlite.prepare('SELECT * FROM task_series').all()).toEqual(seriesBefore);
+  expect(sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all()).toEqual(queueBefore);
+  expect(await listTasks(db, ownerId)).toEqual(tasks);
+});
+
+it('removes obsolete future dates after changing the repetition to selected weekdays', async () => {
+  await prepareRecurringTest();
+  await saveRecurringTask(db, ownerId, routineInput, dailyRule);
+  const initial = await listTasks(db, ownerId);
+  await saveRecurringTask(db, ownerId, initial[2], { ...dailyRule, frequency: 'weekly', weekdays: [1, 5], startDate: '2026-12-11' }, 'following');
+  await refreshRecurringTasks(db, ownerId);
+  expect((await listTasks(db, ownerId)).map((task) => task.dueDate)).toEqual(['2026-12-09', '2026-12-10', '2026-12-11', '2026-12-14']);
+});
+
+it('upgrades an existing v2 archive and pending queue without dropping its history', async () => {
+  const originalTransaction = db.withTransactionAsync.bind(db);
+  jest.spyOn(db, 'withTransactionAsync').mockImplementationOnce(originalTransaction).mockRejectedValueOnce(new Error('before v3'));
+  await expect(migrateDatabase(db)).rejects.toThrow('before v3');
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 2 });
+  sqlite.prepare('INSERT INTO subjects (id, owner_id, name, color_id, updated_at, archived_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run('archived-subject', ownerId, 'Semestre anterior', 'blue', '2026-12-01T12:00:00.000Z', '2026-12-01T12:00:00.000Z');
+  sqlite.prepare('INSERT INTO tasks (id, owner_id, subject_id, title, due_date, color_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run('previous-task', ownerId, 'archived-subject', 'Revisar', null, 'blue', '2026-12-01T12:00:00.000Z');
+  sqlite.prepare('INSERT INTO sync_queue VALUES (?, ?, ?, ?, ?)').run('tasks', 'previous-task', ownerId, 1, '2026-12-01T12:00:00.000Z');
+  await migrateDatabase(db);
+  await migrateDatabase(db);
+  expect(await listTasks(db, ownerId)).toEqual([expect.objectContaining({ id: 'previous-task', seriesId: null, subjectId: 'archived-subject' })]);
+  expect(sqlite.prepare('SELECT id, subject_id, started_at, ended_at FROM subject_pauses').all()).toEqual([
+    { id: 'archived-subject', subject_id: 'archived-subject', started_at: '2026-12-01T12:00:00.000Z', ended_at: null },
+  ]);
+  expect(sqlite.prepare('SELECT * FROM sync_queue').all()).toHaveLength(2);
+  expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+});
+
+it('catches up resumed occurrences if another device only receives the restoration days later', async () => {
+  await prepareRecurringTest();
+  const subjectId = await saveSubject(db, ownerId, { name: 'Saúde', kind: 'everyday', colorId: 'green' });
+  await saveRecurringTask(db, ownerId, { ...routineInput, subjectId }, { ...dailyRule, missedPolicy: 'close' });
+  await setSubjectArchived(db, ownerId, subjectId, true);
+  // This device receives a restoration on the 15th that happened on the 12th.
+  sqlite.prepare('UPDATE subjects SET archived_at=NULL WHERE id=?').run(subjectId);
+  sqlite.prepare('UPDATE subject_pauses SET ended_at=?, updated_at=? WHERE subject_id=?')
+    .run(new Date('2026-12-12T10:00:00').toISOString(), new Date('2026-12-12T10:00:00').toISOString(), subjectId);
+  jest.setSystemTime(new Date('2026-12-15T12:00:00'));
+  await refreshRecurringTasks(db, ownerId);
+  expect((await listTasks(db, ownerId)).map((task) => task.dueDate)).toEqual(['2026-12-09', '2026-12-12', '2026-12-13', '2026-12-14', '2026-12-15']);
+  expect(await listTasks(db, ownerId, 'history')).toHaveLength(4);
+});
+
+it('creates, edits and soft-deletes free text notes without changing standalone task completion', async () => {
+  await prepareRecurringTest();
+  const taskId = await saveTask(db, ownerId, routineInput);
+  const taskBefore = sqlite.prepare('SELECT * FROM tasks WHERE id=?').get(taskId);
+  const id = await saveTaskNote(db, ownerId, { taskId, text: 'Primeira etapa\nRevisei os exercícios.' });
+  const original = (await listTaskNotes(db, ownerId, taskId))[0];
+  expect(original).toMatchObject({ id, taskId, text: 'Primeira etapa\nRevisei os exercícios.' });
+  await saveTaskNote(db, ownerId, { id, taskId, text: 'Concluí a revisão de hoje.' });
+  expect(await listTaskNotes(db, ownerId, taskId)).toEqual([
+    expect.objectContaining({ id, text: 'Concluí a revisão de hoje.', createdAt: original.createdAt }),
+  ]);
+  expect((await listTaskNotes(db, ownerId, taskId))[0].updatedAt > original.updatedAt).toBe(true);
+  await deleteTaskNote(db, ownerId, id);
+  expect(await listTaskNotes(db, ownerId, taskId)).toEqual([]);
+  expect(sqlite.prepare('SELECT deleted_at FROM task_notes WHERE id=?').get(id)?.deleted_at).not.toBeNull();
+  expect(sqlite.prepare('SELECT * FROM tasks WHERE id=?').get(taskId)).toEqual(taskBefore);
+  expect(sqlite.prepare("SELECT version FROM sync_queue WHERE entity_type='task_notes' AND entity_id=?").get(id)).toEqual({ version: 3 });
+});
+
+it('keeps occurrence notes independent and does not change completion timestamps', async () => {
+  await prepareRecurringTest();
+  await saveRecurringTask(db, ownerId, routineInput, dailyRule);
+  const tasks = await listTasks(db, ownerId);
+  await setTaskCompleted(db, ownerId, tasks[0].id, true);
+  const completed = (await listTasks(db, ownerId, 'completed'))[0];
+  await saveTaskNote(db, ownerId, { taskId: tasks[0].id, text: 'Caminhei 30 minutos.' });
+  await saveTaskNote(db, ownerId, { taskId: tasks[1].id, text: 'Quero aumentar o percurso.' });
+  await refreshRecurringTasks(db, ownerId);
+  expect(await listTaskNotes(db, ownerId, tasks[2].id)).toEqual([]);
+  expect(await listTaskNotes(db, ownerId, tasks[0].id)).toHaveLength(1);
+  expect(await listRoutineNotes(db, ownerId, tasks[0].recurrenceRootId!)).toHaveLength(2);
+  expect((await listTasks(db, ownerId, 'completed'))[0].completedAt).toBe(completed.completedAt);
+  expect(await listTasks(db, ownerId, 'completed')).toHaveLength(1);
+  expect(await listTasks(db, ownerId, 'pending')).toHaveLength(6);
+});
+
+it('preserves a recorded occurrence on archiving and still shows its notes after explicit cancellation', async () => {
+  await prepareRecurringTest();
+  const subjectId = await saveSubject(db, ownerId, { name: 'Saúde', kind: 'everyday', colorId: 'green' });
+  await saveRecurringTask(db, ownerId, { ...routineInput, subjectId }, dailyRule);
+  const tasks = await listTasks(db, ownerId);
+  const recorded = tasks[2];
+  const id = await saveTaskNote(db, ownerId, { taskId: recorded.id, text: 'Progresso registrado para esta ocorrência.' });
+  await setSubjectArchived(db, ownerId, subjectId, true);
+  expect((await listTasks(db, ownerId)).some((task) => task.id === recorded.id)).toBe(true);
+  expect((await listTaskNotes(db, ownerId, recorded.id))[0].id).toBe(id);
+  await stopRecurringTask(db, ownerId, recorded.id, 'only');
+  expect((await listTasks(db, ownerId, 'pending')).some((task) => task.id === recorded.id)).toBe(false);
+  expect(await listTasks(db, ownerId, 'history')).toEqual([
+    expect.objectContaining({ id: recorded.id, status: 'cancelled' }),
+  ]);
+  expect(await listRoutineNotes(db, ownerId, recorded.recurrenceRootId!)).toEqual([
+    expect.objectContaining({ id, taskId: recorded.id, taskCancelled: true, dueDate: recorded.dueDate }),
+  ]);
+  expect(await listTaskNotes(db, ownerId, recorded.id)).toHaveLength(1);
+  await expect(saveTaskNote(db, ownerId, { taskId: recorded.id, text: 'Nova nota' })).rejects.toThrow('não está disponível');
+});
+
+it('rejects blank notes, notes on missing tasks and cross-owner access without writing extra queue entries', async () => {
+  await prepareRecurringTest();
+  const taskId = await saveTask(db, ownerId, routineInput);
+  const anotherTaskId = await saveTask(db, ownerId, { ...routineInput, title: 'Outra atividade' });
+  const id = await saveTaskNote(db, ownerId, { taskId, text: 'Registro privado' });
+  const queueBefore = sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all();
+  await expect(saveTaskNote(db, ownerId, { taskId, text: ' \n ' })).rejects.toThrow('Escreva uma anotação');
+  await expect(saveTaskNote(db, ownerId, { taskId: 'missing', text: 'Nota' })).rejects.toThrow('não está disponível');
+  await expect(saveTaskNote(db, 'other-owner', { taskId, text: 'Nota' })).rejects.toThrow('não está disponível');
+  await expect(saveTaskNote(db, ownerId, { id, taskId: anotherTaskId, text: 'Mover indevidamente' })).rejects.toThrow('não está mais disponível');
+  await deleteTaskNote(db, 'other-owner', id);
+  expect(await listTaskNotes(db, 'other-owner', taskId)).toEqual([]);
+  expect(await listTaskNotes(db, ownerId, taskId)).toEqual([expect.objectContaining({ text: 'Registro privado' })]);
+  expect(sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all()).toEqual(queueBefore);
+});
+
+it('moves standalone notes exactly once when converting an activity into a routine', async () => {
+  await prepareRecurringTest();
+  const taskId = await saveTask(db, ownerId, routineInput);
+  const id = await saveTaskNote(db, ownerId, { taskId, text: 'Comecei antes de transformar em rotina.' });
+  const createdAt = (await listTaskNotes(db, ownerId, taskId))[0].createdAt;
+  await saveRecurringTask(db, ownerId, { ...routineInput, id: taskId }, dailyRule);
+  const occurrences = await listTasks(db, ownerId);
+  expect(occurrences).toHaveLength(7);
+  expect(await listTaskNotes(db, ownerId, occurrences[0].id)).toEqual([
+    expect.objectContaining({ id, taskId: occurrences[0].id, createdAt }),
+  ]);
+  expect(await listTaskNotes(db, ownerId, occurrences[1].id)).toEqual([]);
+  expect(sqlite.prepare('SELECT * FROM task_notes').all()).toHaveLength(1);
+  expect(await listRoutineNotes(db, ownerId, occurrences[0].recurrenceRootId!)).toHaveLength(1);
+  expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+});
+
+it('keeps notes attached to their original occurrence across edits to future repetition', async () => {
+  await prepareRecurringTest();
+  await saveRecurringTask(db, ownerId, routineInput, dailyRule);
+  const tasks = await listTasks(db, ownerId);
+  const id = await saveTaskNote(db, ownerId, { taskId: tasks[0].id, text: 'Registro da primeira ocorrência.' });
+  await saveRecurringTask(db, ownerId, { ...tasks[2], title: 'Novo treino' }, { ...dailyRule, startDate: tasks[2].dueDate! }, 'following');
+  const following = (await listTasks(db, ownerId)).find((task) => task.id === tasks[2].id)!;
+  expect(await listRoutineNotes(db, ownerId, following.recurrenceRootId!)).toEqual([
+    expect.objectContaining({ id, taskId: tasks[0].id }),
+  ]);
+  expect(await listTaskNotes(db, ownerId, following.id)).toEqual([]);
+});
+
+it('syncs notes after their parent task, retains them on guest login and receives remote edits', async () => {
+  await prepareRecurringTest();
+  const taskId = await saveTask(db, ownerId, routineInput);
+  const id = await saveTaskNote(db, ownerId, { taskId, text: 'Anotação offline\ncom duas linhas.' });
+  const remote = createRemoteStore();
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  const noteUpload = remote.uploads.findIndex((item) => item.table === 'task_notes');
+  expect(noteUpload).toBeGreaterThan(remote.uploads.findIndex((item) => item.table === 'tasks'));
+  expect(remote.getRows('task_notes')[0]).toMatchObject({ id, task_id: taskId, user_id: 'user', text: 'Anotação offline\ncom duas linhas.' });
+  expect(remote.getRows('task_notes')[0]).not.toHaveProperty('owner_id');
+  const createdAt = (await listTaskNotes(db, 'user', taskId))[0].createdAt;
+  remote.put('task_notes', { ...remote.getRows('task_notes')[0], text: 'Texto atualizado no outro aparelho.', updated_at: '2026-12-10T12:00:00.000Z' });
+  await saveTaskNote(db, 'user', { id, taskId, text: 'Edição local anterior' });
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  expect(await listTaskNotes(db, 'user', taskId)).toEqual([
+    expect.objectContaining({ id, createdAt, text: 'Texto atualizado no outro aparelho.' }),
+  ]);
+  jest.setSystemTime(new Date('2026-12-11T12:00:00'));
+  await deleteTaskNote(db, 'user', id);
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  expect(await listTaskNotes(db, 'user', taskId)).toEqual([]);
+  expect(remote.getRows('task_notes')[0].deleted_at).not.toBeNull();
+  expect(sqlite.prepare('SELECT * FROM sync_queue').all()).toEqual([]);
+});
+
+it('merges notes written independently on two devices without replacing one another', async () => {
+  await prepareRecurringTest();
+  const taskId = await saveTask(db, ownerId, routineInput);
+  const firstId = await saveTaskNote(db, ownerId, { taskId, text: 'Nota local' });
+  const remote = createRemoteStore();
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  const template = remote.getRows('task_notes')[0];
+  remote.put('task_notes', { ...template, id: 'c3976c4e-c53c-4abb-bf09-9bd20bcf6682', text: 'Nota do outro aparelho' });
+  const secondId = await saveTaskNote(db, 'user', { taskId, text: 'Outra nota local' });
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  expect(new Set((await listTaskNotes(db, 'user', taskId)).map((note) => note.id))).toEqual(
+    new Set([firstId, secondId, 'c3976c4e-c53c-4abb-bf09-9bd20bcf6682']),
+  );
+});
+
+it('clears account notes before their parents while leaving other owners data intact', async () => {
+  await prepareRecurringTest();
+  const taskId = await saveTask(db, ownerId, routineInput);
+  await saveTaskNote(db, ownerId, { taskId, text: 'Nota a remover do cache' });
+  const otherId = await saveTask(db, 'other-owner', routineInput);
+  await saveTaskNote(db, 'other-owner', { taskId: otherId, text: 'Nota de outro usuário' });
+  await clearOwnerData(db, ownerId);
+  expect(await listTaskNotes(db, ownerId, taskId)).toEqual([]);
+  expect(await listTaskNotes(db, 'other-owner', otherId)).toHaveLength(1);
+  expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+});
+
+it('upgrades v3 with all existing tasks and sync entries preserved, without creating demo notes', async () => {
+  const originalTransaction = db.withTransactionAsync.bind(db);
+  jest.spyOn(db, 'withTransactionAsync').mockImplementationOnce(originalTransaction)
+    .mockImplementationOnce(originalTransaction).mockRejectedValueOnce(new Error('before v4'));
+  await expect(migrateDatabase(db)).rejects.toThrow('before v4');
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 3 });
+  await saveTask(db, ownerId, routineInput);
+  const tasksBefore = sqlite.prepare('SELECT * FROM tasks').all();
+  const queueBefore = sqlite.prepare('SELECT * FROM sync_queue').all();
+  const originalExec = db.execAsync.bind(db);
+  jest.spyOn(db, 'execAsync').mockImplementationOnce(originalExec).mockImplementationOnce(async () => {
+    sqlite.exec('CREATE TABLE task_notes (id TEXT PRIMARY KEY)');
+    throw new Error('interrupted v4');
+  });
+  await expect(migrateDatabase(db)).rejects.toThrow('interrupted v4');
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 3 });
+  expect(sqlite.prepare("SELECT name FROM sqlite_master WHERE name='task_notes'").all()).toEqual([]);
+  await migrateDatabase(db);
+  await migrateDatabase(db);
+  expect(sqlite.prepare('SELECT * FROM tasks').all()).toEqual(tasksBefore);
+  expect(sqlite.prepare('SELECT * FROM sync_queue').all()).toEqual(queueBefore);
+  expect(sqlite.prepare('SELECT * FROM task_notes').all()).toEqual([]);
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 });
+});
