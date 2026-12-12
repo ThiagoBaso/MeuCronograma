@@ -2,8 +2,9 @@ import Checkbox from 'expo-checkbox';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import { useCallback, useState } from 'react';
 import {
-  Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View,
+  Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { ColorOptions } from '@/components/ColorOptions';
 import { EmptyState } from '@/components/EmptyState';
 import { FormField } from '@/components/FormField';
@@ -42,7 +43,13 @@ export default function TasksScreen() {
   const [routineHistory, setRoutineHistory] = useState<TaskWithSubject[] | null>(null);
   const [noteBusy, setNoteBusy] = useState(false);
   const [noteHasDraft, setNoteHasDraft] = useState(false);
+  const [settingsExpanded, setSettingsExpanded] = useState(false);
   const formLocked = saving || noteBusy;
+  const settingsSummary = [
+    subjects.find((subject) => subject.id === subjectId)?.name ?? (subjectId ? editing?.subjectName : null) ?? 'Sem disciplina',
+    dueDateInput.trim() || 'Sem data',
+    frequency !== 'none' ? FREQUENCY_LABELS[frequency] : null,
+  ].filter(Boolean).join(' · ');
 
   const reload = useCallback(async () => {
     if (!isReady || !ownerId) return;
@@ -72,6 +79,7 @@ export default function TasksScreen() {
     setRoutineHistory(null);
     setNoteBusy(false);
     setNoteHasDraft(false);
+    setSettingsExpanded(!task);
     setVisible(true);
   }
 
@@ -81,8 +89,9 @@ export default function TasksScreen() {
     const dueDate = dueDateInput.trim() ? parseDateInput(dueDateInput) : null;
     const dueTime = dueTimeInput.trim() || null;
     if (!title.trim()) { Alert.alert('Falta o título', 'Informe o nome da atividade.'); return; }
-    if (dueDateInput.trim() && !dueDate) { Alert.alert('Data inválida', 'Informe a data no formato DD/MM/AAAA ou deixe em branco.'); return; }
+    if (dueDateInput.trim() && !dueDate) { setSettingsExpanded(true); Alert.alert('Data inválida', 'Informe a data no formato DD/MM/AAAA ou deixe em branco.'); return; }
     if (dueTime && (!dueDate || !/^([01]\d|2[0-3]):[0-5]\d$/.test(dueTime))) {
+      setSettingsExpanded(true);
       Alert.alert('Horário inválido', 'Para definir um horário, informe uma data e use o formato HH:MM.'); return;
     }
 
@@ -109,6 +118,7 @@ export default function TasksScreen() {
       await reload();
       void syncNow();
     } catch (error) {
+      setSettingsExpanded(true);
       Alert.alert('Não foi possível salvar', error instanceof Error ? error.message : 'Tente novamente.');
     } finally {
       setSaving(false);
@@ -242,13 +252,13 @@ export default function TasksScreen() {
       </View>
 
       <Modal visible={visible} animationType="slide" onRequestClose={closeForm}>
-        <View style={styles.modal}>
+        <KeyboardAvoidingView style={styles.modal} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View style={styles.modalHeader}>
-            <Pressable disabled={formLocked} onPress={closeForm}><Text style={styles.cancel}>Voltar</Text></Pressable>
-            <Text style={styles.modalTitle}>{routineHistory ? 'Histórico da rotina' : editing?.status === 'cancelled' ? 'Histórico da atividade' : editing ? 'Editar atividade' : 'Adicionar atividade'}</Text>
-            {editing && editing.status !== 'cancelled' && !routineHistory ? <Pressable disabled={formLocked} accessibilityLabel={editing.seriesId ? 'Cancelar ocorrência' : 'Excluir atividade'} onPress={() => remove(editing)}><FontAwesome name="trash-o" size={21} color="#fff" /></Pressable> : <View style={{ width: 44 }} />}
+            <Pressable disabled={formLocked} onPress={closeForm} style={styles.headerAction}><Text style={styles.cancel}>Voltar</Text></Pressable>
+            <Text numberOfLines={1} style={styles.modalTitle}>{routineHistory ? 'Histórico da rotina' : editing?.status === 'cancelled' ? 'Histórico da atividade' : editing ? 'Editar atividade' : 'Adicionar atividade'}</Text>
+            {editing && editing.status !== 'cancelled' && !routineHistory ? <Pressable disabled={formLocked} style={styles.headerAction} accessibilityLabel={editing.seriesId ? 'Cancelar ocorrência' : 'Excluir atividade'} onPress={() => remove(editing)}><FontAwesome name="trash-o" size={21} color="#fff" /></Pressable> : <View style={{ width: 44 }} />}
           </View>
-          <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
+          <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
             {routineHistory ? <>
               {routineHistory.length === 0 && <EmptyState title="Sem ocorrências anteriores" description="O andamento desta rotina ficará disponível aqui." />}
               {routineHistory.map((task) => <View key={task.id} style={styles.historyCard}>
@@ -268,6 +278,22 @@ export default function TasksScreen() {
                 <Text style={styles.secondaryText}>Ver histórico da rotina</Text>
               </Pressable>}
             </> : <>
+            <FormField label="Título" accessibilityLabel="Título da atividade" value={title} onChangeText={setTitle}
+              placeholder="Título da atividade..." returnKeyType="next" style={styles.titleInput} />
+            <FormField label="Descrição (opcional)" accessibilityLabel="Descrição da atividade" value={description}
+              onChangeText={setDescription} placeholder="Adicione uma descrição..." multiline style={styles.descriptionInput} />
+            <Pressable accessibilityRole="button" accessibilityLabel="Configurações da atividade"
+              accessibilityHint="Disciplina, data, horário, repetição e tema"
+              accessibilityState={{ expanded: settingsExpanded, disabled: formLocked }}
+              disabled={formLocked} onPress={() => setSettingsExpanded((value) => !value)} style={styles.settingsBar}>
+              <FontAwesome name="sliders" size={17} color="#1A4B8C" />
+              <View style={styles.settingsLabel}>
+                <Text style={styles.settingsTitle}>Configurações</Text>
+                <Text style={styles.settingsSummary} numberOfLines={1}>{settingsSummary}</Text>
+              </View>
+              <FontAwesome name={settingsExpanded ? 'angle-up' : 'angle-down'} size={20} color="#69717D" />
+            </Pressable>
+            {settingsExpanded && <View style={styles.settingsContent}>
             {editing?.seriesId && <>
               <Text style={styles.label}>Aplicar alterações a</Text>
               <View style={styles.subjectChoices}>
@@ -280,8 +306,6 @@ export default function TasksScreen() {
                 ))}
               </View>
             </>}
-            <FormField label="Título" value={title} onChangeText={setTitle} placeholder="Título da atividade..." returnKeyType="next" />
-            <FormField label="Descrição (opcional)" value={description} onChangeText={setDescription} placeholder="Adicione uma descrição detalhada..." multiline />
             <Text style={styles.label}>Disciplina (opcional)</Text>
             <View style={styles.subjectChoices}>
               <Pressable accessibilityRole="radio" accessibilityState={{ selected: !subjectId }} onPress={() => setSubjectId('')}
@@ -322,16 +346,21 @@ export default function TasksScreen() {
             <View style={styles.colorWrap}>
               <ColorOptions value={colorId} onChange={setColorId} />
             </View>
-            <PrimaryButton label="Salvar atividade" onPress={() => void save()} loading={saving} disabled={noteBusy} />
+            {editing?.seriesId && <Pressable disabled={formLocked} style={styles.clearDate} onPress={() => stopFollowing(editing)}>
+              <Text style={styles.missed}>Encerrar próximas repetições</Text>
+            </Pressable>}
+            </View>}
             {visible && <TaskNotes key={editing?.id ?? 'new'} taskId={editing?.id} disabled={saving}
               onBusyChange={setNoteBusy} onDraftChange={setNoteHasDraft} />}
-            {editing?.seriesId && <View style={styles.routineActions}>
-              <Pressable disabled={formLocked} style={styles.secondaryButton} onPress={() => void openHistory()}><Text style={styles.secondaryText}>Ver histórico da rotina</Text></Pressable>
-              <Pressable disabled={formLocked} style={styles.clearDate} onPress={() => stopFollowing(editing)}><Text style={styles.missed}>Encerrar próximas repetições</Text></Pressable>
-            </View>}
+            {editing?.seriesId && <Pressable disabled={formLocked} style={styles.historyLink} onPress={() => void openHistory()}>
+              <FontAwesome name="history" size={15} color="#005DB7" /><Text style={styles.clearDateText}>Ver histórico da rotina</Text>
+            </Pressable>}
             </>}
           </ScrollView>
-        </View>
+          {!routineHistory && editing?.status !== 'cancelled' && <SafeAreaView edges={['bottom']} style={styles.saveFooter}>
+            <PrimaryButton label={editing ? 'Salvar alterações' : 'Salvar atividade'} onPress={() => void save()} loading={saving} disabled={noteBusy} />
+          </SafeAreaView>}
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
@@ -360,19 +389,28 @@ const styles = StyleSheet.create({
   addButton: { width: 52, height: 52, borderRadius: 16, backgroundColor: '#0061B7', alignItems: 'center', justifyContent: 'center', elevation: 2 },
   modal: { flex: 1, backgroundColor: '#F5F7FA' },
   modalHeader: { minHeight: 58, backgroundColor: '#1A4B8C', paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  modalTitle: { color: '#fff', fontSize: 17, fontWeight: '700' },
-  cancel: { color: '#fff', width: 48 },
-  form: { padding: 18, paddingBottom: 32 },
+  modalTitle: { flex: 1, textAlign: 'center', color: '#fff', fontSize: 17, fontWeight: '700' },
+  headerAction: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  cancel: { color: '#fff', fontSize: 14 },
+  form: { padding: 16, paddingBottom: 24 },
+  titleInput: { fontSize: 17, fontWeight: '600', minHeight: 46 },
+  descriptionInput: { fontSize: 15, lineHeight: 21, minHeight: 76 },
+  settingsBar: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 58, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, backgroundColor: '#EDF1F6' },
+  settingsLabel: { flex: 1, gap: 3 },
+  settingsTitle: { color: '#434750', fontSize: 14, fontWeight: '600' },
+  settingsSummary: { color: '#69717D', fontSize: 12 },
+  settingsContent: { paddingTop: 16, paddingBottom: 4, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#DBDFE4' },
+  saveFooter: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 10, backgroundColor: '#fff', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#DBDFE4' },
   label: { color: '#434750', fontSize: 14, fontWeight: '600', marginBottom: 8 },
   subjectChoices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 },
   subjectChoice: { maxWidth: '100%', borderWidth: 1, borderColor: '#C3C6D2', borderRadius: 18, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: '#fff' },
   subjectChoiceSelected: { borderColor: '#1A4B8C', backgroundColor: '#EAF1FB' },
   subjectChoiceText: { color: '#434750', fontSize: 13 },
   subjectChoiceTextSelected: { color: '#1A4B8C', fontWeight: '700' },
-  colorWrap: { backgroundColor: '#F0F2F5', borderRadius: 14, padding: 15, marginBottom: 20, gap: 6 },
+  colorWrap: { marginBottom: 12 },
   clearDate: { alignSelf: 'flex-start', paddingVertical: 8, marginBottom: 10 },
   clearDateText: { color: '#005DB7', fontSize: 13, fontWeight: '600' },
   missed: { color: '#BA1A1A', fontSize: 13 },
-  routineActions: { gap: 12, marginTop: 14 },
+  historyLink: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, alignSelf: 'flex-start', marginTop: 6 },
   historyCard: { padding: 14, borderRadius: 12, backgroundColor: '#fff', gap: 6, marginBottom: 10 },
 });

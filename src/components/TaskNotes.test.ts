@@ -9,6 +9,7 @@ let mockSyncStatus = 'idle';
 const mockDb = {};
 const mockSyncNow = jest.fn(async () => undefined);
 
+jest.mock('@react-native-vector-icons/fontawesome', () => ({ FontAwesome: () => null }));
 jest.mock('expo-sqlite', () => ({ useSQLiteContext: () => mockDb }));
 jest.mock('@/features/auth/AuthProvider', () => ({
   useAuth: () => ({ ownerId: 'guest', syncStatus: mockSyncStatus, syncNow: mockSyncNow }),
@@ -32,6 +33,7 @@ it('keeps an unsaved draft and reports the failure when a local save fails', asy
   const onDraftChange = jest.fn();
   const onBusyChange = jest.fn();
   await render(createElement(TaskNotes, { taskId: 'task', onDraftChange, onBusyChange }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Nova anotação' }));
   await fireEvent.changeText(screen.getByLabelText('Nova anotação de andamento'), 'Texto que não pode sumir.');
   await fireEvent.press(screen.getByRole('button', { name: 'Adicionar anotação' }));
   await waitFor(() => expect(screen.getByText('Falha ao salvar neste aparelho.')).toBeTruthy());
@@ -59,11 +61,12 @@ it('recovers in-progress edits as a new draft if syncing removes the note being 
 it('adds a text card and clears only the saved draft, without requiring the activity to be saved again', async () => {
   const onDraftChange = jest.fn();
   await render(createElement(TaskNotes, { taskId: 'task', onDraftChange }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Nova anotação' }));
   await fireEvent.changeText(screen.getByLabelText('Nova anotação de andamento'), 'Revisei os exercícios.');
   await fireEvent.press(screen.getByRole('button', { name: 'Adicionar anotação' }));
   await waitFor(() => expect(screen.getByText('Revisei os exercícios.')).toBeTruthy());
   expect(saveTaskNote).toHaveBeenCalledTimes(1);
-  expect(screen.getByLabelText('Nova anotação de andamento').props.value).toBe('');
+  expect(screen.queryByLabelText('Nova anotação de andamento')).toBeNull();
   expect(onDraftChange).toHaveBeenLastCalledWith(false);
   expect(mockSyncNow).toHaveBeenCalled();
 });

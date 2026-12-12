@@ -51,7 +51,8 @@ Sem variáveis Supabase, o app continua disponível em modo visitante; login e s
 
 ## Anotações de andamento
 
-- Salve uma atividade e abra seus detalhes. Na seção **Andamento**, escreva e use **Adicionar anotação**. O card é salvo independentemente das demais alterações do formulário.
+- Salve uma atividade e abra seus detalhes. Título e descrição ficam visíveis; disciplina, data, horário, repetição e tema ficam na barra **Configurações**, inicialmente recolhida durante a edição. Os cards de andamento aparecem logo abaixo e o botão de salvar alterações fica no rodapé.
+- Na seção **Andamento**, toque em **Adicionar**, escreva e use **Adicionar anotação**. O editor só ocupa espaço enquanto está em uso. O card é salvo independentemente das demais alterações do formulário.
 - As anotações mantêm a data/hora original de criação; atualizações exibem também a data/hora da última alteração. Os cards mais recentes aparecem primeiro e preservam quebras de linha.
 - Nas recorrentes, cada anotação pertence a uma ocorrência. **Ver histórico da rotina** reúne os registros de todas as ocorrências, identificando atividade, data e eventuais cancelamentos.
 - Uma anotação não conclui a atividade nem altera sua data de conclusão. Ocorrências anotadas são preservadas como registros explícitos quando regras ou arquivamentos retiram outras ocorrências automáticas da agenda.

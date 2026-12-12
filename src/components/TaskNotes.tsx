@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSQLiteContext } from 'expo-sqlite';
+import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import { FormField } from './FormField';
 import { PrimaryButton } from './PrimaryButton';
 import { deleteTaskNote, listRoutineNotes, listTaskNotes, saveTaskNote } from '@/data/taskNotes';
@@ -21,6 +22,7 @@ export function TaskNotes({ taskId, rootId, readOnly: readOnlyProp = false, disa
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [composerExpanded, setComposerExpanded] = useState(false);
   const readOnly = Boolean(rootId) || readOnlyProp;
   const locked = disabled || busy || loading;
 
@@ -44,6 +46,7 @@ export function TaskNotes({ taskId, rootId, readOnly: readOnlyProp = false, disa
       setText((draft) => draft.trim() ? `${draft}\n\n${editText}` : editText);
       setEditingId(null);
       setEditText('');
+      setComposerExpanded(true);
       setError('Esta anotação foi removida em outro aparelho. Seu texto foi preservado como rascunho de uma nova anotação.');
     }
   }, [notes, loading, editingId, editText]);
@@ -62,7 +65,8 @@ export function TaskNotes({ taskId, rootId, readOnly: readOnlyProp = false, disa
     setError(null);
     try {
       await saveTaskNote(db, ownerId, { id, taskId, text: id ? editText : text });
-      if (id) { setEditingId(null); setEditText(''); } else setText('');
+      if (id) { setEditingId(null); setEditText(''); }
+      else { setText(''); setComposerExpanded(false); }
       setNotes(await load());
       void syncNow();
     } catch (failure) { setError(toMessage(failure)); }
@@ -86,15 +90,21 @@ export function TaskNotes({ taskId, rootId, readOnly: readOnlyProp = false, disa
 
   return (
     <View style={styles.section}>
-      <Text style={styles.heading}>{rootId ? 'Anotações da rotina' : 'Andamento'}</Text>
+      <View style={styles.sectionHeader}>
+        <Text style={styles.heading}>{rootId ? 'Anotações da rotina' : 'Andamento'}</Text>
+        {taskId && !readOnly && !composerExpanded && !editingId && <Pressable accessibilityRole="button" accessibilityLabel="Nova anotação"
+          disabled={locked} onPress={() => setComposerExpanded(true)} style={styles.addAction}>
+          <FontAwesome name="plus" size={12} color="#005DB7" /><Text style={styles.link}>Adicionar</Text>
+        </Pressable>}
+      </View>
       {!taskId && !rootId ? <Text style={styles.muted}>Salve a atividade para começar a registrar o andamento.</Text> : <>
-        {!readOnly && !editingId && <View style={styles.composer}>
+        {!readOnly && !editingId && composerExpanded && <View style={styles.composer}>
           <FormField label="Nova anotação" accessibilityLabel="Nova anotação de andamento" value={text}
             onChangeText={setText} multiline editable={!locked} placeholder="O que você fez ou gostaria de registrar?" />
           <PrimaryButton label="Adicionar anotação" onPress={() => void save()} disabled={locked || !text.trim()} loading={busy} />
-          {text.trim() ? <Pressable accessibilityRole="button" disabled={locked} style={styles.action} onPress={() => setText('')}>
-            <Text style={styles.link}>Descartar rascunho</Text>
-          </Pressable> : null}
+          <Pressable accessibilityRole="button" disabled={locked} style={styles.action} onPress={() => { setText(''); setComposerExpanded(false); }}>
+            <Text style={styles.link}>{text.trim() ? 'Descartar rascunho' : 'Cancelar'}</Text>
+          </Pressable>
         </View>}
         {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
         {loading && <Text style={styles.muted}>Carregando anotações…</Text>}
@@ -105,24 +115,26 @@ export function TaskNotes({ taskId, rootId, readOnly: readOnlyProp = false, disa
               <Text style={styles.contextTitle}>{note.taskTitle}</Text>
               <Text style={styles.muted}>{note.dueDate ? formatDateDisplay(note.dueDate) : 'Sem data'}{note.taskCancelled ? ' · Ocorrência cancelada' : ''}</Text>
             </View>}
-            <Text style={styles.date}>{new Date(note.createdAt).toLocaleString('pt-BR')}</Text>
-            {note.updatedAt !== note.createdAt && <Text style={styles.date}>Atualizada em {new Date(note.updatedAt).toLocaleString('pt-BR')}</Text>}
+            <View style={styles.cardHeader}>
+              <View style={styles.timestamps}>
+                <Text style={styles.date}>{new Date(note.createdAt).toLocaleString('pt-BR')}</Text>
+                {note.updatedAt !== note.createdAt && <Text style={styles.date}>Atualizada em {new Date(note.updatedAt).toLocaleString('pt-BR')}</Text>}
+              </View>
+              {!readOnly && editingId !== note.id && <View style={styles.actions}>
+                <Pressable accessibilityRole="button" accessibilityLabel="Editar anotação" disabled={locked || Boolean(editingId)} style={styles.iconAction}
+                  onPress={() => { setEditingId(note.id); setEditText(note.text); }}><FontAwesome name="pencil" size={14} color="#69717D" /></Pressable>
+                <Pressable accessibilityRole="button" accessibilityLabel="Remover anotação" disabled={locked || Boolean(editingId)} style={styles.iconAction}
+                  onPress={() => remove(note)}><FontAwesome name="trash-o" size={15} color="#69717D" /></Pressable>
+              </View>}
+            </View>
             {editingId === note.id ? <>
               <FormField label="Editar anotação" accessibilityLabel="Texto da anotação" value={editText}
-                onChangeText={setEditText} multiline editable={!locked} />
+                onChangeText={setEditText} multiline editable={!locked} style={styles.editInput} />
               <PrimaryButton label="Salvar anotação" onPress={() => void save(note.id)} disabled={locked || !editText.trim()} loading={busy} />
               <Pressable accessibilityRole="button" disabled={busy} style={styles.action} onPress={() => { setEditingId(null); setEditText(''); }}>
                 <Text style={styles.link}>Cancelar edição</Text>
               </Pressable>
-            </> : <>
-              <Text selectable style={styles.text}>{note.text}</Text>
-              {!readOnly && <View style={styles.actions}>
-                <Pressable accessibilityRole="button" accessibilityLabel="Editar anotação" disabled={locked || Boolean(editingId)} style={styles.action}
-                  onPress={() => { setEditingId(note.id); setEditText(note.text); }}><Text style={styles.link}>Editar</Text></Pressable>
-                <Pressable accessibilityRole="button" accessibilityLabel="Remover anotação" disabled={locked || Boolean(editingId)} style={styles.action}
-                  onPress={() => remove(note)}><Text style={styles.error}>Remover</Text></Pressable>
-              </View>}
-            </>}
+            </> : <Text selectable style={styles.text}>{note.text}</Text>}
           </View>
         ))}
       </>}
@@ -135,16 +147,22 @@ function toMessage(error: unknown): string {
 }
 
 const styles = StyleSheet.create({
-  section: { gap: 12, marginTop: 22, marginBottom: 12 },
-  heading: { fontSize: 18, fontWeight: '700', color: '#191C1E' },
-  composer: { padding: 14, borderRadius: 12, borderWidth: 1, borderColor: '#E0E3E6', backgroundColor: '#fff' },
+  section: { gap: 10, marginTop: 16, marginBottom: 8 },
+  sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, minHeight: 40 },
+  heading: { flex: 1, fontSize: 17, fontWeight: '700', color: '#191C1E' },
+  addAction: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 6, minHeight: 40 },
+  composer: { paddingBottom: 4 },
   card: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#E0E3E6', borderRadius: 12, padding: 14, gap: 8 },
   text: { fontSize: 15, lineHeight: 22, color: '#191C1E' },
   date: { fontSize: 12, lineHeight: 17, color: '#69717D' },
+  cardHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  timestamps: { flex: 1, gap: 2 },
+  editInput: { borderWidth: 0, borderRadius: 8, backgroundColor: '#F1F3F6', fontSize: 15, minHeight: 80 },
   muted: { color: '#69717D', fontSize: 13, lineHeight: 19 },
   context: { gap: 3, marginBottom: 4 },
   contextTitle: { color: '#1A4B8C', fontSize: 14, fontWeight: '600' },
-  actions: { flexDirection: 'row', gap: 16 },
+  actions: { flexDirection: 'row' },
+  iconAction: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   action: { paddingVertical: 9, paddingHorizontal: 4, minHeight: 40, justifyContent: 'center', alignSelf: 'flex-start' },
   link: { color: '#005DB7', fontSize: 13, fontWeight: '600' },
   error: { color: '#BA1A1A', fontSize: 13, lineHeight: 19 },

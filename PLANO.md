@@ -1,6 +1,6 @@
 # Plano do MeuCronograma
 
-**Atualizado em:** 09/12/2026  
+**Atualizado em:** 12/12/2026
 **Status:** três etapas da ampliação implementadas; aguardando validação visual no aparelho e integração com Supabase real.
 
 ## Objetivo
@@ -50,6 +50,8 @@ Um módulo independente de notas, importação de dados de instituições, login
 Usar o Figma MeuCronograma como referência para Home, disciplinas, atividades e formulários. A Home atual ainda está em avaliação: primeiro visualizar com dados reais de exemplo e depois decidir se deve voltar ao desenho anterior. O seletor de tema deve permanecer compacto, com faixa cinza, círculos de cor e anel azul na seleção.
 
 O usuário pediu confirmação antes de mudanças maiores no layout. As três etapas mantêm a estrutura atual das telas e acrescentam os controles necessários às funcionalidades aprovadas. O histórico da rotina usa o modal existente; a seção Andamento foi incluída nos detalhes da atividade.
+
+Em 12/12, o usuário pediu e autorizou uma edição de atividade mais compacta. Ao abrir uma atividade existente, título e descrição ficam visíveis, as outras configurações começam recolhidas em uma barra com resumo e os cards de andamento ficam logo abaixo. O cadastro novo mantém as configurações abertas. O botão de salvar fica no rodapé fixo; o editor de uma nova anotação abre sob demanda pelo botão Adicionar. Caixas externas redundantes foram removidas do seletor de tema e do editor de notas, com ações dos cards compactadas no cabeçalho. Recolher configurações preserva os valores e os rascunhos.
 
 ## Estado atual
 
