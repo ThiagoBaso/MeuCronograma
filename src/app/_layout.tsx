@@ -11,6 +11,7 @@ export default function Layout() {
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen name="auth" options={{ title: 'Conta', presentation: 'modal' }} />
           <Stack.Screen name="auth/callback" options={{ headerShown: false }} />
+          <Stack.Screen name="subjects/[id]" options={{ title: 'Disciplina' }} />
           <Stack.Screen name="notes/[id]" options={{ title: 'Anotações' }} />
         </Stack>
       </AuthProvider>

@@ -1,4 +1,5 @@
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
+import { useRouter } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { EmptyState } from '@/components/EmptyState';
@@ -17,6 +18,7 @@ function localDateKey(date: Date): string {
 }
 
 export default function HomeScreen() {
+  const router = useRouter();
   const db = useSQLiteContext();
   const { ownerId, isReady, syncStatus } = useAuth();
   const [selectedDate, setSelectedDate] = useState(() => new Date());
@@ -65,7 +67,8 @@ export default function HomeScreen() {
       ) : schedule.map((slot) => {
         const color = SUBJECT_COLORS.find((item) => item.id === slot.subjectColorId)?.value ?? '#1A4B8C';
         return (
-          <View key={slot.id} style={styles.classCard}>
+          <Pressable key={slot.id} accessibilityRole="button" accessibilityLabel={`Abrir disciplina ${slot.subjectName}`}
+            onPress={() => router.push({ pathname: '/subjects/[id]', params: { id: slot.subjectId } })} style={styles.classCard}>
             <View style={[styles.classAccent, { backgroundColor: color }]} />
             <View style={styles.timeColumn}>
               <Text style={styles.time}>{slot.startTime}</Text>
@@ -79,7 +82,7 @@ export default function HomeScreen() {
                 {slot.teacher ? <Text style={styles.teacher}>Prof. {slot.teacher}</Text> : null}
               </View>
             </View>
-          </View>
+          </Pressable>
         );
       })}
 

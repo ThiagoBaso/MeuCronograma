@@ -98,6 +98,17 @@ export async function saveSubject(
   return id;
 }
 
+export async function getSubject(db: SQLiteDatabase, ownerId: string, id: string): Promise<SubjectWithSchedule | null> {
+  const row = await db.getFirstAsync<SubjectRow>(
+    'SELECT * FROM subjects WHERE id=? AND owner_id=? AND deleted_at IS NULL', id, ownerId,
+  );
+  if (!row) return null;
+  const schedule = await db.getAllAsync<ScheduleRow>(
+    'SELECT * FROM schedule_slots WHERE subject_id=? AND owner_id=? AND deleted_at IS NULL ORDER BY weekday, start_time', id, ownerId,
+  );
+  return { ...subjectFromRow(row), schedule: schedule.map(scheduleFromRow) };
+}
+
 export async function saveScheduleSlot(
   db: SQLiteDatabase,
   ownerId: string,
@@ -285,6 +296,7 @@ export async function countPendingSync(db: SQLiteDatabase, ownerId: string): Pro
 export async function clearOwnerData(db: SQLiteDatabase, ownerId: string): Promise<void> {
   await localTransaction(db, async () => {
     await db.runAsync('DELETE FROM sync_queue WHERE owner_id=?', ownerId);
+    await db.runAsync('DELETE FROM subject_notes WHERE owner_id=?', ownerId);
     await db.runAsync('DELETE FROM task_notes WHERE owner_id=?', ownerId);
     await db.runAsync('DELETE FROM tasks WHERE owner_id=?', ownerId);
     await db.runAsync('DELETE FROM task_series WHERE owner_id=?', ownerId);

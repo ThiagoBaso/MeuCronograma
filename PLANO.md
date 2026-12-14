@@ -1,7 +1,7 @@
 # Plano do MeuCronograma
 
 **Atualizado em:** 12/12/2026
-**Status:** três etapas da ampliação implementadas; aguardando validação visual no aparelho e integração com Supabase real.
+**Status:** três etapas da ampliação e cadernos por disciplina implementados; aguardando validação visual no aparelho e integração com Supabase real.
 
 ## Objetivo
 
@@ -28,10 +28,12 @@ Construir o MeuCronograma como um organizador pessoal simples de usar, confiáve
 - Arquivamento e restauração de disciplinas, mantendo atividades e seus vínculos.
 - Recorrência diária, por dias da semana ou mensal, com término opcional, tratamento de pendências e histórico por ocorrência.
 - Cards de anotações livres de andamento vinculadas à atividade/ocorrência, com consulta conjunta pelo histórico da rotina.
+- Página de cada disciplina com nome e edição no topo, busca e lista de páginas de anotações de aula. Os cards de disciplinas e as aulas da Home abrem essa mesma página.
+- Criação, edição e exclusão de anotações de disciplina com título e conteúdo, funcionamento offline e fila de sincronização.
 - Uso como visitante, sem exigir conta ou internet.
 - Conta por e-mail e senha, recuperação de senha e sincronização em nuvem.
 
-Um módulo independente de notas, importação de dados de instituições, login Google e pagamentos ficam fora do escopo atual. Cards de texto vinculados ao andamento de atividades fazem parte da terceira etapa implementada, descrita abaixo.
+Notas sem vínculo com uma disciplina, importação de dados de instituições, login Google e pagamentos ficam fora do escopo atual. As anotações de aula por disciplina foram adicionadas ao escopo a pedido do usuário, além dos cards de andamento de atividades.
 
 ## Decisões técnicas
 
@@ -53,10 +55,14 @@ O usuário pediu confirmação antes de mudanças maiores no layout. As três et
 
 Em 12/12, o usuário pediu e autorizou uma edição de atividade mais compacta. Ao abrir uma atividade existente, título e descrição ficam visíveis, as outras configurações começam recolhidas em uma barra com resumo e os cards de andamento ficam logo abaixo. O cadastro novo mantém as configurações abertas. O botão de salvar fica no rodapé fixo; o editor de uma nova anotação abre sob demanda pelo botão Adicionar. Caixas externas redundantes foram removidas do seletor de tema e do editor de notas, com ações dos cards compactadas no cabeçalho. Recolher configurações preserva os valores e os rascunhos.
 
+O usuário também autorizou uma página de disciplina inspirada na organização de páginas do Notion: retirar o lápis dos cards, abrir o caderno ao tocar na disciplina e nas aulas da Home, manter Editar no topo e listar as anotações abaixo. A implementação mantém a identidade do app, com páginas de título e texto simples e uma lista sem caixas sobrepostas.
+
 ## Estado atual
 
 - O app tem estrutura local com SQLite e repositórios para disciplinas, horários e atividades.
 - As telas principais estão conectadas aos dados locais.
+- Cadernos por disciplina implementados: acesso pela lista e pelas aulas da Home, edição da disciplina pelo topo, busca e páginas de anotações de aula. O mesmo formulário é compartilhado entre criação e edição de disciplinas.
+- A rota de notas deixou de usar blocos de exemplo e passou a salvar páginas reais no SQLite. A migração local 5 preserva os dados e a fila existentes; a migration Supabase `202612120001_subject_notes.sql` está pronta e ainda precisa ser aplicada ao serviço real.
 - Primeira etapa implementada: seletor Matéria/Cotidiano, vínculo nulo para atividades sem disciplina, data/horário opcionais e arquivamento/restauração. Os dados anteriores de disciplinas são migrados como Matéria.
 - A migração local para a versão 2 preserva registros e fila de sincronização. A nova migration Supabase está pronta, mas não foi aplicada a um serviço real neste ambiente.
 - Segunda etapa implementada: repetição diária/semanal/mensal, ocorrências independentes, edição individual ou das próximas, cancelamento individual, encerramento da repetição e histórico. A migração local 3 preserva dados e fila anteriores e registra períodos de arquivamento. A migration Supabase correspondente está pronta e ainda não foi aplicada a um serviço real.
@@ -76,8 +82,8 @@ Em 12/12, o usuário pediu e autorizou uma edição de atividade mais compacta. 
 
 ## Próximos passos
 
-1. Conferir no celular os cards de andamento, edição de rascunhos, recorrência, histórico e arquivamento/restauração.
-2. Aplicar as migrations pendentes, incluindo `202612090003_task_notes.sql`, em um projeto Supabase configurado e validar a sincronização real.
+1. Conferir no celular os cadernos de disciplinas, páginas de aula, cards de andamento, rascunhos, recorrência, histórico e arquivamento/restauração.
+2. Aplicar as migrations pendentes, incluindo `202612120001_subject_notes.sql`, em um projeto Supabase configurado e validar a sincronização real.
 3. Avaliar a Home com dados e apresentar para confirmação qualquer proposta de mudança maior de layout.
 4. Depois de estabilizar o núcleo, preparar relatórios e requisitos de produção, privacidade e monetização.
 

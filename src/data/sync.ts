@@ -7,7 +7,7 @@ import { localTransaction } from './localTransaction';
 import { refreshRecurringTasks } from './recurringTasks';
 
 type Table = keyof Database['public']['Tables'];
-const TABLES: Table[] = ['subjects', 'subject_pauses', 'schedule_slots', 'task_series', 'tasks', 'task_notes'];
+const TABLES: Table[] = ['subjects', 'subject_pauses', 'schedule_slots', 'task_series', 'tasks', 'task_notes', 'subject_notes'];
 
 interface QueueRow {
   entity_type: Table;
@@ -90,7 +90,7 @@ async function pushPending(db: SQLiteDatabase, client: SupabaseClient<Database>,
   const pending = await db.getAllAsync<QueueRow>(
     `SELECT entity_type, entity_id, owner_id, version FROM sync_queue WHERE owner_id=?
      ORDER BY CASE entity_type WHEN 'subjects' THEN 0 WHEN 'subject_pauses' THEN 1
-       WHEN 'schedule_slots' THEN 2 WHEN 'task_series' THEN 3 WHEN 'tasks' THEN 4 ELSE 5 END, queued_at`,
+       WHEN 'schedule_slots' THEN 2 WHEN 'task_series' THEN 3 WHEN 'tasks' THEN 4 WHEN 'task_notes' THEN 5 ELSE 6 END, queued_at`,
     userId,
   );
 

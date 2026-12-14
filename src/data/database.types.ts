@@ -40,6 +40,9 @@ export interface Database {
       task_notes: Table<BaseRow & {
         task_id: string; text: string; created_at: string;
       }>;
+      subject_notes: Table<BaseRow & {
+        subject_id: string; title: string; content: string; created_at: string;
+      }>;
     };
     Views: Record<string, never>;
     Functions: Record<string, never>;

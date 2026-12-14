@@ -1,127 +1,140 @@
-import TextBlock from '@/components/blocks/TextBlock';
-import { useLocalSearchParams } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
-import { FlatList, StyleSheet, TextInput, View } from 'react-native';
-import 'react-native-get-random-values';
-import { v4 as uuidv4 } from 'uuid';
-import { mockBlocks } from '../../mocks/block';
-import { Block, BlockType } from '../../types/block';
+import { FontAwesome } from '@react-native-vector-icons/fontawesome';
+import { Stack, useLocalSearchParams, usePreventRemove, useRouter } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSQLiteContext } from 'expo-sqlite';
+import { EmptyState } from '@/components/EmptyState';
+import { PrimaryButton } from '@/components/PrimaryButton';
+import { getSubject } from '@/data/repositories';
+import { deleteSubjectNote, getSubjectNote, saveSubjectNote } from '@/data/subjectNotes';
+import { useAuth } from '@/features/auth/AuthProvider';
+import type { SubjectNote, SubjectWithSchedule } from '@/types/domain';
 
-export default function AulaDetailScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
-  const [blocks, setBlocks] = useState(mockBlocks);
-  const inputRefs = useRef<Record<string, React.ElementRef<typeof TextInput> | null>>({});
-  const pendingFocusId = useRef<string | null>(null);
+export default function SubjectNoteScreen() {
+  const params = useLocalSearchParams<{ id: string; subjectId?: string }>();
+  const id = typeof params.id === 'string' ? params.id : '';
+  const subjectId = typeof params.subjectId === 'string' ? params.subjectId : '';
+  const isNew = id === 'new';
+  const router = useRouter();
+  const db = useSQLiteContext();
+  const { ownerId, isReady, syncNow } = useAuth();
+  const [note, setNote] = useState<SubjectNote | null>(null);
+  const [subject, setSubject] = useState<SubjectWithSchedule | null>(null);
+  const [title, setTitle] = useState('');
+  const [content, setContent] = useState('');
+  const [original, setOriginal] = useState({ title: '', content: '' });
+  const [loading, setLoading] = useState(true);
+  const [loadVersion, setLoadVersion] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [allowLeave, setAllowLeave] = useState(false);
+  const dirty = !loading && Boolean(subject) && (title !== original.title || content !== original.content);
 
-  const SLASH_COMMANDS: Record<string, BlockType> = {
-    '/h1': 'heading1',
-    '/h2': 'heading2',
-    '/txt': 'text',
-    '/todo': 'todo',
-    '/quote': 'quote',
-    '/code': 'code',
-  };
+  const disablePrevention = usePreventRemove(!allowLeave && (dirty || saving), ({ repeat }) => {
+    if (saving) return;
+    Alert.alert('Descartar alterações?', 'A anotação tem alterações que ainda não foram salvas.', [
+      { text: 'Continuar escrevendo', style: 'cancel' },
+      { text: 'Descartar', style: 'destructive', onPress: () => { setAllowLeave(true); repeat(); } },
+    ]);
+  });
 
   useEffect(() => {
-    if (!pendingFocusId.current) {
-      return;
-    }
+    if (!isReady || !ownerId) return;
+    let active = true;
+    setLoading(true);
+    setError(null);
+    void (async () => {
+      const current = isNew ? null : await getSubjectNote(db, ownerId, id);
+      if (!isNew && !current) throw new Error('Esta anotação não está disponível nesta conta.');
+      const parent = await getSubject(db, ownerId, current?.subjectId ?? subjectId);
+      if (!parent) throw new Error('A disciplina desta anotação não está disponível.');
+      if (!active) return;
+      setNote(current);
+      setSubject(parent);
+      setTitle(current?.title ?? '');
+      setContent(current?.content ?? '');
+      setOriginal({ title: current?.title ?? '', content: current?.content ?? '' });
+    })().catch((failure) => {
+      if (active) { setSubject(null); setError(failure instanceof Error ? failure.message : 'Não foi possível carregar a anotação.'); }
+    }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [db, ownerId, isReady, id, subjectId, isNew, loadVersion]);
 
-    const nextId = pendingFocusId.current;
-    pendingFocusId.current = null;
+  function finish() {
+    setAllowLeave(true);
+    disablePrevention();
+    if (router.canGoBack()) router.back();
+    else if (subject) router.replace({ pathname: '/subjects/[id]', params: { id: subject.id } });
+    else router.replace('/subjects');
+  }
 
-    requestAnimationFrame(() => {
-      inputRefs.current[nextId]?.focus();
-    });
-  }, [blocks]);
+  async function save() {
+    if (!subject || saving) return;
+    if (!title.trim()) { Alert.alert('Falta o título', 'Informe um título para a anotação.'); return; }
+    setSaving(true);
+    try {
+      await saveSubjectNote(db, ownerId, { id: note?.id, subjectId: subject.id, title, content });
+      void syncNow();
+      finish();
+    } catch (failure) {
+      Alert.alert('Não foi possível salvar', failure instanceof Error ? failure.message : 'Tente novamente.');
+    } finally { setSaving(false); }
+  }
 
-  const updateBlock = (id: string, content: string) => {
-    const comandoDetectado = Object.keys(SLASH_COMMANDS).find((cmd) =>
-      content.startsWith(cmd + ' ') || content === cmd
-    );
-
-    setBlocks((prev) =>
-      prev.map((block) => {
-        if (block.id !== id) return block;
-
-        if (comandoDetectado) {
-          const novoTipo = SLASH_COMMANDS[comandoDetectado];
-          const conteudoLimpo = content.slice(comandoDetectado.length).trimStart();
-          return { ...block, content: conteudoLimpo, type: novoTipo };
-        }
-
-        return { ...block, content };
-      })
-    );
-
-    if (comandoDetectado == '/code') {
-      addBlock(id, "", false)
-    }
-  };
-
-  const addBlock = (afterId: string, content: string, focus: boolean) => {
-    const newBlock: Block = {
-      id: uuidv4(),
-      type: 'text',
-      content: content,
-    };
-
-    if (focus) {
-      pendingFocusId.current = newBlock.id;
-    }
-
-    setBlocks((prev) => {
-      const index = prev.findIndex((b) => b.id === afterId);
-      const updated = [...prev];
-      updated.splice(index + 1, 0, newBlock);
-      return updated;
-    });
-  };
-
-  const removeBlock = (id: string) => {
-    const index = blocks.findIndex((b) => b.id === id);
-
-    if (blocks.length === 1) return;
-
-    const previous = blocks[index - 1];
-
-    if (previous) {
-      inputRefs.current[previous.id]?.focus();
-    }
-
-    setBlocks((prev) => prev.filter((b) => b.id !== id));
-  };
+  function remove() {
+    if (!note || saving) return;
+    Alert.alert('Excluir anotação?', 'Ela será removida da lista de anotações desta disciplina.', [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: 'Excluir', style: 'destructive', onPress: () => {
+        setSaving(true);
+        void deleteSubjectNote(db, ownerId, note.id).then(() => { void syncNow(); finish(); })
+          .catch((failure) => Alert.alert('Não foi possível excluir', failure instanceof Error ? failure.message : 'Tente novamente.'))
+          .finally(() => setSaving(false));
+      } },
+    ]);
+  }
 
   return (
-    <View style={styles.container}>
-      <FlatList
-        style={styles.container}
-        data={blocks}
-        keyExtractor={(item) => item.id}
-        renderItem={({ item }) => (
-          <TextBlock
-            ref={(ref) => {
-              inputRefs.current[item.id] = ref;
-            }}
-            block={item}
-            onChange={updateBlock}
-            addBlock={addBlock}
-            removeBlock={removeBlock}
-          />
-        )}
-      />
-    </View>
+    <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <Stack.Screen options={{ title: isNew ? 'Nova anotação' : 'Anotação',
+        headerRight: () => note && subject ? <Pressable accessibilityRole="button" accessibilityLabel="Excluir anotação"
+          disabled={saving} onPress={remove} style={styles.headerAction}><FontAwesome name="trash-o" size={20} color="#fff" /></Pressable> : null,
+      }} />
+      {loading ? <ActivityIndicator accessibilityLabel="Carregando anotação" color="#1A4B8C" style={styles.loading} />
+        : error || !subject ? <View style={styles.feedback}>
+          <EmptyState title="Não foi possível abrir a anotação" description={error ?? 'Anotação indisponível.'} />
+          <Pressable accessibilityRole="button" onPress={() => setLoadVersion((value) => value + 1)} style={styles.headerAction}>
+            <Text style={styles.link}>Tentar novamente</Text>
+          </Pressable>
+        </View> : <>
+          <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={styles.document}>
+            <Text style={styles.breadcrumb}>{subject.name}{subject.archivedAt ? ' · Arquivada' : ''}</Text>
+            <TextInput accessibilityLabel="Título da anotação" placeholder="Título da anotação" placeholderTextColor="#969CA5"
+              autoFocus={isNew} editable={!saving} value={title} onChangeText={setTitle} style={styles.title} />
+            {note && <Text style={styles.date}>Atualizada em {new Date(note.updatedAt).toLocaleString('pt-BR')}</Text>}
+            <TextInput accessibilityLabel="Conteúdo da anotação" placeholder="Comece a escrever suas anotações..."
+              placeholderTextColor="#969CA5" multiline editable={!saving} value={content} onChangeText={setContent}
+              style={styles.body} />
+          </ScrollView>
+          <SafeAreaView edges={['bottom']} style={styles.footer}>
+            <PrimaryButton label="Salvar anotação" onPress={() => void save()} loading={saving} />
+          </SafeAreaView>
+        </>}
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    padding: 16,
-    //backgroundColor:'red'
-  },
-  title: {
-    fontSize: 20,
-    fontWeight: '600'
-  },
+  screen: { flex: 1, backgroundColor: '#fff' },
+  loading: { marginTop: 40 },
+  feedback: { padding: 20 },
+  document: { flexGrow: 1, paddingHorizontal: 20, paddingTop: 20, paddingBottom: 28 },
+  breadcrumb: { fontSize: 13, color: '#69717D', marginBottom: 18 },
+  title: { color: '#191C1E', fontSize: 26, fontWeight: '700', padding: 0, minHeight: 48, marginBottom: 8 },
+  date: { color: '#858B94', fontSize: 12, marginBottom: 14 },
+  body: { flexGrow: 1, minHeight: 280, padding: 0, paddingTop: 10, color: '#191C1E', fontSize: 16, lineHeight: 25, textAlignVertical: 'top' },
+  footer: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#E0E3E6', backgroundColor: '#fff' },
+  headerAction: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  link: { color: '#005DB7', fontWeight: '600' },
 });

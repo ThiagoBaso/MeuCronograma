@@ -8,8 +8,9 @@ import type { RecurrenceRule } from '@/types/domain';
 import { synchronizeAccount } from './sync';
 import { createRemoteStore } from './testing/remoteStore';
 import { deleteTaskNote, listRoutineNotes, listTaskNotes, saveTaskNote } from './taskNotes';
+import { deleteSubjectNote, getSubjectNote, listSubjectNotes, saveSubjectNote } from './subjectNotes';
 import {
-  clearOwnerData, listDaySchedule, listSubjects, listTasks, saveScheduleSlot, saveSubject, saveTask,
+  clearOwnerData, getSubject, listDaySchedule, listSubjects, listTasks, saveScheduleSlot, saveSubject, saveTask,
   setSubjectArchived, setTaskCompleted,
 } from './repositories';
 
@@ -70,7 +71,7 @@ it('upgrades v1 without losing tasks, completed/deleted state, schedules or pend
   ]);
   expect(sqlite.prepare('SELECT * FROM sync_queue').all()).toHaveLength(1);
   expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 5 });
 });
 
 it('creates, edits and completes tasks without a discipline or date; sorts undated tasks last', async () => {
@@ -103,7 +104,7 @@ it('rolls back an interrupted upgrade so the existing database can be upgraded a
   expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 1 });
   expect(sqlite.prepare('PRAGMA table_info(subjects)').all().some((column) => column.name === 'kind')).toBe(false);
   await migrateDatabase(db);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 5 });
 });
 
 it('archives/restores without touching activities, schedules or their historical links', async () => {
@@ -605,5 +606,115 @@ it('upgrades v3 with all existing tasks and sync entries preserved, without crea
   expect(sqlite.prepare('SELECT * FROM tasks').all()).toEqual(tasksBefore);
   expect(sqlite.prepare('SELECT * FROM sync_queue').all()).toEqual(queueBefore);
   expect(sqlite.prepare('SELECT * FROM task_notes').all()).toEqual([]);
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 5 });
+});
+
+it('stores titled class notes independently for each discipline and preserves text formatting on edit', async () => {
+  await prepareRecurringTest();
+  const subjectId = await saveSubject(db, ownerId, { name: 'Matemática', colorId: 'blue' });
+  const otherId = await saveSubject(db, ownerId, { name: 'Trabalho', colorId: 'green', kind: 'everyday' });
+  const content = 'Aula de funções\n\n    f(x) = x + 1\n';
+  const id = await saveSubjectNote(db, ownerId, { subjectId, title: 'Aula 1', content });
+  await saveSubjectNote(db, ownerId, { subjectId: otherId, title: 'Reunião', content: 'Anotações do trabalho' });
+  const first = (await listSubjectNotes(db, ownerId, subjectId))[0];
+  expect(first).toMatchObject({ id, title: 'Aula 1', content, subjectId });
+  await saveSubjectNote(db, ownerId, { id, subjectId, title: 'Aula 1 revisada', content: `${content}Exercícios: 1 a 5.` });
+  expect(await getSubjectNote(db, ownerId, id)).toMatchObject({ title: 'Aula 1 revisada', createdAt: first.createdAt, content: `${content}Exercícios: 1 a 5.` });
+  expect(await listSubjectNotes(db, ownerId, otherId)).toHaveLength(1);
+  await deleteSubjectNote(db, ownerId, id);
+  expect(await listSubjectNotes(db, ownerId, subjectId)).toEqual([]);
+  expect(await getSubjectNote(db, ownerId, id)).toBeNull();
+  expect(sqlite.prepare('SELECT content, deleted_at FROM subject_notes WHERE id=?').get(id)).toMatchObject({ content: `${content}Exercícios: 1 a 5.`, deleted_at: expect.any(String) });
+  expect(sqlite.prepare("SELECT version FROM sync_queue WHERE entity_type='subject_notes' AND entity_id=?").get(id)).toEqual({ version: 3 });
+});
+
+it('keeps a discipline notebook accessible and editable through archive and restore', async () => {
+  await prepareRecurringTest();
+  const subjectId = await saveSubject(db, ownerId, { name: 'História', colorId: 'orange' });
+  await saveScheduleSlot(db, ownerId, { subjectId, weekday: 1, startTime: '08:00', endTime: '09:00' });
+  const id = await saveSubjectNote(db, ownerId, { subjectId, title: 'Aula de hoje', content: 'Revolução Industrial' });
+  await setSubjectArchived(db, ownerId, subjectId, true);
+  expect(await getSubject(db, ownerId, subjectId)).toMatchObject({ archivedAt: expect.any(String), schedule: [expect.objectContaining({ weekday: 1 })] });
+  expect(await listSubjectNotes(db, ownerId, subjectId)).toHaveLength(1);
+  await saveSubjectNote(db, ownerId, { id, subjectId, title: 'Resumo revisado', content: 'Conteúdo preservado após arquivamento' });
+  await setSubjectArchived(db, ownerId, subjectId, false);
+  expect(await getSubjectNote(db, ownerId, id)).toMatchObject({ title: 'Resumo revisado', content: 'Conteúdo preservado após arquivamento' });
+  expect(await getSubject(db, 'other-owner', subjectId)).toBeNull();
+});
+
+it('rejects invalid or cross-owner class notes without moving a note between subjects or changing the queue', async () => {
+  await prepareRecurringTest();
+  const subjectId = await saveSubject(db, ownerId, { name: 'Matemática', colorId: 'blue' });
+  const otherId = await saveSubject(db, ownerId, { name: 'Biologia', colorId: 'green' });
+  const id = await saveSubjectNote(db, ownerId, { subjectId, title: 'Privada', content: 'Conteúdo da aula' });
+  const before = sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all();
+  await expect(saveSubjectNote(db, ownerId, { subjectId, title: ' ', content: 'Texto' })).rejects.toThrow('título');
+  await expect(saveSubjectNote(db, 'other-owner', { subjectId, title: 'Texto', content: '' })).rejects.toThrow('disciplina');
+  await expect(saveSubjectNote(db, ownerId, { id, subjectId: otherId, title: 'Mover', content: '' })).rejects.toThrow('nesta disciplina');
+  await deleteSubjectNote(db, 'other-owner', id);
+  expect(await getSubjectNote(db, 'other-owner', id)).toBeNull();
+  expect(await listSubjectNotes(db, 'other-owner', subjectId)).toEqual([]);
+  expect(sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all()).toEqual(before);
+  expect(await getSubjectNote(db, ownerId, id)).toMatchObject({ subjectId, title: 'Privada' });
+});
+
+it('syncs class notes after the discipline, migrates visitor data and restores the notebook on another device', async () => {
+  await prepareRecurringTest();
+  const subjectId = await saveSubject(db, ownerId, { name: 'Matemática', colorId: 'blue' });
+  const id = await saveSubjectNote(db, ownerId, { subjectId, title: 'Aula offline', content: 'Texto\ncom quebras de linha' });
+  const remote = createRemoteStore();
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  expect(remote.uploads.findIndex((item) => item.table === 'subject_notes')).toBeGreaterThan(remote.uploads.findIndex((item) => item.table === 'subjects'));
+  expect(remote.getRows('subject_notes')[0]).toMatchObject({ id, subject_id: subjectId, user_id: 'user', content: 'Texto\ncom quebras de linha' });
+  const initial = await getSubjectNote(db, 'user', id);
+  await clearOwnerData(db, 'user');
+  expect(await getSubjectNote(db, 'user', id)).toBeNull();
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  expect(await getSubjectNote(db, 'user', id)).toEqual(initial);
+  expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+  await deleteSubjectNote(db, 'user', id);
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  expect(remote.getRows('subject_notes')[0].deleted_at).not.toBeNull();
+  expect(await listSubjectNotes(db, 'user', subjectId)).toEqual([]);
+});
+
+it('resolves concurrent edits of a class note using the existing last-edit-wins policy', async () => {
+  await prepareRecurringTest();
+  const subjectId = await saveSubject(db, ownerId, { name: 'Matemática', colorId: 'blue' });
+  const id = await saveSubjectNote(db, ownerId, { subjectId, title: 'Aula', content: 'Inicial' });
+  const remote = createRemoteStore();
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  remote.put('subject_notes', { ...remote.getRows('subject_notes')[0], content: 'Revisão remota mais recente', updated_at: '2026-12-10T12:00:00.000Z' });
+  await saveSubjectNote(db, 'user', { id, subjectId, title: 'Aula', content: 'Revisão local anterior' });
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  expect(await getSubjectNote(db, 'user', id)).toMatchObject({ content: 'Revisão remota mais recente' });
+  expect(sqlite.prepare('SELECT * FROM sync_queue').all()).toEqual([]);
+});
+
+it('migrates v4 to v5 without losing activities, progress notes or pending sync entries, and can retry a failure', async () => {
+  const originalTransaction = db.withTransactionAsync.bind(db);
+  jest.spyOn(db, 'withTransactionAsync').mockImplementationOnce(originalTransaction)
+    .mockImplementationOnce(originalTransaction).mockImplementationOnce(originalTransaction)
+    .mockRejectedValueOnce(new Error('before v5'));
+  await expect(migrateDatabase(db)).rejects.toThrow('before v5');
+  const subjectId = await saveSubject(db, ownerId, { name: 'Existente', colorId: 'blue' });
+  const taskId = await saveTask(db, ownerId, { ...routineInput, subjectId });
+  await saveTaskNote(db, ownerId, { taskId, text: 'Andamento existente' });
+  const tasks = sqlite.prepare('SELECT * FROM tasks').all();
+  const notes = sqlite.prepare('SELECT * FROM task_notes').all();
+  const queue = sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all();
+  const originalExec = db.execAsync.bind(db);
+  jest.spyOn(db, 'execAsync').mockImplementationOnce(originalExec).mockImplementationOnce(async () => {
+    sqlite.exec('CREATE TABLE subject_notes (id TEXT PRIMARY KEY)');
+    throw new Error('interrupted v5');
+  });
+  await expect(migrateDatabase(db)).rejects.toThrow('interrupted v5');
   expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 });
+  await migrateDatabase(db);
+  await migrateDatabase(db);
+  expect(sqlite.prepare('SELECT * FROM tasks').all()).toEqual(tasks);
+  expect(sqlite.prepare('SELECT * FROM task_notes').all()).toEqual(notes);
+  expect(sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all()).toEqual(queue);
+  expect(await listSubjectNotes(db, ownerId, subjectId)).toEqual([]);
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 5 });
 });

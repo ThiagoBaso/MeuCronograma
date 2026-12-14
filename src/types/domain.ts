@@ -86,3 +86,12 @@ export interface RoutineTaskNote extends TaskNote {
   occurrenceDate: string | null;
   taskCancelled: boolean;
 }
+
+export interface SubjectNote {
+  id: string;
+  subjectId: string;
+  title: string;
+  content: string;
+  createdAt: string;
+  updatedAt: string;
+}

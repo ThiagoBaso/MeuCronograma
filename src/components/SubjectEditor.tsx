@@ -1,0 +1,173 @@
+import { FontAwesome } from '@react-native-vector-icons/fontawesome';
+import { useState } from 'react';
+import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useSQLiteContext } from 'expo-sqlite';
+import { ColorOptions } from './ColorOptions';
+import { FormField } from './FormField';
+import { PrimaryButton } from './PrimaryButton';
+import { deleteScheduleSlot, saveScheduleSlot, saveSubject, setSubjectArchived } from '@/data/repositories';
+import { useAuth } from '@/features/auth/AuthProvider';
+import type { ColorId, SubjectKind, SubjectWithSchedule } from '@/types/domain';
+
+const WEEKDAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+type SlotDraft = { id?: string; weekday: number; startTime: string; endTime: string; room: string };
+
+export function SubjectEditor({ subject, onClose, onSaved }: {
+  subject?: SubjectWithSchedule; onClose: () => void; onSaved: () => Promise<void> | void;
+}) {
+  const db = useSQLiteContext();
+  const { ownerId, syncNow } = useAuth();
+  // The parent mounts a fresh editor for each opening. Incoming sync refreshes
+  // must not reset the fields while the person is typing.
+  const [editing] = useState(subject);
+  const [name, setName] = useState(subject?.name ?? '');
+  const [teacher, setTeacher] = useState(subject?.teacher ?? '');
+  const [kind, setKind] = useState<SubjectKind>(subject?.kind ?? 'academic');
+  const [colorId, setColorId] = useState<ColorId>(subject?.colorId ?? 'blue');
+  const [slots, setSlots] = useState<SlotDraft[]>(subject?.schedule.map((slot) => ({
+    id: slot.id, weekday: slot.weekday, startTime: slot.startTime, endTime: slot.endTime, room: slot.room ?? '',
+  })) ?? []);
+  const [saving, setSaving] = useState(false);
+
+  async function save() {
+    if (!ownerId) return;
+    if (!name.trim()) { Alert.alert('Falta o nome', 'Informe o nome da disciplina.'); return; }
+    const invalidTime = kind === 'academic' && slots.some((slot) => !/^([01]\d|2[0-3]):[0-5]\d$/.test(slot.startTime)
+      || !/^([01]\d|2[0-3]):[0-5]\d$/.test(slot.endTime) || slot.startTime >= slot.endTime);
+    if (invalidTime) { Alert.alert('Horário inválido', 'Use horários HH:MM e confira início e fim.'); return; }
+
+    setSaving(true);
+    try {
+      const subjectId = await saveSubject(db, ownerId, {
+        id: editing?.id, name, teacher, colorId, kind,
+      });
+      const keptIds = new Set(slots.flatMap((slot) => slot.id ? [slot.id] : []));
+      for (const slot of kind === 'academic' ? slots : []) {
+        await saveScheduleSlot(db, ownerId, { ...slot, subjectId });
+      }
+      if (editing && kind === 'academic') {
+        for (const old of editing.schedule) {
+          if (!keptIds.has(old.id)) await deleteScheduleSlot(db, ownerId, old.id);
+        }
+      }
+      onClose();
+      await onSaved();
+      void syncNow();
+    } catch (error) {
+      Alert.alert('Não foi possível salvar', error instanceof Error ? error.message : 'Tente novamente.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function changeArchive(subject: SubjectWithSchedule) {
+    const archived = !subject.archivedAt;
+    Alert.alert(archived ? 'Arquivar disciplina?' : 'Restaurar disciplina?',
+      archived ? 'A disciplina e suas aulas saem da rotina ativa. As atividades pendentes e o histórico serão mantidos.'
+        : 'A disciplina volta à lista ativa e seus horários de aula voltam a aparecer.', [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: archived ? 'Arquivar' : 'Restaurar', onPress: () => {
+        setSaving(true);
+        void setSubjectArchived(db, ownerId, subject.id, archived).then(async () => {
+          onClose();
+          await onSaved();
+          void syncNow();
+        }).catch((error) =>
+          Alert.alert('Não foi possível atualizar', error instanceof Error ? error.message : 'Tente novamente.'),
+        ).finally(() => setSaving(false));
+      } },
+    ]);
+  }
+
+  function patchSlot(index: number, patch: Partial<SlotDraft>) {
+    setSlots((current) => current.map((slot, itemIndex) => itemIndex === index ? { ...slot, ...patch } : slot));
+  }
+
+  return (
+      <Modal visible animationType="slide" onRequestClose={() => { if (!saving) onClose(); }}>
+        <View style={styles.modal}>
+          <View style={styles.modalHeader}>
+            <Pressable disabled={saving} onPress={onClose}><Text style={styles.cancel}>Cancelar</Text></Pressable>
+            <Text style={styles.modalTitle}>{editing ? 'Editar disciplina' : 'Adicionar disciplina'}</Text>
+            {editing ? <Pressable disabled={saving} accessibilityLabel={editing.archivedAt ? 'Restaurar disciplina' : 'Arquivar disciplina'}
+              onPress={() => changeArchive(editing)} style={styles.archiveAction}>
+              <FontAwesome name={editing.archivedAt ? 'undo' : 'archive'} size={21} color="#fff" />
+            </Pressable> : <View style={{ width: 50 }} />}
+          </View>
+          <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
+            <View style={styles.kindSelector}>
+              {(['academic', 'everyday'] as const).map((option) => (
+                <Pressable key={option} accessibilityRole="radio" accessibilityState={{ selected: kind === option }}
+                  onPress={() => setKind(option)} style={[styles.kindOption, kind === option && styles.kindSelected]}>
+                  <Text style={[styles.kindText, kind === option && styles.kindTextSelected]}>{option === 'academic' ? 'Matéria' : 'Cotidiano'}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <FormField label="Nome da disciplina" value={name} onChangeText={setName} placeholder={kind === 'academic' ? 'Ex.: Engenharia de Software' : 'Ex.: Alimentação, Exercícios, Trabalho'} />
+            {kind === 'academic' && <FormField label="Professor (opcional)" value={teacher} onChangeText={setTeacher} placeholder="Nome do professor" />}
+            <ColorOptions value={colorId} onChange={setColorId} />
+            {kind === 'academic' && <><View style={styles.scheduleTitle}>
+              <Text style={styles.heading}>Horários</Text>
+              <Pressable style={styles.addTime} onPress={() => setSlots((current) => [...current, {
+                weekday: 1, startTime: '19:00', endTime: '20:00', room: '',
+              }])}>
+                <FontAwesome name="plus" size={14} color="#005DB7" />
+                <Text style={styles.link}>Adicionar</Text>
+              </Pressable>
+            </View>
+            {slots.map((slot, index) => (
+              <View key={slot.id ?? `new-${index}`} style={styles.slotCard}>
+                <View style={styles.weekdays}>
+                  {WEEKDAYS.map((day, weekday) => (
+                    <Pressable key={day} onPress={() => patchSlot(index, { weekday })}
+                      style={[styles.dayButton, slot.weekday === weekday && styles.dayButtonSelected]}>
+                      <Text style={[styles.dayText, slot.weekday === weekday && styles.dayTextSelected]}>{day}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+                <View style={styles.timeFields}>
+                  <TextInput accessibilityLabel="Início" value={slot.startTime} onChangeText={(startTime) => patchSlot(index, { startTime })} style={styles.smallInput} placeholder="19:00" keyboardType="numbers-and-punctuation" />
+                  <Text style={styles.dash}>–</Text>
+                  <TextInput accessibilityLabel="Fim" value={slot.endTime} onChangeText={(endTime) => patchSlot(index, { endTime })} style={styles.smallInput} placeholder="20:00" keyboardType="numbers-and-punctuation" />
+                  <TextInput accessibilityLabel="Sala" value={slot.room} onChangeText={(room) => patchSlot(index, { room })} style={[styles.smallInput, styles.roomInput]} placeholder="Sala" />
+                  <Pressable accessibilityLabel="Remover horário" onPress={() => setSlots((current) => current.filter((_, itemIndex) => itemIndex !== index))}>
+                    <FontAwesome name="times-circle" size={19} color="#BA1A1A" />
+                  </Pressable>
+                </View>
+              </View>
+            ))}</>}
+            <PrimaryButton label="Salvar disciplina" onPress={() => void save()} loading={saving} />
+          </ScrollView>
+        </View>
+      </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  heading: { color: '#191C1E', fontSize: 20, fontWeight: '700' },
+  modal: { flex: 1, backgroundColor: '#F5F7FA' },
+  modalHeader: { minHeight: 58, backgroundColor: '#1A4B8C', paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  modalTitle: { color: '#fff', fontSize: 17, fontWeight: '700' },
+  cancel: { color: '#fff', width: 58 },
+  form: { padding: 18, gap: 13 },
+  label: { color: '#434750', fontSize: 14, fontWeight: '600' },
+  archiveAction: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  kindSelector: { flexDirection: 'row', borderRadius: 12, padding: 4, backgroundColor: '#E9EDF3', gap: 4 },
+  kindOption: { flex: 1, alignItems: 'center', paddingVertical: 10, borderRadius: 9 },
+  kindSelected: { backgroundColor: '#1A4B8C' },
+  kindText: { color: '#434750', fontWeight: '600', fontSize: 14 },
+  kindTextSelected: { color: '#fff' },
+  scheduleTitle: { marginTop: 10, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  addTime: { flexDirection: 'row', alignItems: 'center', gap: 6, padding: 6 },
+  link: { color: '#005DB7', fontWeight: '600' },
+  slotCard: { backgroundColor: '#fff', borderRadius: 14, padding: 12, gap: 12, borderWidth: 1, borderColor: '#E0E3E6' },
+  weekdays: { flexDirection: 'row', justifyContent: 'space-between', gap: 4 },
+  dayButton: { minWidth: 37, paddingVertical: 8, paddingHorizontal: 5, alignItems: 'center', borderRadius: 20, backgroundColor: '#F0F2F5' },
+  dayButtonSelected: { backgroundColor: '#1A4B8C' },
+  dayText: { fontSize: 11, color: '#505761', fontWeight: '600' },
+  dayTextSelected: { color: '#fff' },
+  timeFields: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  smallInput: { minWidth: 65, height: 40, borderWidth: 1, borderColor: '#C3C6D2', borderRadius: 8, backgroundColor: '#fff', paddingHorizontal: 8, color: '#191C1E', textAlign: 'center' },
+  roomInput: { flex: 1, minWidth: 0 },
+  dash: { color: '#5D626B' },
+});

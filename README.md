@@ -5,6 +5,8 @@ Aplicativo de organização pessoal e acadêmica feito com Expo e React Native. 
 ## Fluxos do MVP
 
 - Disciplinas dos tipos Matéria (professor e horários de aula) e Cotidiano (nome e cor).
+- Cada disciplina abre seu caderno, com nome e edição no topo, busca e lista de páginas de anotações. As aulas da Home abrem a mesma página.
+- Anotações de aula com título e texto, criação, edição e exclusão, salvas localmente e incluídas na sincronização.
 - Arquivamento e restauração de disciplinas, preservando atividades e seus vínculos. Aulas de disciplinas arquivadas saem da agenda ativa; atividades pendentes continuam visíveis.
 - Agenda diária com navegação entre datas.
 - Cadastro, edição, conclusão, reabertura, exclusão e filtro de atividades, com disciplina e data opcionais. Horário opcional quando houver data.
@@ -18,12 +20,12 @@ Aplicativo de organização pessoal e acadêmica feito com Expo e React Native. 
 - Conta por e-mail e senha, confirmação por e-mail, recuperação de senha e sincronização automática.
 - Ao entrar numa conta, os dados do visitante são preservados junto aos dados já existentes. A sincronização escolhe a edição com `updated_at` mais recente; a nuvem vence empates.
 
-Importação do portal da instituição, módulo independente de notas, login Google, web, iOS e pagamentos não fazem parte desta entrega.
+Importação do portal da instituição, notas sem vínculo com uma disciplina, login Google, web, iOS e pagamentos não fazem parte desta entrega.
 
 ## Configuração local
 
 1. Use Node.js 24 ou superior e instale as dependências com `npm install`.
-2. Crie um projeto Supabase e aplique os arquivos em `supabase/migrations` em ordem de nome pelo SQL Editor. Em um projeto existente, aplique somente as migrations ainda não executadas. Esta versão requer também `202612090003_task_notes.sql`, após as migrations de disciplinas e recorrência, antes de sincronizar.
+2. Crie um projeto Supabase e aplique os arquivos em `supabase/migrations` em ordem de nome pelo SQL Editor. Em um projeto existente, aplique somente as migrations ainda não executadas. Esta versão requer também `202612120001_subject_notes.sql`, após as migrations anteriores, antes de sincronizar.
 3. Copie `.env.example` para `.env` e configure `EXPO_PUBLIC_SUPABASE_URL` e `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
 4. No Supabase Auth, habilite cadastro por e-mail, confirmação de e-mail e recuperação de senha. Adicione `meucronograma://auth/callback` à lista de URLs de redirecionamento.
 5. Inicie com `npm run android` ou `npm start`.
@@ -35,7 +37,7 @@ Sem variáveis Supabase, o app continua disponível em modo visitante; login e s
 - `npm run typecheck` verifica os tipos TypeScript.
 - `npm test` executa os testes de datas, conflitos e integração dos repositórios/migrações com SQLite real via `node:sqlite`. Esses testes não equivalem a testes em aparelho Android ou no Supabase real.
 - Os testes de sincronização usam SQLite local real e um transporte Supabase simulado. Eles verificam ordem de envio, tipos, IDs e conflitos; não executam as migrations PostgreSQL ou as políticas RLS.
-- O banco local usa migrações versionadas por `PRAGMA user_version`; a versão 4 adiciona anotações, preservando atividades, recorrências e a fila anterior. A migração local ocorre automaticamente ao abrir o app atualizado.
+- O banco local usa migrações versionadas por `PRAGMA user_version`; a versão 5 adiciona páginas de anotações por disciplina, preservando atividades, recorrências, cards de andamento e a fila anterior. A migração local ocorre automaticamente ao abrir o app atualizado.
 - Há testes da interface de anotações com renderização simulada de React Native, incluindo preservação de rascunhos após falha e remoção recebida da nuvem. Ainda é necessário conferir o comportamento e o layout no aparelho.
 - Registros de demonstração não são inseridos automaticamente. Em desenvolvimento e modo visitante, use Configurações → Carregar dados de exemplo.
 
@@ -60,3 +62,12 @@ Sem variáveis Supabase, o app continua disponível em modo visitante; login e s
 - Ao converter uma atividade pontual em recorrente, as anotações acompanham apenas a primeira ocorrência, mantendo IDs e datas de criação; não são copiadas para cada repetição.
 - A remoção de uma anotação é sincronizada como exclusão lógica. Arquivar uma disciplina não apaga os textos. Ao sair de uma conta já sincronizada, as anotações também são retiradas do cache local daquela conta.
 - Tudo funciona em modo visitante/offline. Ao entrar numa conta, atividades são enviadas antes das anotações para preservar seus vínculos. Edições da mesma anotação seguem a política de última edição; notas criadas separadamente em aparelhos diferentes são preservadas como cards distintos.
+
+## Caderno da disciplina
+
+- Toque em uma disciplina na lista ou em uma aula da Home para abrir seu caderno. O botão **Editar** no topo abre o formulário de nome, tipo, tema, professor, horários e arquivamento/restauração.
+- Use **Nova anotação** para criar uma página com título e conteúdo. A busca da disciplina encontra títulos e trechos do texto, sem diferenciar acentos ou letras maiúsculas.
+- O editor salva texto simples com quebras de linha e espaços preservados. **Salvar anotação** grava e retorna ao caderno; voltar com alterações não salvas pede confirmação de descarte. Uma falha de gravação mantém o rascunho na tela.
+- Anotações de aula pertencem à disciplina, independentemente de atividades e ocorrências. Arquivar a disciplina preserva seu caderno, que continua acessível pela lista de arquivadas.
+- A exclusão de uma página é lógica e sincronizada. Ao sair da conta após sincronizar, as páginas também são retiradas do cache local daquela conta.
+- O antigo protótipo de editor com blocos de exemplo foi substituído pela rota com persistência real. Nenhum conteúdo de demonstração é inserido automaticamente no caderno.

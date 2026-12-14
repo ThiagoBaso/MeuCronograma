@@ -201,6 +201,38 @@ export async function migrateDatabase(db: SQLiteDatabase): Promise<void> {
       `);
     });
   }
+
+  if (currentVersion < 5) {
+    await db.withTransactionAsync(async () => {
+      await db.execAsync(`
+        CREATE TABLE subject_notes (
+          id TEXT PRIMARY KEY NOT NULL,
+          owner_id TEXT NOT NULL,
+          subject_id TEXT NOT NULL REFERENCES subjects(id),
+          title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+          content TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          deleted_at TEXT,
+          sync_version INTEGER NOT NULL DEFAULT 1
+        );
+        CREATE INDEX idx_subject_notes_owner_subject ON subject_notes(owner_id, subject_id, updated_at);
+        CREATE TABLE sync_queue_v5 (
+          entity_type TEXT NOT NULL CHECK (entity_type IN ('subjects', 'schedule_slots', 'tasks', 'task_series', 'subject_pauses', 'task_notes', 'subject_notes')),
+          entity_id TEXT NOT NULL,
+          owner_id TEXT NOT NULL,
+          version INTEGER NOT NULL,
+          queued_at TEXT NOT NULL,
+          PRIMARY KEY (entity_type, entity_id, owner_id)
+        );
+        INSERT INTO sync_queue_v5 SELECT * FROM sync_queue;
+        DROP TABLE sync_queue;
+        ALTER TABLE sync_queue_v5 RENAME TO sync_queue;
+        CREATE INDEX idx_sync_queue_owner ON sync_queue(owner_id, queued_at);
+        PRAGMA user_version = 5;
+      `);
+    });
+  }
 }
 
 export async function getGuestOwnerId(db: SQLiteDatabase): Promise<string> {
@@ -216,7 +248,7 @@ export async function getGuestOwnerId(db: SQLiteDatabase): Promise<string> {
 
 export async function queueSync(
   db: SQLiteDatabase,
-  entityType: 'subjects' | 'schedule_slots' | 'tasks' | 'task_series' | 'subject_pauses' | 'task_notes',
+  entityType: 'subjects' | 'schedule_slots' | 'tasks' | 'task_series' | 'subject_pauses' | 'task_notes' | 'subject_notes',
   entityId: string,
   ownerId: string,
   version: number,
