@@ -13,6 +13,8 @@ export default function Layout() {
           <Stack.Screen name="auth/callback" options={{ headerShown: false }} />
           <Stack.Screen name="subjects/[id]" options={{ title: 'Disciplina' }} />
           <Stack.Screen name="notes/[id]" options={{ title: 'Anotações' }} />
+          <Stack.Screen name="notebooks" options={{ title: 'Anotações' }} />
+          <Stack.Screen name="note-trash" options={{ title: 'Lixeira de anotações' }} />
         </Stack>
       </AuthProvider>
     </SQLiteProvider>

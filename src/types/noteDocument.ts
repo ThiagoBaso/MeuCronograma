@@ -39,6 +39,37 @@ export function noteBlockText(block: NoteBlock): string {
     : part.content.map((run) => run.text).join('')).join('');
 }
 
+export type NoteHeading = { id: string; title: string; level: number };
+
+export function noteHeadings(document: NoteDocument): NoteHeading[] {
+  function headings(blocks: NoteBlock[]): NoteHeading[] {
+    return blocks.flatMap((block) => {
+      const title = noteBlockText(block).trim();
+      const current = block.type === 'heading' && title
+        ? [{ id: block.id, title, level: block.props.level }] : [];
+      return [...current, ...headings(block.children)];
+    });
+  }
+  return headings(document.blocks);
+}
+
+export function linkedNoteIds(document: NoteDocument): Set<string> {
+  const targets = new Set<string>();
+  function visit(blocks: NoteBlock[]) {
+    for (const block of blocks) {
+      for (const part of block.content ?? []) {
+        if (part.type === 'link') {
+          const id = internalNoteId(part.href);
+          if (id) targets.add(id);
+        }
+      }
+      visit(block.children);
+    }
+  }
+  visit(document.blocks);
+  return targets;
+}
+
 export function noteHasContent(document: NoteDocument): boolean {
   return document.blocks.some((block) => block.type !== 'paragraph' || block.children.length > 0)
     || Boolean(noteDocumentText(document).trim());
@@ -69,11 +100,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export function isNoteLink(href: string): boolean {
+  if (internalNoteId(href)) return true;
   try {
     return ['https:', 'http:', 'mailto:'].includes(new URL(href).protocol);
   } catch {
     return false;
   }
+}
+
+export function noteLink(id: string): string {
+  return `meucronograma://notes/${encodeURIComponent(id)}`;
+}
+
+export function internalNoteId(href: string): string | null {
+  const match = /^meucronograma:\/\/notes\/([a-zA-Z0-9_-]+)$/.exec(href);
+  return match?.[1] ?? null;
 }
 
 function isTextRun(value: unknown): boolean {

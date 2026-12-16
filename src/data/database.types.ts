@@ -41,7 +41,12 @@ export interface Database {
         task_id: string; text: string; created_at: string;
       }>;
       subject_notes: Table<BaseRow & {
-        subject_id: string; title: string; content: string; created_at: string; document_json: string | null;
+        subject_id: string; title: string; content: string; created_at: string;
+        document_json: string | null; parent_note_id: string | null; favorited_at: string | null;
+      }>;
+      subject_note_versions: Table<BaseRow & {
+        note_id: string; title: string; content: string; document_json: string | null;
+        note_updated_at: string; kind: import('./noteVersions').NoteVersionKind; created_at: string;
       }>;
     };
     Views: Record<string, never>;

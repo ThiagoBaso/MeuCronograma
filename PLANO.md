@@ -1,7 +1,7 @@
 # Plano do MeuCronograma
 
-**Atualizado em:** 15/12/2026
-**Status:** editor por blocos integrado aos cadernos por disciplina. Validação no aparelho e integração com Supabase real pendentes.
+**Atualizado em:** 16/12/2026
+**Status:** editor por blocos, organização e recuperação de anotações implementados, incluindo lixeira e histórico de versões. O usuário confirmou que validou as alterações recentes no celular e que está tudo funcionando. A integração com o Supabase real permanece pendente.
 
 ## Objetivo
 
@@ -71,7 +71,29 @@ Em 15/12, o usuário pediu uma apresentação mais limpa do caderno: ocultar o p
 
 A versão 6 do SQLite e a migration `202612150001_subject_note_documents.sql` acrescentam o documento estruturado da nota. A primeira edição converte o texto anterior em parágrafos literais. A busca mantém um texto derivado dos blocos. A sincronização por página usa a edição mais recente, com migração remota e atualização coordenada dos clientes antes de ativá-la.
 
+Em 16/12, foi implementada a primeira parte da organização. Cada nota pode ter subpáginas na mesma disciplina, com criação por **+ Subpágina**, lista de filhas e navegação pelas páginas anteriores. O caderno mostra as páginas principais e a busca inclui todas as subpáginas. O botão **Vincular página** permite buscar notas da conta por título ou disciplina e inserir links no conteúdo, inclusive para outra disciplina. O endereço usa o ID da nota e continua válido após renomeá-la. O rótulo inserido no texto é editável e não é renomeado automaticamente.
+
+A migração local 7 e a migration `202612160001_note_hierarchy.sql` adicionam o vínculo de página principal. Notas existentes continuam na raiz. A criação de uma subpágina salva sua página principal primeiro, usando **Sem título** caso esteja vazia. Excluir uma página preserva as filhas, que passam a aparecer na raiz. Vínculos recebidos fora de ordem pela sincronização são resolvidos entre notas da mesma conta e disciplina.
+
+As duas partes seguintes foram autorizadas e implementadas: **favoritos e busca geral**, seguidos de **sumário e referências de volta**. O acesso **Anotações** na aba Disciplinas reúne páginas de todos os cadernos, incluindo subpáginas e disciplinas arquivadas. A busca combina título, conteúdo e nome da disciplina, sem distinguir acentos ou maiúsculas, e pode ser filtrada por favoritas. A estrela no cabeçalho alterna o favorito; em uma página nova, salva primeiro a nota, usando **Sem título** caso esteja vazia. A migração local 8 e a migration `202612160002_note_favorites.sql` acrescentam a data de favorito, preservando documentos, hierarquia e fila de sincronização.
+
+O **Sumário** é derivado dos títulos dos blocos e permite navegar até eles. **Referências a esta página** lista as outras notas da mesma conta que contêm links para a página aberta, inclusive de outras disciplinas, com os nomes atuais. As duas seções começam recolhidas e só aparecem quando há itens. As referências são calculadas a partir dos documentos locais, sem tabela adicional, e ignoram notas excluídas. Os recursos funcionam offline. Etiquetas e modelos continuam pendentes; materiais e portabilidade permanecem na etapa posterior.
+
+A verificação desta entrega passou em TypeScript, 80 testes e exportação dos bundles web e Android. No Chrome com perfil temporário isolado, foram conferidos sumário até título distante, persistência do favorito após recarregar, referência de volta abrindo a origem, busca por disciplina e conteúdo sem acentos e filtro/remoção de favoritas. A captura de tela do editor também foi revisada. O ADB estava sem aparelhos conectados; as novas funções ainda precisam ser conferidas no Android. Os testes de sincronização usam transporte simulado, e as novas migrations continuam pendentes no Supabase real.
+
+Na sequência, o usuário autorizou **lixeira e histórico de versões**, para recuperar páginas e conteúdos alterados por engano antes de ampliar o editor. A lixeira reúne páginas excluídas de todos os cadernos da conta, inclusive disciplinas arquivadas, e fica no cabeçalho de **Disciplinas → Anotações**. Não há expiração nem exclusão definitiva nesta entrega. Restaurar preserva o ID, os links, o conteúdo, o favorito e o histórico. Filhas de uma página excluída permanecem acessíveis na raiz e retomam a hierarquia se a principal for restaurada. Registros já excluídos logicamente também podem ser recuperados.
+
+O histórico abre pelo ícone no cabeçalho do editor, após salvar o rascunho. Lista versões imutáveis com data, título e motivo, permite prévia dos blocos sem edição e pede confirmação antes de restaurar. O conteúdo substituído é preservado para permitir desfazer a restauração. A operação altera apenas título/conteúdo e rejeita restauração caso a nota tenha sido alterada desde a abertura do histórico.
+
+O primeiro salvamento de uma nota nova registra sua versão inicial. Alterações seguintes preservam estados anteriores em intervalos de pelo menos cinco minutos; **Guardar versão atual** permite antecipar um registro. Conteúdos iguais ao último registro não geram cópias. Exclusão, restauração e substituição por uma edição da nuvem preservam o estado anterior sem aguardar esse intervalo. As notas existentes passam a ter histórico na primeira edição ou registro manual após a atualização; o app não inventa versões de edições passadas.
+
+A migração local **9** cria `subject_note_versions` e amplia a fila de sincronização sem mudar páginas ou entradas pendentes. A migration **`202612160003_note_recovery.sql`** cria a tabela remota, vínculo com página e proprietário, políticas de acesso e proteção contra alteração de versões. As versões seguem após a página no envio e recebimento, são transferidas com os dados do visitante ao entrar numa conta e acompanham a limpeza do cache ao sair. Tudo funciona primeiro no SQLite, sem exigir internet. A nuvem real continua pendente de configuração e aplicação das migrations.
+
+A recuperação passou em TypeScript e **92 testes**, incluindo migração interrompida, agrupamento e deduplicação, documentos formatados, isolamento por conta, restauração desatualizada, falha de escrita com rollback, recuperação de páginas/subpáginas e sincronização simulada com conflitos. Os bundles web e Android foram exportados. No Chrome isolado a 390 px, foram conferidos registro manual, prévia, restauração e recarregamento, recuperação do conteúdo substituído e lixeira com ID/favorito preservados. As capturas de tela foram revisadas. O celular apareceu no ADB, mas estava bloqueado; a validação destas funções no aparelho permanece pendente de desbloqueio.
+
 Após a revisão visual do editor no navegador e no Motorola, a barra ganhou um botão **+ Bloco** e o menu passou a ter tamanho limitado, rolagem própria e ícones. A formatação aparece ao selecionar texto. A WebView recebe atualizações depois de confirmar que está pronta, para evitar a falha constatada no Expo Go ao abrir uma anotação.
+
+Após a entrega da lixeira e do histórico, o usuário confirmou a validação no celular, sem problemas relatados. Essa confirmação é do usuário e complementa os testes automatizados e no navegador descritos acima; não representa uma nova execução pelo agente no aparelho. Etiquetas e modelos seguem como melhorias de organização, sem impedir a integração em um Supabase de testes. Na preparação da nuvem, avaliar backup local exportável e paginação/sincronização incremental, pois a implementação atual consulta cada tabela inteira, incluindo versões. O login web ainda precisa de armazenamento de sessão e redirecionamento próprios do navegador caso passe a fazer parte do escopo.
 
 ## Estado atual
 
@@ -98,8 +120,8 @@ Após a revisão visual do editor no navegador e no Motorola, a barra ganhou um 
 
 ## Próximos passos
 
-1. Conferir no celular os cadernos de disciplinas, páginas de aula, cards de andamento, rascunhos, recorrência, histórico e arquivamento/restauração.
-2. Aplicar as migrations pendentes até `202612150001_subject_note_documents.sql` em um projeto Supabase configurado e validar a sincronização entre dois clientes atualizados.
+1. A validação das alterações recentes do caderno no celular foi confirmada pelo usuário. Manter pendente a abertura offline com aplicativo instalado, se a conferência anterior tiver sido feita apenas no Expo Go, além dos fluxos antigos que não tenham sido incluídos nessa validação.
+2. Aplicar as migrations pendentes até `202612160003_note_recovery.sql` em um projeto Supabase configurado e validar a sincronização entre dois clientes atualizados, incluindo lixeira e histórico de versões.
 3. Avaliar a Home com dados e apresentar para confirmação qualquer proposta de mudança maior de layout.
 4. Depois de estabilizar o núcleo, preparar relatórios e requisitos de produção, privacidade e monetização.
 

@@ -1,26 +1,30 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { randomUUID } from 'expo-crypto';
 import type { SubjectNote } from '@/types/domain';
-import { noteDocumentText, readNoteDocument, type NoteDocument } from '@/types/noteDocument';
+import { linkedNoteIds, noteDocumentText, readNoteDocument, type NoteDocument } from '@/types/noteDocument';
 import { queueSync } from './database';
 import { localTransaction } from './localTransaction';
 import { nextUpdatedAt } from './time';
+import { recordNoteVersion } from './noteVersions';
 
 interface SubjectNoteRow {
   id: string; owner_id: string; subject_id: string; title: string; content: string;
   created_at: string; updated_at: string; deleted_at: string | null; sync_version: number;
   document_json?: string | null;
+  parent_note_id?: string | null;
+  favorited_at?: string | null;
 }
 
 function fromRow(row: SubjectNoteRow): SubjectNote {
   return { id: row.id, subjectId: row.subject_id, title: row.title, content: row.content,
+    parentNoteId: row.parent_note_id ?? null, favoritedAt: row.favorited_at ?? null,
     createdAt: row.created_at, updatedAt: row.updated_at };
 }
 
 export async function listSubjectNotes(db: SQLiteDatabase, ownerId: string, subjectId: string): Promise<SubjectNote[]> {
   const rows = await db.getAllAsync<SubjectNoteRow>(
     `SELECT subject_notes.id, subject_notes.subject_id, subject_notes.title,
-       subject_notes.content, subject_notes.created_at, subject_notes.updated_at
+       subject_notes.content, subject_notes.created_at, subject_notes.updated_at, subject_notes.parent_note_id, subject_notes.favorited_at
      FROM subject_notes JOIN subjects
        ON subjects.id=subject_notes.subject_id AND subjects.owner_id=subject_notes.owner_id
      WHERE subject_notes.owner_id=? AND subject_notes.subject_id=?
@@ -46,7 +50,7 @@ export async function getSubjectNote(db: SQLiteDatabase, ownerId: string, id: st
 }
 
 export async function saveSubjectNote(
-  db: SQLiteDatabase, ownerId: string, input: { id?: string; subjectId: string; title: string }
+  db: SQLiteDatabase, ownerId: string, input: { id?: string; subjectId: string; title: string; parentNoteId?: string | null }
     & ({ content: string; document?: never } | { document: NoteDocument; content?: never }),
 ): Promise<string> {
   const documentJson = input.document && JSON.stringify(input.document);
@@ -64,23 +68,130 @@ export async function saveSubjectNote(
     if (input.id && (!old || old.subject_id !== input.subjectId)) {
       throw new Error('Esta anotação não está mais disponível nesta disciplina.');
     }
+    const parentId = old?.parent_note_id ?? input.parentNoteId ?? null;
+    if (old && input.parentNoteId !== undefined && input.parentNoteId !== (old.parent_note_id ?? null)) {
+      throw new Error('O vínculo da subpágina não pode ser alterado durante a edição.');
+    }
+    if (!old && parentId) {
+      const parent = await db.getFirstAsync<{ id: string }>(
+        'SELECT id FROM subject_notes WHERE id=? AND owner_id=? AND subject_id=? AND deleted_at IS NULL',
+        parentId, ownerId, input.subjectId,
+      );
+      if (!parent) throw new Error('A página principal não está disponível nesta disciplina.');
+    }
     if (!documentJson && old?.document_json && old.content !== content) {
       throw new Error('Abra a anotação no editor de blocos para alterar seu conteúdo.');
     }
     const id = old?.id ?? randomUUID();
     const updatedAt = nextUpdatedAt(old?.updated_at);
     const version = (old?.sync_version ?? 0) + 1;
+    if (old) await recordNoteVersion(db, ownerId, old, 'automatic');
     await db.runAsync(
-      `INSERT INTO subject_notes (id, owner_id, subject_id, title, content, document_json, created_at, updated_at, sync_version)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO subject_notes (id, owner_id, subject_id, title, content, document_json, created_at, updated_at, sync_version, parent_note_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET title=excluded.title, content=excluded.content,
          document_json=excluded.document_json, updated_at=excluded.updated_at, sync_version=excluded.sync_version
        WHERE subject_notes.owner_id=excluded.owner_id AND subject_notes.subject_id=excluded.subject_id`,
       id, ownerId, input.subjectId, title, content, documentJson ?? old?.document_json ?? null,
-      old?.created_at ?? updatedAt, updatedAt, version,
+      old?.created_at ?? updatedAt, updatedAt, version, parentId,
     );
     await queueSync(db, 'subject_notes', id, ownerId, version);
+    if (!old) await recordNoteVersion(db, ownerId, { id, title, content,
+      document_json: documentJson ?? null, updated_at: updatedAt }, 'automatic');
     return id;
+  });
+}
+
+export type NoteLinkTarget = { id: string; title: string; subjectName: string };
+
+export type NotebookNote = SubjectNote & { subjectName: string; subjectArchivedAt: string | null };
+
+export async function listNotebookNotes(db: SQLiteDatabase, ownerId: string): Promise<NotebookNote[]> {
+  const rows = await db.getAllAsync<SubjectNoteRow & { subject_name: string; subject_archived_at: string | null }>(
+    `SELECT n.id, n.subject_id, n.title, n.content, n.parent_note_id, n.favorited_at, n.created_at, n.updated_at,
+       s.name AS subject_name, s.archived_at AS subject_archived_at
+     FROM subject_notes n JOIN subjects s ON s.id=n.subject_id AND s.owner_id=n.owner_id
+     WHERE n.owner_id=? AND n.deleted_at IS NULL AND s.deleted_at IS NULL
+     ORDER BY n.updated_at DESC, n.id`, ownerId,
+  );
+  return rows.map((row) => ({ ...fromRow(row), subjectName: row.subject_name, subjectArchivedAt: row.subject_archived_at }));
+}
+
+export function filterNotebookNotes(notes: NotebookNote[], query: string, favoritesOnly = false): NotebookNote[] {
+  const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR');
+  const terms = normalize(query.trim()).split(/\s+/).filter(Boolean);
+  return notes.filter((note) => {
+    const text = normalize(`${note.title}\n${note.content}\n${note.subjectName}`);
+    return (!favoritesOnly || Boolean(note.favoritedAt)) && terms.every((term) => text.includes(term));
+  });
+}
+
+export async function setSubjectNoteFavorite(
+  db: SQLiteDatabase, ownerId: string, id: string, favorite: boolean,
+): Promise<void> {
+  await localTransaction(db, async () => {
+    const old = await db.getFirstAsync<SubjectNoteRow>(
+      `SELECT n.* FROM subject_notes n JOIN subjects s ON s.id=n.subject_id AND s.owner_id=n.owner_id
+       WHERE n.id=? AND n.owner_id=? AND n.deleted_at IS NULL AND s.deleted_at IS NULL`, id, ownerId,
+    );
+    if (!old) throw new Error('Esta anotação não está disponível nesta conta.');
+    if (Boolean(old.favorited_at) === favorite) return;
+    const updatedAt = nextUpdatedAt(old.updated_at);
+    await db.runAsync('UPDATE subject_notes SET favorited_at=?, updated_at=?, sync_version=? WHERE id=? AND owner_id=?',
+      favorite ? updatedAt : null, updatedAt, old.sync_version + 1, id, ownerId);
+    await queueSync(db, 'subject_notes', id, ownerId, old.sync_version + 1);
+  });
+}
+
+export async function listNoteBacklinks(db: SQLiteDatabase, ownerId: string, noteId: string): Promise<NoteLinkTarget[]> {
+  const target = await db.getFirstAsync<{ id: string }>(
+    `SELECT n.id FROM subject_notes n JOIN subjects s ON s.id=n.subject_id AND s.owner_id=n.owner_id
+     WHERE n.id=? AND n.owner_id=? AND n.deleted_at IS NULL AND s.deleted_at IS NULL`, noteId, ownerId,
+  );
+  if (!target) return [];
+  const rows = await db.getAllAsync<NoteLinkTarget & { document_json: string }>(
+    `SELECT n.id, n.title, s.name AS subjectName, n.document_json FROM subject_notes n
+     JOIN subjects s ON s.id=n.subject_id AND s.owner_id=n.owner_id
+     WHERE n.owner_id=? AND n.id<>? AND n.deleted_at IS NULL AND s.deleted_at IS NULL AND n.document_json IS NOT NULL
+     ORDER BY n.updated_at DESC, n.id`, ownerId, noteId,
+  );
+  return rows.filter((row) => {
+    try { return linkedNoteIds(readNoteDocument(row.document_json)).has(noteId); }
+    catch { return false; } // A page with an unsupported document must not hide other references.
+  }).map(({ id, title, subjectName }) => ({ id, title, subjectName }));
+}
+
+export async function listNoteLinkTargets(db: SQLiteDatabase, ownerId: string): Promise<NoteLinkTarget[]> {
+  return db.getAllAsync<NoteLinkTarget>(
+    `SELECT n.id, n.title, s.name AS subjectName FROM subject_notes n
+      JOIN subjects s ON s.id=n.subject_id AND s.owner_id=n.owner_id
+      WHERE n.owner_id=? AND n.deleted_at IS NULL AND s.deleted_at IS NULL
+      ORDER BY n.updated_at DESC, n.id`, ownerId,
+  );
+}
+
+// Missing/deleted ancestors become roots, so their children remain accessible.
+// The visited set also keeps malformed remote hierarchies from hiding pages.
+export function noteAncestors(notes: SubjectNote[], note: SubjectNote): SubjectNote[] {
+  const byId = new Map(notes.map((item) => [item.id, item]));
+  const visited = new Set([note.id]);
+  const result: SubjectNote[] = [];
+  let parentId = note.parentNoteId;
+  while (parentId) {
+    const parent = byId.get(parentId);
+    if (!parent || parent.subjectId !== note.subjectId) break;
+    if (visited.has(parentId)) return [];
+    visited.add(parentId);
+    result.unshift(parent);
+    parentId = parent.parentNoteId;
+  }
+  return result;
+}
+
+export function noteChildren(notes: SubjectNote[], parentId: string | null): SubjectNote[] {
+  return notes.filter((note) => {
+    const ancestors = noteAncestors(notes, note);
+    return (ancestors.at(-1)?.id ?? null) === parentId;
   });
 }
 
@@ -90,9 +201,37 @@ export async function deleteSubjectNote(db: SQLiteDatabase, ownerId: string, id:
       'SELECT * FROM subject_notes WHERE id=? AND owner_id=? AND deleted_at IS NULL', id, ownerId,
     );
     if (!old) return;
+    await recordNoteVersion(db, ownerId, old, 'before_delete', true);
     const updatedAt = nextUpdatedAt(old.updated_at);
     await db.runAsync('UPDATE subject_notes SET deleted_at=?, updated_at=?, sync_version=? WHERE id=? AND owner_id=?',
       updatedAt, updatedAt, old.sync_version + 1, id, ownerId);
+    await queueSync(db, 'subject_notes', id, ownerId, old.sync_version + 1);
+  });
+}
+
+export type TrashedNote = NotebookNote & { deletedAt: string };
+
+export async function listTrashedNotes(db: SQLiteDatabase, ownerId: string): Promise<TrashedNote[]> {
+  const rows = await db.getAllAsync<SubjectNoteRow & { subject_name: string; subject_archived_at: string | null }>(
+    `SELECT n.*,s.name AS subject_name,s.archived_at AS subject_archived_at
+     FROM subject_notes n JOIN subjects s ON s.id=n.subject_id AND s.owner_id=n.owner_id
+     WHERE n.owner_id=? AND n.deleted_at IS NOT NULL AND s.deleted_at IS NULL
+     ORDER BY n.deleted_at DESC,n.id`, ownerId,
+  );
+  return rows.map((row) => ({ ...fromRow(row), deletedAt: row.deleted_at!,
+    subjectName: row.subject_name, subjectArchivedAt: row.subject_archived_at }));
+}
+
+export async function restoreTrashedNote(db: SQLiteDatabase, ownerId: string, id: string): Promise<void> {
+  await localTransaction(db, async () => {
+    const old = await db.getFirstAsync<SubjectNoteRow>(
+      `SELECT n.* FROM subject_notes n JOIN subjects s ON s.id=n.subject_id AND s.owner_id=n.owner_id
+       WHERE n.id=? AND n.owner_id=? AND s.deleted_at IS NULL`, id, ownerId,
+    );
+    if (!old) throw new Error('Esta anotação não está disponível nesta conta.');
+    if (!old.deleted_at) return;
+    await db.runAsync('UPDATE subject_notes SET deleted_at=NULL,updated_at=?,sync_version=? WHERE id=? AND owner_id=?',
+      nextUpdatedAt(old.updated_at), old.sync_version + 1, id, ownerId);
     await queueSync(db, 'subject_notes', id, ownerId, old.sync_version + 1);
   });
 }

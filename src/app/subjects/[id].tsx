@@ -6,7 +6,7 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { EmptyState } from '@/components/EmptyState';
 import { SubjectEditor } from '@/components/SubjectEditor';
 import { getSubject } from '@/data/repositories';
-import { listSubjectNotes } from '@/data/subjectNotes';
+import { listSubjectNotes, noteAncestors, noteChildren } from '@/data/subjectNotes';
 import { useAuth } from '@/features/auth/AuthProvider';
 import { useTaskRefresh } from '@/features/useTaskRefresh';
 import { SUBJECT_COLORS, type SubjectNote, type SubjectWithSchedule } from '@/types/domain';
@@ -45,7 +45,8 @@ export default function SubjectScreen() {
 
   const filtered = useMemo(() => {
     const needle = normalized(query.trim());
-    return notes.filter((note) => normalized(`${note.title}\n${note.content}`).includes(needle));
+    return needle ? notes.filter((note) => normalized(`${note.title}\n${note.content}`).includes(needle))
+      : noteChildren(notes, null);
   }, [notes, query]);
   const color = SUBJECT_COLORS.find((item) => item.id === subject?.colorId)?.value ?? '#1A4B8C';
 
@@ -91,6 +92,8 @@ export default function SubjectScreen() {
             <FontAwesome name="file-text-o" size={19} color="#69717D" style={styles.noteIcon} />
             <View style={styles.noteInfo}>
               <Text style={styles.noteTitle}>{note.title}</Text>
+              {query.trim().length > 0 && noteAncestors(notes, note).length > 0 &&
+                <Text style={styles.date}>{noteAncestors(notes, note).map((parent) => parent.title).join(' › ')}</Text>}
               {note.content.trim() ? <Text style={styles.preview} numberOfLines={2}>{note.content.trim().replace(/\s+/g, ' ')}</Text> : null}
               <Text style={styles.date}>Atualizada em {new Date(note.updatedAt).toLocaleDateString('pt-BR')}</Text>
             </View>

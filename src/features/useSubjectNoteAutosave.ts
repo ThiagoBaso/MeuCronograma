@@ -8,9 +8,10 @@ import { noteHasContent, type NoteDocument } from '@/types/noteDocument';
 type Draft = { title: string; document: NoteDocument };
 const sameDraft = (left: Draft, right: Draft) => left.title === right.title && left.document === right.document;
 
-export function useSubjectNoteAutosave({ db, ownerId, subjectId, initialNote, initialDocument, syncNow }: {
+export function useSubjectNoteAutosave({ db, ownerId, subjectId, parentNoteId, initialNote, initialDocument, syncNow }: {
   db: SQLiteDatabase; ownerId: string; subjectId: string; initialNote: SubjectNote | null;
   initialDocument: NoteDocument;
+  parentNoteId?: string;
   syncNow: () => Promise<void>;
 }) {
   const [draft, setDraft] = useState<Draft>({ title: initialNote?.title ?? '', document: initialDocument });
@@ -51,6 +52,7 @@ export function useSubjectNoteAutosave({ db, ownerId, subjectId, initialNote, in
           const id = await saveSubjectNote(db, ownerId, {
             id: persistedId.current, subjectId,
             title: snapshot.title.trim() || 'Sem título', document: snapshot.document,
+            ...(parentNoteId ? { parentNoteId } : {}),
           });
           persistedId.current = id;
           saved.current = snapshot;
@@ -73,7 +75,7 @@ export function useSubjectNoteAutosave({ db, ownerId, subjectId, initialNote, in
       }
     });
     return inFlight.current;
-  }, [db, ownerId, subjectId, needsSave, syncNow]);
+  }, [db, ownerId, subjectId, parentNoteId, needsSave, syncNow]);
 
   useEffect(() => {
     if (needsSave()) timer.current = setTimeout(() => { void flush(); }, 700);
@@ -109,5 +111,16 @@ export function useSubjectNoteAutosave({ db, ownerId, subjectId, initialNote, in
     return () => { mounted.current = false; clearTimeout(timer.current); };
   }, []);
 
-  return { draft, updateDraft, noteId, saving, dirty, saveError, flush };
+  const getNoteId = useCallback(() => persistedId.current, []);
+  // A history restore already committed this content. Adopt it without another
+  // autosave; the history is opened only after flushing and freezes the editor.
+  const acceptSavedDraft = useCallback((snapshot: Draft) => {
+    clearTimeout(timer.current);
+    latest.current = snapshot;
+    saved.current = snapshot;
+    setDraft(snapshot);
+    setSavedDraft(snapshot);
+    setSaveError(null);
+  }, []);
+  return { draft, updateDraft, noteId, saving, dirty, saveError, flush, getNoteId, acceptSavedDraft };
 }

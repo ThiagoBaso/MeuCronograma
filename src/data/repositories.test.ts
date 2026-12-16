@@ -5,11 +5,13 @@ import { migrateDatabase } from './database';
 import { loadDemoData } from './demoData';
 import { refreshRecurringTasks, saveRecurringTask, stopRecurringTask, occurrenceId } from './recurringTasks';
 import type { RecurrenceRule } from '@/types/domain';
-import { noteBlockText, noteDocumentText, textNoteDocument, type NoteDocument } from '@/types/noteDocument';
+import { internalNoteId, isNoteLink, noteLink, noteHeadings, linkedNoteIds, noteBlockText, noteDocumentText, readNoteDocument, textNoteDocument, type NoteDocument } from '@/types/noteDocument';
 import { synchronizeAccount } from './sync';
 import { createRemoteStore } from './testing/remoteStore';
 import { deleteTaskNote, listRoutineNotes, listTaskNotes, saveTaskNote } from './taskNotes';
-import { deleteSubjectNote, getSubjectNote, listSubjectNotes, saveSubjectNote } from './subjectNotes';
+import { deleteSubjectNote, getSubjectNote, listSubjectNotes, saveSubjectNote, listNoteLinkTargets, noteAncestors, noteChildren,
+  setSubjectNoteFavorite, listNotebookNotes, filterNotebookNotes, listNoteBacklinks, listTrashedNotes, restoreTrashedNote } from './subjectNotes';
+import { checkpointSubjectNote, getNoteVersion, listNoteVersions, restoreNoteVersion } from './noteVersions';
 import {
   clearOwnerData, getSubject, listDaySchedule, listSubjects, listTasks, saveScheduleSlot, saveSubject, saveTask,
   setSubjectArchived, setTaskCompleted,
@@ -49,6 +51,179 @@ beforeEach(() => {
 
 afterEach(() => { sqlite.close(); jest.useRealTimers(); });
 
+it('upgrades v8 recovery atomically without changing notes or pending sync and retries after failure', async () => {
+  const transaction = db.withTransactionAsync.bind(db);
+  const migration = jest.spyOn(db, 'withTransactionAsync');
+  for (let version = 2; version <= 8; version++) migration.mockImplementationOnce(transaction);
+  migration.mockRejectedValueOnce(new Error('before v9'));
+  await expect(migrateDatabase(db)).rejects.toThrow('before v9');
+  const subject = await saveSubject(db, ownerId, { name: 'Biologia', colorId: 'green' });
+  const document = textNoteDocument('Conteúdo anterior', () => 'legacy-block');
+  sqlite.prepare(`INSERT INTO subject_notes
+    (id,owner_id,subject_id,title,content,document_json,created_at,updated_at,deleted_at,favorited_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?)`).run('legacy', ownerId, subject, 'Anterior', 'Conteúdo anterior',
+    JSON.stringify(document), '2026-12-12', '2026-12-12', '2026-12-13', '2026-12-12');
+  const before = sqlite.prepare('SELECT * FROM subject_notes').all();
+  const queue = sqlite.prepare('SELECT * FROM sync_queue').all();
+  const exec = db.execAsync.bind(db);
+  jest.spyOn(db, 'execAsync').mockImplementationOnce(exec).mockImplementationOnce(async () => {
+    sqlite.exec('CREATE TABLE subject_note_versions (id TEXT)');
+    throw new Error('interrupted v9');
+  });
+  await expect(migrateDatabase(db)).rejects.toThrow('interrupted v9');
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 8 });
+  await migrateDatabase(db);
+  await migrateDatabase(db);
+  expect(sqlite.prepare('SELECT * FROM subject_notes').all()).toEqual(before);
+  expect(sqlite.prepare('SELECT * FROM sync_queue').all()).toEqual(queue);
+  expect(sqlite.prepare('SELECT * FROM subject_note_versions').all()).toEqual([]);
+  expect(await listTrashedNotes(db, ownerId)).toMatchObject([{ id: 'legacy', favoritedAt: '2026-12-12' }]);
+  expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+});
+
+it('groups automatic checkpoints, supports manual versions and deduplicates unchanged snapshots', async () => {
+  await migrateDatabase(db);
+  jest.useFakeTimers().setSystemTime(new Date('2026-12-16T12:00:00.000Z'));
+  const subjectId = await saveSubject(db, ownerId, { name: 'Biologia', colorId: 'green' });
+  const id = await saveSubjectNote(db, ownerId, { subjectId, title: 'Primeiro', content: 'A' });
+  await saveSubjectNote(db, ownerId, { id, subjectId, title: 'Segundo', content: 'B' });
+  expect(await listNoteVersions(db, ownerId, id)).toMatchObject([{ title: 'Primeiro', content: 'A' }]);
+  await checkpointSubjectNote(db, ownerId, id);
+  await checkpointSubjectNote(db, ownerId, id);
+  expect(await listNoteVersions(db, ownerId, id)).toHaveLength(2);
+  await saveSubjectNote(db, ownerId, { id, subjectId, title: 'Terceiro', content: 'C' });
+  jest.setSystemTime(new Date('2026-12-16T12:05:01.000Z'));
+  await saveSubjectNote(db, ownerId, { id, subjectId, title: 'Quarto', content: 'D' });
+  expect((await listNoteVersions(db, ownerId, id)).map((version) => version.content)).toEqual(['C', 'B', 'A']);
+  await expect(checkpointSubjectNote(db, 'other', id)).rejects.toThrow('conta');
+  expect(await listNoteVersions(db, 'other', id)).toEqual([]);
+});
+
+it('restores rich content without changing note identity, favorites or hierarchy and retains the displaced content', async () => {
+  await migrateDatabase(db);
+  const subjectId = await saveSubject(db, ownerId, { name: 'Biologia', colorId: 'green' });
+  const parent = await saveSubjectNote(db, ownerId, { subjectId, title: 'Pai', content: '' });
+  const rich = textNoteDocument('Texto com estilo', () => 'styled');
+  rich.blocks[0].content = [{ type: 'text', text: 'Texto com estilo', styles: { bold: true } }];
+  const id = await saveSubjectNote(db, ownerId, { subjectId, parentNoteId: parent, title: 'Original', document: rich });
+  const initial = (await listNoteVersions(db, ownerId, id))[0];
+  await setSubjectNoteFavorite(db, ownerId, id, true);
+  const newer = textNoteDocument('Edição recente', () => 'recent');
+  await saveSubjectNote(db, ownerId, { id, subjectId, title: 'Atual', document: newer });
+  const before = (await getSubjectNote(db, ownerId, id))!;
+  await restoreNoteVersion(db, ownerId, id, initial.id, before.updatedAt);
+  const restored = (await getSubjectNote(db, ownerId, id))!;
+  expect(restored).toMatchObject({ id, subjectId, title: 'Original', document: rich, content: 'Texto com estilo',
+    parentNoteId: parent, favoritedAt: before.favoritedAt, createdAt: before.createdAt });
+  expect(restored.updatedAt > before.updatedAt).toBe(true);
+  const backup = (await listNoteVersions(db, ownerId, id)).find((version) => version.kind === 'before_restore')!;
+  expect((await getNoteVersion(db, ownerId, id, backup.id)).document).toEqual(newer);
+  await restoreNoteVersion(db, ownerId, id, backup.id, restored.updatedAt);
+  expect(await getSubjectNote(db, ownerId, id)).toMatchObject({ title: 'Atual', document: newer });
+});
+
+it('rejects a stale restore and versions from another note or owner without changing the document', async () => {
+  await migrateDatabase(db);
+  const subjectId = await saveSubject(db, ownerId, { name: 'Biologia', colorId: 'green' });
+  const id = await saveSubjectNote(db, ownerId, { subjectId, title: 'Original', content: 'A' });
+  const version = (await listNoteVersions(db, ownerId, id))[0];
+  const old = (await getSubjectNote(db, ownerId, id))!;
+  await saveSubjectNote(db, ownerId, { id, subjectId, title: 'Recente', content: 'B' });
+  const current = (await getSubjectNote(db, ownerId, id))!;
+  const otherId = await saveSubjectNote(db, ownerId, { subjectId, title: 'Outra', content: 'C' });
+  const otherVersion = (await listNoteVersions(db, ownerId, otherId))[0];
+  await expect(restoreNoteVersion(db, ownerId, id, version.id, old.updatedAt)).rejects.toThrow('alterada');
+  await expect(restoreNoteVersion(db, ownerId, id, otherVersion.id, current.updatedAt)).rejects.toThrow('versão');
+  await expect(getNoteVersion(db, 'another', id, version.id)).rejects.toThrow('conta');
+  expect(await getSubjectNote(db, ownerId, id)).toEqual(current);
+});
+
+it('keeps trash, children, favorite and links recoverable, scoped by owner and visible in archived notebooks', async () => {
+  await migrateDatabase(db);
+  const subjectId = await saveSubject(db, ownerId, { name: 'Biologia', colorId: 'green' });
+  const parent = await saveSubjectNote(db, ownerId, { subjectId, title: 'Pai', content: 'A' });
+  const child = await saveSubjectNote(db, ownerId, { subjectId, parentNoteId: parent, title: 'Filha', content: '' });
+  await setSubjectNoteFavorite(db, ownerId, parent, true);
+  await saveSubjectNote(db, ownerId, { id: parent, subjectId, title: 'Pai', content: 'Último rascunho' });
+  await setSubjectArchived(db, ownerId, subjectId, true);
+  await deleteSubjectNote(db, ownerId, parent);
+  expect(await getSubjectNote(db, ownerId, parent)).toBeNull();
+  expect(await listNoteVersions(db, ownerId, parent)).toEqual([]);
+  expect(noteChildren(await listSubjectNotes(db, ownerId, subjectId), null).map((note) => note.id)).toEqual([child]);
+  expect(await listTrashedNotes(db, ownerId)).toMatchObject([{ id: parent, content: 'Último rascunho', subjectArchivedAt: expect.any(String) }]);
+  expect(await listTrashedNotes(db, 'other')).toEqual([]);
+  await expect(restoreTrashedNote(db, 'other', parent)).rejects.toThrow('conta');
+  await restoreTrashedNote(db, ownerId, parent);
+  await restoreTrashedNote(db, ownerId, parent); // Retry is safe.
+  expect(await listTrashedNotes(db, ownerId)).toEqual([]);
+  expect(await getSubjectNote(db, ownerId, parent)).toMatchObject({ content: 'Último rascunho', favoritedAt: expect.any(String) });
+  expect(noteChildren(await listSubjectNotes(db, ownerId, subjectId), parent).map((note) => note.id)).toEqual([child]);
+  expect(await listNoteVersions(db, ownerId, parent)).toContainEqual(expect.objectContaining({ kind: 'before_delete', content: 'Último rascunho' }));
+});
+
+it('rolls back restoring content together with its backup and queue if a write fails', async () => {
+  await migrateDatabase(db);
+  const subjectId = await saveSubject(db, ownerId, { name: 'Biologia', colorId: 'green' });
+  const id = await saveSubjectNote(db, ownerId, { subjectId, title: 'Original', content: 'A' });
+  const version = (await listNoteVersions(db, ownerId, id))[0];
+  await saveSubjectNote(db, ownerId, { id, subjectId, title: 'Atual', content: 'B' });
+  const current = (await getSubjectNote(db, ownerId, id))!;
+  const versions = await listNoteVersions(db, ownerId, id);
+  const queue = sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all();
+  const run = db.runAsync.bind(db);
+  jest.spyOn(db, 'runAsync').mockImplementation(async (sql, ...params) => {
+    if (sql.startsWith('UPDATE subject_notes SET title=')) throw new Error('disco cheio');
+    return run(sql, ...params);
+  });
+  await expect(restoreNoteVersion(db, ownerId, id, version.id, current.updatedAt)).rejects.toThrow('disco cheio');
+  expect(await getSubjectNote(db, ownerId, id)).toEqual(current);
+  expect(await listNoteVersions(db, ownerId, id)).toEqual(versions);
+  expect(sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all()).toEqual(queue);
+});
+
+it('syncs recovery from guest to account and reloads trash and versions after clearing the account cache', async () => {
+  await migrateDatabase(db);
+  const subjectId = await saveSubject(db, ownerId, { name: 'Biologia', colorId: 'green' });
+  const id = await saveSubjectNote(db, ownerId, { subjectId, title: 'Original', content: 'A' });
+  await saveSubjectNote(db, ownerId, { id, subjectId, title: 'Atual', content: 'B' });
+  await deleteSubjectNote(db, ownerId, id);
+  const remote = createRemoteStore();
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  expect(remote.getRows('subject_note_versions')).toHaveLength(2);
+  expect(remote.uploads.findIndex((upload) => upload.table === 'subject_notes'))
+    .toBeLessThan(remote.uploads.findIndex((upload) => upload.table === 'subject_note_versions'));
+  await clearOwnerData(db, 'user');
+  expect(sqlite.prepare('SELECT * FROM subject_note_versions').all()).toEqual([]);
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  expect(await listTrashedNotes(db, 'user')).toMatchObject([{ id }]);
+  await restoreTrashedNote(db, 'user', id);
+  const versions = await listNoteVersions(db, 'user', id);
+  expect(versions).toHaveLength(2);
+  const current = (await getSubjectNote(db, 'user', id))!;
+  await restoreNoteVersion(db, 'user', id, versions.find((version) => version.content === 'A')!.id, current.updatedAt);
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  await clearOwnerData(db, 'user');
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  expect(await getSubjectNote(db, 'user', id)).toMatchObject({ title: 'Original', content: 'A' });
+  expect(await listNoteVersions(db, 'user', id)).toContainEqual(expect.objectContaining({ content: 'B' }));
+  expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+});
+
+it('preserves local content before a newer cloud edit wins a synchronization conflict', async () => {
+  await migrateDatabase(db);
+  const subjectId = await saveSubject(db, ownerId, { name: 'Biologia', colorId: 'green' });
+  const id = await saveSubjectNote(db, ownerId, { subjectId, title: 'Original', content: 'A' });
+  const remote = createRemoteStore();
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  await saveSubjectNote(db, 'user', { id, subjectId, title: 'Rascunho local', content: 'B' });
+  remote.put('subject_notes', { ...remote.getRows('subject_notes')[0], title: 'Nuvem', content: 'C',
+    updated_at: new Date(Date.now() + 60000).toISOString() });
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  expect(await getSubjectNote(db, 'user', id)).toMatchObject({ title: 'Nuvem', content: 'C' });
+  expect(await listNoteVersions(db, 'user', id)).toContainEqual(expect.objectContaining({ kind: 'before_sync', content: 'B' }));
+  expect(remote.getRows('subject_note_versions')).toContainEqual(expect.objectContaining({ content: 'B' }));
+});
+
 it('upgrades v1 without losing tasks, completed/deleted state, schedules or pending sync', async () => {
   // Stop just before v2, leaving the original v1 schema installed.
   jest.spyOn(db, 'withTransactionAsync').mockRejectedValueOnce(new Error('before v2'));
@@ -72,7 +247,7 @@ it('upgrades v1 without losing tasks, completed/deleted state, schedules or pend
   ]);
   expect(sqlite.prepare('SELECT * FROM sync_queue').all()).toHaveLength(1);
   expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 6 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 9 });
 });
 
 it('creates, edits and completes tasks without a discipline or date; sorts undated tasks last', async () => {
@@ -105,7 +280,7 @@ it('rolls back an interrupted upgrade so the existing database can be upgraded a
   expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 1 });
   expect(sqlite.prepare('PRAGMA table_info(subjects)').all().some((column) => column.name === 'kind')).toBe(false);
   await migrateDatabase(db);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 6 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 9 });
 });
 
 it('archives/restores without touching activities, schedules or their historical links', async () => {
@@ -607,7 +782,7 @@ it('upgrades v3 with all existing tasks and sync entries preserved, without crea
   expect(sqlite.prepare('SELECT * FROM tasks').all()).toEqual(tasksBefore);
   expect(sqlite.prepare('SELECT * FROM sync_queue').all()).toEqual(queueBefore);
   expect(sqlite.prepare('SELECT * FROM task_notes').all()).toEqual([]);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 6 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 9 });
 });
 
 it('stores titled class notes independently for each discipline and preserves text formatting on edit', async () => {
@@ -725,6 +900,183 @@ it('migrates v5 legacy notes and syncs formatted blocks, nested content and chec
   expect(await getSubjectNote(db, 'user', 'old-note')).toMatchObject({ document: rich, content: preview });
 });
 
+it('migrates v6 notes and their queue to v7 atomically and can retry an interrupted migration', async () => {
+  const transaction = db.withTransactionAsync.bind(db);
+  const migration = jest.spyOn(db, 'withTransactionAsync');
+  for (let version = 2; version <= 6; version++) migration.mockImplementationOnce(transaction);
+  migration.mockRejectedValueOnce(new Error('before v7'));
+  await expect(migrateDatabase(db)).rejects.toThrow('before v7');
+  const subjectId = await saveSubject(db, ownerId, { name: 'Biologia', colorId: 'green' });
+  const document = textNoteDocument('Resumo anterior', () => 'block');
+  sqlite.prepare(`INSERT INTO subject_notes (id,owner_id,subject_id,title,content,document_json,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?)`).run('legacy', ownerId, subjectId, 'Anterior', 'Resumo anterior',
+    JSON.stringify(document), '2026-12-12', '2026-12-12');
+  const queue = sqlite.prepare('SELECT * FROM sync_queue').all();
+  const exec = db.execAsync.bind(db);
+  jest.spyOn(db, 'execAsync').mockImplementationOnce(exec).mockImplementationOnce(async () => {
+    sqlite.exec('ALTER TABLE subject_notes ADD COLUMN parent_note_id TEXT');
+    throw new Error('interrupted v7');
+  });
+  await expect(migrateDatabase(db)).rejects.toThrow('interrupted v7');
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 6 });
+  await migrateDatabase(db);
+  await migrateDatabase(db);
+  expect(await getSubjectNote(db, ownerId, 'legacy')).toMatchObject({ parentNoteId: null, document });
+  expect(sqlite.prepare('SELECT * FROM sync_queue').all()).toEqual(queue);
+});
+
+it('preserves nested pages and internal links through sync, renaming and deletion of an ancestor', async () => {
+  await prepareRecurringTest();
+  const subjectId = await saveSubject(db, ownerId, { name: 'Biologia', colorId: 'green' });
+  const parent = await saveSubjectNote(db, ownerId, { subjectId, title: 'Genética', content: '' });
+  const child = await saveSubjectNote(db, ownerId, { subjectId, parentNoteId: parent, title: 'Meiose', content: 'Resumo' });
+  const grandchild = await saveSubjectNote(db, ownerId, { subjectId, parentNoteId: child, title: 'Exercícios', content: '' });
+  const otherSubject = await saveSubject(db, ownerId, { name: 'Química', colorId: 'blue' });
+  const document = textNoteDocument('', () => 'reference');
+  document.blocks[0].content = [{ type: 'link', href: noteLink(child), content: [{ type: 'text', text: 'Meiose', styles: {} }] }];
+  const source = await saveSubjectNote(db, ownerId, { subjectId: otherSubject, title: 'Ligações', document });
+  const pages = await listSubjectNotes(db, ownerId, subjectId);
+  expect(noteChildren(pages, null).map((note) => note.id)).toEqual([parent]);
+  expect(noteChildren(pages, parent).map((note) => note.id)).toEqual([child]);
+  expect(noteAncestors(pages, pages.find((note) => note.id === grandchild)!).map((note) => note.id)).toEqual([parent, child]);
+  expect(internalNoteId(noteLink(child))).toBe(child);
+  expect(isNoteLink(noteLink(child))).toBe(true);
+  expect(isNoteLink('javascript:alert(1)')).toBe(false);
+  expect(internalNoteId('meucronograma://notes/secret?owner=another')).toBeNull();
+  expect(readNoteDocument(JSON.stringify(document))).toEqual(document);
+  expect(await listNoteLinkTargets(db, 'someone-else')).toEqual([]);
+  expect(await listNoteLinkTargets(db, ownerId)).toContainEqual({ id: source, title: 'Ligações', subjectName: 'Química' });
+
+  const remote = createRemoteStore();
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  await clearOwnerData(db, 'user');
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  expect(await getSubjectNote(db, 'user', child)).toMatchObject({ parentNoteId: parent });
+  expect(await getSubjectNote(db, 'user', source)).toMatchObject({ document });
+  await saveSubjectNote(db, 'user', { id: child, subjectId, title: 'Meiose revisada', content: 'Resumo' });
+  expect(await getSubjectNote(db, 'user', child)).toMatchObject({ parentNoteId: parent, title: 'Meiose revisada' });
+  await deleteSubjectNote(db, 'user', parent);
+  const surviving = await listSubjectNotes(db, 'user', subjectId);
+  expect(noteChildren(surviving, null).map((note) => note.id)).toEqual([child]);
+  expect(noteChildren(surviving, child).map((note) => note.id)).toEqual([grandchild]);
+  expect(await getSubjectNote(db, 'user', source)).toMatchObject({ document });
+});
+
+it('rejects invalid parents and keeps children visible when remote parents are missing or form a cycle', async () => {
+  await prepareRecurringTest();
+  const subjectId = await saveSubject(db, ownerId, { name: 'Biologia', colorId: 'green' });
+  const otherSubject = await saveSubject(db, ownerId, { name: 'Química', colorId: 'blue' });
+  const parent = await saveSubjectNote(db, ownerId, { subjectId, title: 'Genética', content: '' });
+  await expect(saveSubjectNote(db, ownerId, { subjectId: otherSubject, parentNoteId: parent, title: 'Outra', content: '' })).rejects.toThrow('principal');
+  await expect(saveSubjectNote(db, 'other', { subjectId, parentNoteId: parent, title: 'Outra', content: '' })).rejects.toThrow();
+  await expect(saveSubjectNote(db, ownerId, { id: parent, subjectId, parentNoteId: parent, title: 'Genética', content: '' })).rejects.toThrow('vínculo');
+  const child = await saveSubjectNote(db, ownerId, { subjectId, parentNoteId: parent, title: 'Meiose', content: '' });
+  sqlite.prepare('UPDATE subject_notes SET parent_note_id=? WHERE id=?').run(child, parent);
+  const pages = await listSubjectNotes(db, ownerId, subjectId);
+  expect(noteChildren(pages, null)).toHaveLength(2);
+  expect(noteAncestors(pages, pages[0])).toEqual([]);
+  sqlite.prepare('UPDATE subject_notes SET parent_note_id=? WHERE id=?').run('not-yet-synced', parent);
+  expect(noteChildren(await listSubjectNotes(db, ownerId, subjectId), null).map((note) => note.id)).toEqual([parent]);
+});
+
+it('migrates v7 favorites support atomically while preserving documents, hierarchy and pending sync', async () => {
+  const transaction = db.withTransactionAsync.bind(db);
+  const migration = jest.spyOn(db, 'withTransactionAsync');
+  for (let version = 2; version <= 7; version++) migration.mockImplementationOnce(transaction);
+  migration.mockRejectedValueOnce(new Error('before v8'));
+  await expect(migrateDatabase(db)).rejects.toThrow('before v8');
+  const subjectId = await saveSubject(db, ownerId, { name: 'Biologia', colorId: 'green' });
+  const parent = 'legacy-parent';
+  const document = textNoteDocument('Resumo anterior', () => 'block');
+  const child = 'legacy-child';
+  const insert = sqlite.prepare(`INSERT INTO subject_notes
+    (id,owner_id,subject_id,title,content,document_json,parent_note_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)`);
+  insert.run(parent, ownerId, subjectId, 'Genética', '', null, null, '2026-12-12', '2026-12-12');
+  insert.run(child, ownerId, subjectId, 'Meiose', 'Resumo anterior', JSON.stringify(document), parent, '2026-12-12', '2026-12-12');
+  const queue = sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all();
+  const exec = db.execAsync.bind(db);
+  jest.spyOn(db, 'execAsync').mockImplementationOnce(exec).mockImplementationOnce(async () => {
+    sqlite.exec('ALTER TABLE subject_notes ADD COLUMN favorited_at TEXT');
+    throw new Error('interrupted v8');
+  });
+  await expect(migrateDatabase(db)).rejects.toThrow('interrupted v8');
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 7 });
+  await migrateDatabase(db);
+  await migrateDatabase(db);
+  expect(await getSubjectNote(db, ownerId, child)).toMatchObject({ parentNoteId: parent, favoritedAt: null, document });
+  expect(sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all()).toEqual(queue);
+});
+
+it('syncs favorites, preserves them through content edits and searches nested and archived notebooks', async () => {
+  await prepareRecurringTest();
+  const subjectId = await saveSubject(db, ownerId, { name: 'Biologia', colorId: 'green' });
+  const parent = await saveSubjectNote(db, ownerId, { subjectId, title: 'Genética', content: '' });
+  const child = await saveSubjectNote(db, ownerId, { subjectId, parentNoteId: parent, title: 'Meiose', content: 'Divisão celular' });
+  await setSubjectNoteFavorite(db, ownerId, child, true);
+  await saveSubjectNote(db, ownerId, { id: child, subjectId, title: 'Meiose revisada', content: 'Cromossomos e divisão celular' });
+  await expect(setSubjectNoteFavorite(db, 'other-owner', child, false)).rejects.toThrow('conta');
+  await setSubjectArchived(db, ownerId, subjectId, true);
+  const pages = await listNotebookNotes(db, ownerId);
+  expect(filterNotebookNotes(pages, 'BIOLOGIA divisao', true)).toEqual([
+    expect.objectContaining({ id: child, parentNoteId: parent, favoritedAt: expect.any(String), subjectArchivedAt: expect.any(String) }),
+  ]);
+  expect(filterNotebookNotes(pages, 'genetica')).toHaveLength(1);
+  expect(await listNotebookNotes(db, 'other-owner')).toEqual([]);
+  const remote = createRemoteStore();
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  await clearOwnerData(db, 'user');
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  expect(filterNotebookNotes(await listNotebookNotes(db, 'user'), '', true).map((note) => note.id)).toEqual([child]);
+  await setSubjectNoteFavorite(db, 'user', child, false);
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  expect(remote.getRows('subject_notes').find((note) => note.id === child)?.favorited_at).toBeNull();
+  expect(filterNotebookNotes(await listNotebookNotes(db, 'user'), '', true)).toEqual([]);
+  await deleteSubjectNote(db, 'user', child);
+  expect(filterNotebookNotes(await listNotebookNotes(db, 'user'), 'divisao')).toEqual([]);
+});
+
+it('derives backlinks from nested links once per source, with current titles and owner isolation', async () => {
+  await prepareRecurringTest();
+  const subjectId = await saveSubject(db, ownerId, { name: 'Biologia', colorId: 'green' });
+  const otherSubject = await saveSubject(db, ownerId, { name: 'Química', colorId: 'blue' });
+  const target = await saveSubjectNote(db, ownerId, { subjectId, title: 'Genética', content: '' });
+  const sourceDoc = textNoteDocument('', () => 'source');
+  sourceDoc.blocks[0].content = [{ type: 'link', href: noteLink(target), content: [{ type: 'text', text: 'Referência', styles: {} }] }];
+  sourceDoc.blocks[0].children = [{ ...sourceDoc.blocks[0], id: 'nested', children: [] }];
+  expect([...linkedNoteIds(sourceDoc)]).toEqual([target]);
+  const source = await saveSubjectNote(db, ownerId, { subjectId: otherSubject, title: 'Texto que cita', document: sourceDoc });
+  await saveSubjectNote(db, ownerId, { subjectId, title: 'Endereço escrito', content: noteLink(target) });
+  const unsupported = await saveSubjectNote(db, ownerId, { subjectId, title: 'Outra versão', content: '' });
+  sqlite.prepare('UPDATE subject_notes SET document_json=? WHERE id=?').run('{"version":999}', unsupported);
+  expect(await listNoteBacklinks(db, ownerId, target)).toEqual([{ id: source, title: 'Texto que cita', subjectName: 'Química' }]);
+  expect(await listNoteBacklinks(db, 'other-owner', target)).toEqual([]);
+  await saveSubjectNote(db, ownerId, { id: source, subjectId: otherSubject, title: 'Nome novo', document: sourceDoc });
+  expect(await listNoteBacklinks(db, ownerId, target)).toEqual([{ id: source, title: 'Nome novo', subjectName: 'Química' }]);
+  const remote = createRemoteStore();
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  await clearOwnerData(db, 'user');
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  expect(await listNoteBacklinks(db, 'user', target)).toEqual([{ id: source, title: 'Nome novo', subjectName: 'Química' }]);
+  await saveSubjectNote(db, 'user', { id: source, subjectId: otherSubject, title: 'Nome novo', document: textNoteDocument('Sem link', () => 'plain') });
+  expect(await listNoteBacklinks(db, 'user', target)).toEqual([]);
+  await saveSubjectNote(db, 'user', { id: source, subjectId: otherSubject, title: 'Nome novo', document: sourceDoc });
+  await deleteSubjectNote(db, 'user', target);
+  expect(await listNoteBacklinks(db, 'user', target)).toEqual([]);
+});
+
+it('builds an outline in document order using stable heading IDs and levels, including nested headings', () => {
+  const document = textNoteDocument('Primeiro\nTexto\nSegundo\n', (() => { let id = 0; return () => String(++id); })());
+  document.blocks[0] = { id: '1', type: 'heading', props: { level: 1, backgroundColor: 'default', textColor: 'default', textAlignment: 'left' },
+    content: [{ type: 'text', text: 'Primeiro', styles: {} }], children: [] };
+  document.blocks[1].children = [{ id: '3', type: 'heading', props: { level: 3, backgroundColor: 'default', textColor: 'default', textAlignment: 'left' },
+    content: [{ type: 'text', text: 'Segundo', styles: {} }], children: [] }];
+  document.blocks.splice(2, 1);
+  expect(noteHeadings(document)).toEqual([{ id: '1', title: 'Primeiro', level: 1 }, { id: '3', title: 'Segundo', level: 3 }]);
+  document.blocks[0].content = [{ type: 'text', text: 'Revisado', styles: { bold: true } }];
+  document.blocks[1].children = [];
+  expect(noteHeadings(document)).toEqual([{ id: '1', title: 'Revisado', level: 1 }]);
+});
+
 it('resolves concurrent edits of a class note using the existing last-edit-wins policy', async () => {
   await prepareRecurringTest();
   const subjectId = await saveSubject(db, ownerId, { name: 'Matemática', colorId: 'blue' });
@@ -763,5 +1115,5 @@ it('migrates v4 to v5 without losing activities, progress notes or pending sync 
   expect(sqlite.prepare('SELECT * FROM task_notes').all()).toEqual(notes);
   expect(sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all()).toEqual(queue);
   expect(await listSubjectNotes(db, ownerId, subjectId)).toEqual([]);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 6 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 9 });
 });

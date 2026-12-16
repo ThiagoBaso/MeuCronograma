@@ -5,9 +5,10 @@ import { supabase as configuredClient } from './supabase';
 import type { Database } from './database.types';
 import { localTransaction } from './localTransaction';
 import { refreshRecurringTasks } from './recurringTasks';
+import { recordNoteVersion, type NoteSnapshot } from './noteVersions';
 
 type Table = keyof Database['public']['Tables'];
-const TABLES: Table[] = ['subjects', 'subject_pauses', 'schedule_slots', 'task_series', 'tasks', 'task_notes', 'subject_notes'];
+const TABLES: Table[] = ['subjects', 'subject_pauses', 'schedule_slots', 'task_series', 'tasks', 'task_notes', 'subject_notes', 'subject_note_versions'];
 
 interface QueueRow {
   entity_type: Table;
@@ -68,13 +69,28 @@ async function applyRemoteRow(
   const ownerMatch = expectedLocalVersion === undefined
     ? `NOT EXISTS (SELECT 1 FROM sync_queue WHERE entity_type='${table}' AND entity_id=excluded.id AND owner_id=excluded.owner_id)`
     : `${table}.sync_version=?`;
-  await localTransaction(db, () => db.runAsync(
+  await localTransaction(db, async () => {
+    if (table === 'subject_notes') {
+      const previous = await db.getFirstAsync<SyncRow & NoteSnapshot>(
+        'SELECT * FROM subject_notes WHERE id=? AND owner_id=?', String(row.id), ownerId,
+      );
+      const pending = await db.getFirstAsync<{ version: number }>(
+        "SELECT version FROM sync_queue WHERE entity_type='subject_notes' AND entity_id=? AND owner_id=?", String(row.id), ownerId,
+      );
+      const canApply = expectedLocalVersion === undefined ? !pending : previous?.sync_version === expectedLocalVersion;
+      if (previous && canApply && (previous.title !== values.title || previous.content !== values.content
+        || (previous.document_json ?? null) !== (values.document_json ?? null))) {
+        await recordNoteVersion(db, ownerId, previous, 'before_sync', true);
+      }
+    }
+    await db.runAsync(
     `INSERT INTO ${table} (${columns.join(', ')}) VALUES (${placeholders})
      ON CONFLICT (id) DO UPDATE SET ${updates}
      WHERE ${table}.owner_id=excluded.owner_id AND ${ownerMatch}`,
     ...params,
     ...(expectedLocalVersion === undefined ? [] : [expectedLocalVersion]),
-  ));
+    );
+  });
 }
 
 async function moveGuestRecords(db: SQLiteDatabase, guestOwnerId: string, userId: string): Promise<void> {
@@ -90,7 +106,7 @@ async function pushPending(db: SQLiteDatabase, client: SupabaseClient<Database>,
   const pending = await db.getAllAsync<QueueRow>(
     `SELECT entity_type, entity_id, owner_id, version FROM sync_queue WHERE owner_id=?
      ORDER BY CASE entity_type WHEN 'subjects' THEN 0 WHEN 'subject_pauses' THEN 1
-       WHEN 'schedule_slots' THEN 2 WHEN 'task_series' THEN 3 WHEN 'tasks' THEN 4 WHEN 'task_notes' THEN 5 ELSE 6 END, queued_at`,
+       WHEN 'schedule_slots' THEN 2 WHEN 'task_series' THEN 3 WHEN 'tasks' THEN 4 WHEN 'task_notes' THEN 5 WHEN 'subject_notes' THEN 6 ELSE 7 END, queued_at`,
     userId,
   );
 

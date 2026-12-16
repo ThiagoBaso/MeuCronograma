@@ -242,6 +242,57 @@ export async function migrateDatabase(db: SQLiteDatabase): Promise<void> {
       `);
     });
   }
+  if (currentVersion < 7) {
+    await db.withTransactionAsync(async () => {
+      await db.execAsync(`
+        ALTER TABLE subject_notes ADD COLUMN parent_note_id TEXT CHECK (parent_note_id IS NULL OR parent_note_id <> id);
+        CREATE INDEX idx_subject_notes_parent ON subject_notes(owner_id, subject_id, parent_note_id);
+        PRAGMA user_version = 7;
+      `);
+    });
+  }
+  if (currentVersion < 8) {
+    await db.withTransactionAsync(async () => {
+      await db.execAsync(`
+        ALTER TABLE subject_notes ADD COLUMN favorited_at TEXT;
+        PRAGMA user_version = 8;
+      `);
+    });
+  }
+  if (currentVersion < 9) {
+    await db.withTransactionAsync(async () => {
+      await db.execAsync(`
+        CREATE TABLE subject_note_versions (
+          id TEXT PRIMARY KEY NOT NULL,
+          owner_id TEXT NOT NULL,
+          note_id TEXT NOT NULL REFERENCES subject_notes(id),
+          title TEXT NOT NULL,
+          content TEXT NOT NULL,
+          document_json TEXT,
+          note_updated_at TEXT NOT NULL,
+          kind TEXT NOT NULL CHECK (kind IN ('automatic', 'manual', 'before_delete', 'before_restore', 'restored', 'before_sync')),
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          deleted_at TEXT,
+          sync_version INTEGER NOT NULL DEFAULT 1
+        );
+        CREATE INDEX idx_note_versions_owner_note ON subject_note_versions(owner_id, note_id, created_at);
+        CREATE TABLE sync_queue_v9 (
+          entity_type TEXT NOT NULL CHECK (entity_type IN ('subjects', 'schedule_slots', 'tasks', 'task_series', 'subject_pauses', 'task_notes', 'subject_notes', 'subject_note_versions')),
+          entity_id TEXT NOT NULL,
+          owner_id TEXT NOT NULL,
+          version INTEGER NOT NULL,
+          queued_at TEXT NOT NULL,
+          PRIMARY KEY (entity_type, entity_id, owner_id)
+        );
+        INSERT INTO sync_queue_v9 SELECT * FROM sync_queue;
+        DROP TABLE sync_queue;
+        ALTER TABLE sync_queue_v9 RENAME TO sync_queue;
+        CREATE INDEX idx_sync_queue_owner ON sync_queue(owner_id, queued_at);
+        PRAGMA user_version = 9;
+      `);
+    });
+  }
 }
 
 export async function getGuestOwnerId(db: SQLiteDatabase): Promise<string> {
@@ -257,7 +308,7 @@ export async function getGuestOwnerId(db: SQLiteDatabase): Promise<string> {
 
 export async function queueSync(
   db: SQLiteDatabase,
-  entityType: 'subjects' | 'schedule_slots' | 'tasks' | 'task_series' | 'subject_pauses' | 'task_notes' | 'subject_notes',
+  entityType: 'subjects' | 'schedule_slots' | 'tasks' | 'task_series' | 'subject_pauses' | 'task_notes' | 'subject_notes' | 'subject_note_versions',
   entityId: string,
   ownerId: string,
   version: number,

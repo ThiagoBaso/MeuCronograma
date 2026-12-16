@@ -17,7 +17,8 @@ import {
 } from '@blocknote/react';
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import type { DOMProps } from 'expo/dom';
-import { isNoteLink, noteBlockText, type NoteBlock, type NoteDocument } from '@/types/noteDocument';
+import { isNoteLink, noteBlockText, noteHeadings, noteLink, type NoteBlock, type NoteDocument } from '@/types/noteDocument';
+import type { NoteLinkTarget } from '@/data/subjectNotes';
 
 const createCallout = createReactBlockSpec(
   { type: 'callout', propSchema: {}, content: 'inline' },
@@ -107,6 +108,8 @@ export interface NoteBodyEditorProps {
   onDocumentChange: (document: NoteDocument) => Promise<void>;
   onOpenLink: (href: string) => Promise<void>;
   scrollOnWeb?: boolean;
+  linkTargets?: NoteLinkTarget[];
+  backlinks?: NoteLinkTarget[];
   dom?: DOMProps;
 }
 
@@ -130,8 +133,12 @@ export default function NoteBodyEditor(props: NoteBodyEditorProps) {
   return mounted ? <MountedNoteBodyEditor {...props} /> : null;
 }
 
-function MountedNoteBodyEditor({ initialDocument, editable, onDocumentChange, onOpenLink, scrollOnWeb }: NoteBodyEditorProps) {
-  const [openMenu, setOpenMenu] = useState<'actions' | 'convert' | null>(null);
+function MountedNoteBodyEditor({ initialDocument, editable, onDocumentChange, onOpenLink, scrollOnWeb, linkTargets = [], backlinks = [] }: NoteBodyEditorProps) {
+  const [openMenu, setOpenMenu] = useState<'actions' | 'convert' | 'links' | null>(null);
+  const [linkQuery, setLinkQuery] = useState('');
+  const normalizedQuery = linkQuery.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const matchingLinks = linkTargets.filter((target) =>
+    `${target.title} ${target.subjectName}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().includes(normalizedQuery));
   const actionTools = useRef<HTMLDivElement>(null);
   const editor = useCreateBlockNote({
     schema,
@@ -143,6 +150,24 @@ function MountedNoteBodyEditor({ initialDocument, editable, onDocumentChange, on
     domAttributes: { editor: { 'aria-label': 'Conteúdo da anotação' } },
     links: { isValidLink: isNoteLink },
   });
+  const headings = useEditorState({
+    editor,
+    selector: () => noteHeadings({ version: 1, blocks: editor.document }),
+  });
+
+  function jumpToHeading(id: string) {
+    const target = editor.domElement?.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`);
+    if (!target) return;
+    // Open containing toggles without changing the document or its saved content.
+    let ancestor = target.parentElement;
+    while (ancestor && ancestor !== editor.domElement) {
+      if (ancestor.classList.contains('bn-toggle-wrapper')) {
+        ancestor.querySelector<HTMLButtonElement>(':scope > .bn-toggle-button[aria-expanded="false"]')?.click();
+      }
+      ancestor = ancestor.parentElement;
+    }
+    target.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }
 
   useEffect(() => {
     if (!openMenu) return;
@@ -200,10 +225,12 @@ function MountedNoteBodyEditor({ initialDocument, editable, onDocumentChange, on
         }
       }}>
       {editable && <div ref={actionTools} className="mc-note-tools" role="toolbar" aria-label="Ferramentas da anotação"
-        onMouseDown={(event) => event.preventDefault()}>
+        onMouseDown={(event) => { if (!(event.target instanceof HTMLInputElement)) event.preventDefault(); }}>
         <button type="button" className="mc-note-add" onClick={insertBlock} aria-label="Adicionar bloco">
           <span className="mc-note-plus-icon" aria-hidden="true" /> Bloco
         </button>
+        <button type="button" aria-label="Vincular página" title="Vincular página"
+          aria-expanded={openMenu === 'links'} onClick={() => { setLinkQuery(''); setOpenMenu(openMenu === 'links' ? null : 'links'); }}>↗</button>
         <button type="button" className="mc-note-more" aria-label="Ações do bloco" title="Ações do bloco"
           aria-expanded={openMenu !== null} onClick={() => setOpenMenu(openMenu ? null : 'actions')}>
           <span className="mc-note-more-icon" aria-hidden="true" />
@@ -213,8 +240,16 @@ function MountedNoteBodyEditor({ initialDocument, editable, onDocumentChange, on
           <button type="button" aria-label="Refazer" title="Refazer" onClick={act((value) => value.redo())}>↷</button>
         </div>
         {openMenu && <div className="mc-note-menu mc-note-actions" role="group" aria-label="Opções do bloco">
-          <div className="mc-note-menu-heading">{openMenu === 'actions' ? 'Ações do bloco' : 'Transformar em'}</div>
-          <div className="mc-note-menu-list">{openMenu === 'actions' ? <>
+          <div className="mc-note-menu-heading">{openMenu === 'actions' ? 'Ações do bloco' : openMenu === 'links' ? 'Vincular página' : 'Transformar em'}</div>
+          {openMenu === 'links' && <input className="mc-note-link-search" aria-label="Buscar página para vincular"
+            placeholder="Buscar página ou disciplina" value={linkQuery} onChange={(event) => setLinkQuery(event.target.value)} />}
+          <div className="mc-note-menu-list">{openMenu === 'links' ? <>
+            {matchingLinks.map((target) => <button type="button" key={target.id} aria-label={`Vincular ${target.title}`}
+              onClick={act((value) => value.createLink(noteLink(target.id), target.title))}>
+              <span className="mc-note-target"><span>{target.title}</span><small>{target.subjectName}</small></span>
+            </button>)}
+            {matchingLinks.length === 0 && <div className="mc-note-menu-empty">Nenhuma página encontrada</div>}
+          </> : openMenu === 'actions' ? <>
             <button type="button" onClick={() => setOpenMenu('convert')}>Transformar em</button>
             <button type="button" onClick={act((value) => value.moveBlocksUp())}>Mover para cima</button>
             <button type="button" onClick={act((value) => value.moveBlocksDown())}>Mover para baixo</button>
@@ -232,6 +267,24 @@ function MountedNoteBodyEditor({ initialDocument, editable, onDocumentChange, on
           </button>)}</div>
         </div>}
       </div>}
+      {headings.length > 0 && <details className="mc-note-navigation">
+        <summary>Sumário</summary>
+        <nav className="mc-note-navigation-list" aria-label="Sumário da anotação">
+          {headings.map((heading) => <button type="button" key={heading.id}
+            aria-label={`Ir para ${heading.title}`} onClick={() => jumpToHeading(heading.id)}
+            style={{ paddingInlineStart: 10 + (heading.level - 1) * 12 }}>{heading.title}</button>)}
+        </nav>
+      </details>}
+      {backlinks.length > 0 && <details className="mc-note-navigation">
+        <summary>Referências a esta página</summary>
+        <nav className="mc-note-navigation-list" aria-label="Páginas que citam esta anotação">
+          {backlinks.map((page) => <button type="button" key={page.id} disabled={!editable}
+            aria-label={`Abrir referência ${page.title}`}
+            onClick={() => { void onOpenLink(noteLink(page.id)).catch(() => undefined); }}>
+            <span className="mc-note-target"><span>{page.title}</span><small>{page.subjectName}</small></span>
+          </button>)}
+        </nav>
+      </details>}
       <BlockNoteView editor={editor} editable={editable} theme="light" slashMenu={false} sideMenu={false}
         formattingToolbar={false} emojiPicker={false}
         onChange={() => { void onDocumentChange({ version: 1, blocks: editor.document }); }}>

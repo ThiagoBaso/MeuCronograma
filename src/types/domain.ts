@@ -90,6 +90,8 @@ export interface RoutineTaskNote extends TaskNote {
 export interface SubjectNote {
   id: string;
   subjectId: string;
+  parentNoteId?: string | null;
+  favoritedAt?: string | null;
   title: string;
   content: string;
   document?: import('./noteDocument').NoteDocument;

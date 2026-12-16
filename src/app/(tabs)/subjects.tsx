@@ -32,9 +32,15 @@ export default function SubjectsScreen() {
           <Text style={styles.heading}>{showArchived ? 'Disciplinas arquivadas' : 'Minhas disciplinas'}</Text>
           <Text style={styles.count}>{subjects.length}</Text>
         </View>
+        <View style={styles.notebookActions}>
         <Pressable accessibilityRole="button" onPress={() => setShowArchived((value) => !value)} style={styles.archiveFilter}>
           <Text style={styles.link}>{showArchived ? 'Ver ativas' : 'Ver arquivadas'}</Text>
         </Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="Buscar todas as anotações" style={styles.notesAction}
+          onPress={() => router.push('/notebooks')}>
+          <FontAwesome name="search" size={14} color="#005DB7" /><Text style={styles.link}>Anotações</Text>
+        </Pressable>
+        </View>
         {subjects.length === 0 ? (
           <EmptyState title={showArchived ? 'Nenhuma disciplina arquivada' : 'Sua rotina começa aqui'}
             description={showArchived ? 'As disciplinas arquivadas ficam disponíveis aqui para consulta e restauração.' : 'Cadastre uma disciplina de matéria ou do cotidiano.'} />
@@ -84,5 +90,7 @@ const styles = StyleSheet.create({
   noSchedule: { color: '#7A8089', fontSize: 12 },
   addButton: { alignSelf: 'flex-end', width: 54, height: 54, borderRadius: 16, backgroundColor: '#0061B7', alignItems: 'center', justifyContent: 'center', elevation: 3, marginTop: 4 },
   archiveFilter: { alignSelf: 'flex-start', paddingVertical: 8 },
+  notebookActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  notesAction: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 },
   link: { color: '#005DB7', fontWeight: '600' },
 });

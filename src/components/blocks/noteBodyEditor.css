@@ -157,6 +157,41 @@
 
 .mc-note-menu-empty { padding: 8px 7px; color: #626e80; }
 
+.mc-note-link-search {
+  box-sizing: border-box;
+  margin: 4px 10px 8px;
+  padding: 9px;
+  min-width: 0;
+  border: 1px solid #dfe6ef;
+  border-radius: 7px;
+  font: inherit;
+}
+
+.mc-note-target { display: flex; flex-direction: column; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.mc-note-target small { font-size: 11px; color: #626e80; }
+
+.mc-note-navigation { margin: 0 24px 10px; color: #586579; font-size: 13px; }
+.mc-note-navigation summary { min-height: 34px; align-content: center; cursor: pointer; }
+.mc-note-navigation-list { max-height: 160px; overflow-y: auto; padding: 2px 0 6px; }
+.mc-note-navigation-list button {
+  display: flex;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 36px;
+  align-items: center;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #005db7;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.mc-note-navigation-list button:hover { background: #eef4fb; }
+.mc-note-navigation-list button:focus-visible { outline: 2px solid #1a4b8c; }
+
 .mc-note-actions {
   position: absolute;
   z-index: 90;
