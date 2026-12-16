@@ -41,7 +41,7 @@ export interface Database {
         task_id: string; text: string; created_at: string;
       }>;
       subject_notes: Table<BaseRow & {
-        subject_id: string; title: string; content: string; created_at: string;
+        subject_id: string; title: string; content: string; created_at: string; document_json: string | null;
       }>;
     };
     Views: Record<string, never>;

@@ -5,6 +5,7 @@ import { migrateDatabase } from './database';
 import { loadDemoData } from './demoData';
 import { refreshRecurringTasks, saveRecurringTask, stopRecurringTask, occurrenceId } from './recurringTasks';
 import type { RecurrenceRule } from '@/types/domain';
+import { noteBlockText, noteDocumentText, textNoteDocument, type NoteDocument } from '@/types/noteDocument';
 import { synchronizeAccount } from './sync';
 import { createRemoteStore } from './testing/remoteStore';
 import { deleteTaskNote, listRoutineNotes, listTaskNotes, saveTaskNote } from './taskNotes';
@@ -71,7 +72,7 @@ it('upgrades v1 without losing tasks, completed/deleted state, schedules or pend
   ]);
   expect(sqlite.prepare('SELECT * FROM sync_queue').all()).toHaveLength(1);
   expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 5 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 6 });
 });
 
 it('creates, edits and completes tasks without a discipline or date; sorts undated tasks last', async () => {
@@ -104,7 +105,7 @@ it('rolls back an interrupted upgrade so the existing database can be upgraded a
   expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 1 });
   expect(sqlite.prepare('PRAGMA table_info(subjects)').all().some((column) => column.name === 'kind')).toBe(false);
   await migrateDatabase(db);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 5 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 6 });
 });
 
 it('archives/restores without touching activities, schedules or their historical links', async () => {
@@ -606,7 +607,7 @@ it('upgrades v3 with all existing tasks and sync entries preserved, without crea
   expect(sqlite.prepare('SELECT * FROM tasks').all()).toEqual(tasksBefore);
   expect(sqlite.prepare('SELECT * FROM sync_queue').all()).toEqual(queueBefore);
   expect(sqlite.prepare('SELECT * FROM task_notes').all()).toEqual([]);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 5 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 6 });
 });
 
 it('stores titled class notes independently for each discipline and preserves text formatting on edit', async () => {
@@ -678,6 +679,52 @@ it('syncs class notes after the discipline, migrates visitor data and restores t
   expect(await listSubjectNotes(db, 'user', subjectId)).toEqual([]);
 });
 
+it('migrates v5 legacy notes and syncs formatted blocks, nested content and checked state with a searchable preview', async () => {
+  const transaction = db.withTransactionAsync.bind(db);
+  // Stop the initial setup just before v6 to stage data from the released schema.
+  const saveMigration = jest.spyOn(db, 'withTransactionAsync');
+  for (let version = 2; version <= 5; version++) saveMigration.mockImplementationOnce(transaction);
+  saveMigration.mockRejectedValueOnce(new Error('before v6'));
+  await expect(migrateDatabase(db)).rejects.toThrow('before v6');
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 5 });
+  const subjectId = await saveSubject(db, ownerId, { name: 'Biologia', colorId: 'green' });
+  const content = '# Título literal\n\n    Dúvida sobre meiose\n';
+  sqlite.prepare(`INSERT INTO subject_notes (id, owner_id, subject_id, title, content, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`).run('old-note', ownerId, subjectId, 'Genética', content,
+    '2026-12-12T12:00:00.000Z', '2026-12-12T12:00:00.000Z');
+
+  await migrateDatabase(db);
+  const legacy = await getSubjectNote(db, ownerId, 'old-note');
+  expect(legacy).toMatchObject({ id: 'old-note', subjectId, content });
+  expect(legacy?.document).toBeUndefined();
+  let index = 0;
+  const document = textNoteDocument(legacy!.content, () => `legacy-${++index}`);
+  expect(noteDocumentText(document)).toBe(content);
+  expect(document.blocks[0].type).toBe('paragraph');
+  expect(noteBlockText(document.blocks[0])).toBe('# Título literal');
+  const blocks: NoteDocument['blocks'] = [{
+    id: 'check', type: 'checkListItem',
+    props: { checked: true, textAlignment: 'left', textColor: 'default', backgroundColor: 'default' },
+    content: [{ type: 'text', styles: { bold: true }, text: 'Revisar capítulos' }],
+    children: document.blocks,
+  }];
+  const rich: NoteDocument = { version: 1, blocks };
+  await saveSubjectNote(db, ownerId, { id: 'old-note', subjectId, title: 'Genética', document: rich });
+  const preview = `Revisar capítulos\n${content}`;
+  expect(await listSubjectNotes(db, ownerId, subjectId)).toEqual([
+    expect.objectContaining({ id: 'old-note', content: preview, createdAt: legacy!.createdAt }),
+  ]);
+  await expect(saveSubjectNote(db, ownerId, {
+    id: 'old-note', subjectId, title: 'Genética', content: 'Sobrescrever com texto simples',
+  })).rejects.toThrow('editor de blocos');
+  const remote = createRemoteStore();
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  expect(remote.getRows('subject_notes')[0]).toMatchObject({ content: preview, document_json: JSON.stringify(rich) });
+  await clearOwnerData(db, 'user');
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  expect(await getSubjectNote(db, 'user', 'old-note')).toMatchObject({ document: rich, content: preview });
+});
+
 it('resolves concurrent edits of a class note using the existing last-edit-wins policy', async () => {
   await prepareRecurringTest();
   const subjectId = await saveSubject(db, ownerId, { name: 'Matemática', colorId: 'blue' });
@@ -716,5 +763,5 @@ it('migrates v4 to v5 without losing activities, progress notes or pending sync 
   expect(sqlite.prepare('SELECT * FROM task_notes').all()).toEqual(notes);
   expect(sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all()).toEqual(queue);
   expect(await listSubjectNotes(db, ownerId, subjectId)).toEqual([]);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 5 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 6 });
 });

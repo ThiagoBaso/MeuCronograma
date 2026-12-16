@@ -1,7 +1,7 @@
 # Plano do MeuCronograma
 
 **Atualizado em:** 15/12/2026
-**Status:** três etapas da ampliação e cadernos por disciplina implementados; aguardando validação visual no aparelho e integração com Supabase real.
+**Status:** editor por blocos integrado aos cadernos por disciplina. Validação no aparelho e integração com Supabase real pendentes.
 
 ## Objetivo
 
@@ -62,6 +62,17 @@ Em 14/12, o usuário pediu a remoção do botão fixo **Salvar anotação** nas 
 
 Em 15/12, o usuário pediu uma apresentação mais limpa do caderno: ocultar o professor e a quantidade de anotações na página da disciplina; usar o nome da disciplina no cabeçalho do editor e retirar o nome repetido do documento. O salvamento automático passa a ser silencioso, sem mensagens de andamento ou sucesso entre título e conteúdo. Apenas falhas exibem um aviso com nova tentativa, fora da área de escrita, logo abaixo do cabeçalho.
 
+## Evolução do caderno
+
+1. **Editor por blocos.** Menu `/`, inserção por **+**, estilos em trechos do texto, títulos, listas, checklists, seções recolhíveis, destaques, citações, código e divisórias. Ações por bloco e desfazer/refazer. O BlockNote é renderizado no navegador e empacotado pelo Expo para a WebView no Android.
+2. **Organização.** Subpáginas, links internos e referências de volta, sumário, favoritos, busca entre disciplinas, etiquetas, modelos, lixeira e histórico de versões.
+3. **Materiais e portabilidade.** Imagens e PDFs disponíveis localmente, outros anexos, tabelas, fórmulas, exportação e importação.
+4. **Dados e colaboração.** Visões das atividades existentes dentro do caderno e, em etapa posterior, coleções, comentários e edição compartilhada.
+
+A versão 6 do SQLite e a migration `202612150001_subject_note_documents.sql` acrescentam o documento estruturado da nota. A primeira edição converte o texto anterior em parágrafos literais. A busca mantém um texto derivado dos blocos. A sincronização por página usa a edição mais recente, com migração remota e atualização coordenada dos clientes antes de ativá-la.
+
+Após a revisão visual do editor no navegador e no Motorola, a barra ganhou um botão **+ Bloco** e o menu passou a ter tamanho limitado, rolagem própria e ícones. A formatação aparece ao selecionar texto. A WebView recebe atualizações depois de confirmar que está pronta, para evitar a falha constatada no Expo Go ao abrir uma anotação.
+
 ## Estado atual
 
 - O app tem estrutura local com SQLite e repositórios para disciplinas, horários e atividades.
@@ -88,7 +99,7 @@ Em 15/12, o usuário pediu uma apresentação mais limpa do caderno: ocultar o p
 ## Próximos passos
 
 1. Conferir no celular os cadernos de disciplinas, páginas de aula, cards de andamento, rascunhos, recorrência, histórico e arquivamento/restauração.
-2. Aplicar as migrations pendentes, incluindo `202612120001_subject_notes.sql`, em um projeto Supabase configurado e validar a sincronização real.
+2. Aplicar as migrations pendentes até `202612150001_subject_note_documents.sql` em um projeto Supabase configurado e validar a sincronização entre dois clientes atualizados.
 3. Avaliar a Home com dados e apresentar para confirmação qualquer proposta de mudança maior de layout.
 4. Depois de estabilizar o núcleo, preparar relatórios e requisitos de produção, privacidade e monetização.
 

@@ -1,0 +1,234 @@
+.mc-note-editor {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  color: #191c1e;
+  font: 16px/1.55 system-ui, sans-serif;
+  padding: 0 0 28px;
+}
+
+.mc-note-web-scroll {
+  height: 100%;
+  overflow: hidden auto;
+}
+
+.mc-note-tools {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  position: relative;
+  margin: 0 24px 14px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid #edf0f4;
+  color: #586579;
+}
+
+.mc-note-history {
+  display: flex;
+  gap: 2px;
+  margin-inline-start: auto;
+}
+
+.mc-note-tools > button,
+.mc-note-history > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: 20px/1 system-ui, sans-serif;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 10px;
+}
+
+.mc-note-tools > button.mc-note-add {
+  gap: 7px;
+  padding-inline: 12px;
+  background: #eef4fb;
+  color: #1a4b8c;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.mc-note-tools > button.mc-note-more { background: #f5f7fa; }
+.mc-note-tools > button.mc-note-more:hover,
+.mc-note-tools > button.mc-note-more[aria-expanded="true"] { background: #e8eff8; }
+
+.mc-note-plus-icon,
+.mc-note-more-icon {
+  position: relative;
+  display: grid;
+  flex: 0 0 16px;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+}
+
+.mc-note-plus-icon::before,
+.mc-note-plus-icon::after,
+.mc-note-more-icon::before {
+  position: absolute;
+  content: "";
+  background: currentColor;
+}
+
+.mc-note-plus-icon::before { width: 12px; height: 2px; border-radius: 1px; }
+.mc-note-plus-icon::after { width: 2px; height: 12px; border-radius: 1px; }
+.mc-note-more-icon::before {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  box-shadow: -5px 0, 5px 0;
+}
+
+.mc-note-tools button:hover,
+.mc-note-tools button[aria-expanded="true"] { background: #f1f3f6; }
+.mc-note-tools > button.mc-note-add:hover { background: #e1ecfa; }
+.mc-note-tools button:focus-visible,
+.mc-note-menu button:focus-visible { outline: 2px solid #1a4b8c; outline-offset: -2px; }
+
+.mc-note-menu {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: min(252px, calc(100vw - 40px));
+  min-height: 0;
+  max-height: min(288px, 50dvh);
+  overflow: hidden;
+  border: 1px solid #dfe6ef;
+  border-radius: 12px;
+  background: #fff;
+  color: #233044;
+  box-shadow: 0 8px 24px #14253e23, 0 2px 5px #14253e12;
+  font: 14px/1.35 system-ui, sans-serif;
+}
+
+.mc-note-menu-heading {
+  flex: none;
+  padding: 10px 12px 6px;
+  color: #626e80;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.mc-note-menu-list {
+  min-height: 0;
+  padding: 2px 5px 5px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.mc-note-menu-list button {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 38px;
+  padding: 4px 7px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  font: inherit;
+  cursor: pointer;
+}
+
+.mc-note-menu-list button:hover,
+.mc-note-menu-list button[aria-selected="true"] { background: #edf3fb; }
+
+.mc-note-glyph {
+  display: grid;
+  flex: 0 0 27px;
+  place-items: center;
+  height: 26px;
+  border-radius: 6px;
+  background: #f0f3f8;
+  color: #395474;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.mc-note-menu-empty { padding: 8px 7px; color: #626e80; }
+
+.mc-note-actions {
+  position: absolute;
+  z-index: 90;
+  inset: 49px auto auto 0;
+}
+
+.mc-note-floating {
+  display: flex;
+  flex-direction: column;
+}
+
+.mc-note-editor .bn-container,
+.mc-note-editor .bn-editor {
+  box-sizing: border-box;
+  min-width: 0;
+  --bn-font-family: system-ui, sans-serif;
+}
+
+.mc-note-editor .bn-editor {
+  padding: 0 24px;
+  line-height: 1.55;
+  min-height: 180px;
+  color: #191c1e;
+  background: #fff;
+  outline: none;
+  overflow-wrap: anywhere;
+}
+
+.mc-note-editor .bn-editor:focus-visible { outline: none; }
+.mc-note-editor .bn-block-content:has(.ProseMirror-trailingBreak:only-child)::after {
+  color: #748092;
+  font-style: normal;
+}
+
+.mc-note-editor .bn-editor a { color: #005db7; }
+
+.mc-note-editor .bn-side-menu button.bn-side-menu-button {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  cursor: grab;
+}
+
+.mc-note-editor .bn-side-menu button.bn-side-menu-button:hover { background: #edf3fb; }
+.mc-note-editor .bn-side-menu button.bn-side-menu-button svg { width: 16px; height: 16px; }
+
+@media (hover: none), (pointer: coarse), (max-width: 600px) {
+  .mc-note-editor .bn-side-menu { display: none; }
+}
+
+.bn-mobile-formatting-toolbar:empty { display: none; }
+
+.mc-note-callout {
+  display: flex;
+  box-sizing: border-box;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 12px;
+  background: #eef4fd;
+  border-inline-start: 3px solid #1a4b8c;
+  border-radius: 6px;
+  width: 100%;
+}
+
+.mc-note-callout > span {
+  color: #1a4b8c;
+  font-weight: 700;
+}
+
+.mc-note-callout > div { flex: 1; min-width: 0; }

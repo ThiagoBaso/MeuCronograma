@@ -1,0 +1,252 @@
+'use dom';
+
+import '@blocknote/mantine/style.css';
+// Metro's development loader does not always inject nested CSS imports.
+import '@blocknote/core/style.css';
+import '@blocknote/react/style.css';
+import '@blocknote/mantine/blocknoteStyles.css';
+import './noteBodyEditor.css';
+
+import { BlockNoteSchema, defaultBlockSpecs } from '@blocknote/core';
+import { filterSuggestionItems, insertOrUpdateBlockForSlashMenu, SuggestionMenu } from '@blocknote/core/extensions';
+import { pt } from '@blocknote/core/locales';
+import { BlockNoteView } from '@blocknote/mantine';
+import {
+  createReactBlockSpec, DragHandleButton, FormattingToolbar, FormattingToolbarController, SideMenu, SideMenuController,
+  SuggestionMenuController, useCreateBlockNote, useEditorState, useExtensionState, type SuggestionMenuProps,
+} from '@blocknote/react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import type { DOMProps } from 'expo/dom';
+import { isNoteLink, noteBlockText, type NoteBlock, type NoteDocument } from '@/types/noteDocument';
+
+const createCallout = createReactBlockSpec(
+  { type: 'callout', propSchema: {}, content: 'inline' },
+  {
+    render: ({ contentRef }) => <div className="mc-note-callout">
+      <span aria-hidden="true">!</span><div ref={contentRef} />
+    </div>,
+  },
+);
+
+const { paragraph, heading, bulletListItem, numberedListItem, checkListItem, toggleListItem,
+  quote, divider, codeBlock } = defaultBlockSpecs;
+
+const schema = BlockNoteSchema.create({
+  blockSpecs: { paragraph, heading, bulletListItem, numberedListItem, checkListItem, toggleListItem,
+    quote, divider, codeBlock, callout: createCallout() },
+});
+
+type Editor = typeof schema.BlockNoteEditor;
+type BlockChoice = {
+  title: string;
+  glyph: string;
+  aliases: string[];
+  block: typeof schema.PartialBlock;
+};
+
+const choices: BlockChoice[] = [
+  { title: 'Texto', glyph: 'Aa', aliases: ['parágrafo', 'text'], block: { type: 'paragraph' } },
+  { title: 'Título 1', glyph: 'H1', aliases: ['h1', '#', 'titulo'], block: { type: 'heading', props: { level: 1 } } },
+  { title: 'Título 2', glyph: 'H2', aliases: ['h2', '##'], block: { type: 'heading', props: { level: 2 } } },
+  { title: 'Título 3', glyph: 'H3', aliases: ['h3', '###'], block: { type: 'heading', props: { level: 3 } } },
+  { title: 'Lista com marcadores', glyph: '•≡', aliases: ['lista', 'bullet'], block: { type: 'bulletListItem' } },
+  { title: 'Lista numerada', glyph: '1.', aliases: ['lista', 'num'], block: { type: 'numberedListItem' } },
+  { title: 'Checklist', glyph: '✓', aliases: ['todo', 'tarefas'], block: { type: 'checkListItem' } },
+  { title: 'Seção recolhível', glyph: '▸', aliases: ['secao', 'recolher', 'toggle'], block: { type: 'toggleListItem' } },
+  { title: 'Citação', glyph: '“', aliases: ['citacao', 'quote'], block: { type: 'quote' } },
+  { title: 'Destaque', glyph: '!', aliases: ['aviso', 'callout'], block: { type: 'callout' } },
+  { title: 'Divisória', glyph: '—', aliases: ['divisoria', 'div', 'linha'], block: { type: 'divider' } },
+  { title: 'Código', glyph: '</>', aliases: ['codigo', 'code'], block: { type: 'codeBlock' } },
+];
+
+type BlockSuggestion = Pick<BlockChoice, 'title' | 'aliases' | 'glyph'> & { onItemClick: () => void };
+
+function NoteFormattingToolbar() {
+  const hasSelectedText = useEditorState({ selector: ({ editor }) => Boolean(editor.getSelectedText()) });
+  const suggestionOpen = useExtensionState(SuggestionMenu, { selector: (menu) => Boolean(menu?.show) });
+  return hasSelectedText && !suggestionOpen ? <FormattingToolbar /> : null;
+}
+
+function NoteDragHandle() {
+  return <SideMenu><DragHandleButton /></SideMenu>;
+}
+
+function BlockSuggestions({ items, selectedIndex, onItemClick, loadingState }: SuggestionMenuProps<BlockSuggestion>) {
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const menu = list.current;
+    const row = menu?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!menu || !row) return;
+    const visible = menu.getBoundingClientRect();
+    const selected = row.getBoundingClientRect();
+    if (selected.bottom > visible.bottom) menu.scrollTop += selected.bottom - visible.bottom + 4;
+    if (selected.top < visible.top) menu.scrollTop -= visible.top - selected.top + 4;
+  }, [selectedIndex]);
+
+  return <div className="mc-note-menu mc-note-suggestions">
+    <div className="mc-note-menu-heading">Inserir bloco</div>
+    <div ref={list} id="bn-suggestion-menu" role="listbox" aria-label="Tipos de bloco" className="mc-note-menu-list">
+      {items.map((item, index) => <button key={item.title} type="button" tabIndex={-1}
+        id={`bn-suggestion-menu-item-${index}`} role="option" aria-selected={index === selectedIndex}
+        onClick={() => onItemClick?.(item)}>
+        <span className="mc-note-glyph" aria-hidden="true">{item.glyph}</span>
+        {item.title}
+      </button>)}
+      {items.length === 0 && loadingState === 'loaded' && <div className="mc-note-menu-empty">Nenhum bloco encontrado</div>}
+    </div>
+  </div>;
+}
+
+function duplicateBlock({ id: _id, children, ...block }: NoteBlock): typeof schema.PartialBlock {
+  return { ...block, children: children.map(duplicateBlock) };
+}
+
+export interface NoteBodyEditorProps {
+  initialDocument: NoteDocument;
+  editable: boolean;
+  onDocumentChange: (document: NoteDocument) => Promise<void>;
+  onOpenLink: (href: string) => Promise<void>;
+  scrollOnWeb?: boolean;
+  dom?: DOMProps;
+}
+
+export default function NoteBodyEditor(props: NoteBodyEditorProps) {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    const existing = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+    const viewport = existing ?? document.createElement('meta');
+    const original = existing?.content || 'width=device-width, initial-scale=1';
+    const adjusted = original.replace(/,?\s*interactive-widget=[^,]*/g, '')
+      + ', interactive-widget=resizes-content';
+    viewport.name = 'viewport';
+    viewport.content = adjusted;
+    if (!existing) document.head.appendChild(viewport);
+    setMounted(true);
+    return () => {
+      if (!existing) viewport.remove();
+      else if (existing.content === adjusted) existing.content = original;
+    };
+  }, []);
+  return mounted ? <MountedNoteBodyEditor {...props} /> : null;
+}
+
+function MountedNoteBodyEditor({ initialDocument, editable, onDocumentChange, onOpenLink, scrollOnWeb }: NoteBodyEditorProps) {
+  const [openMenu, setOpenMenu] = useState<'actions' | 'convert' | null>(null);
+  const actionTools = useRef<HTMLDivElement>(null);
+  const editor = useCreateBlockNote({
+    schema,
+    initialContent: initialDocument.blocks,
+    dictionary: {
+      ...pt,
+      placeholders: { ...pt.placeholders, default: 'Comece a escrever…', emptyDocument: 'Comece a escrever…' },
+    },
+    domAttributes: { editor: { 'aria-label': 'Conteúdo da anotação' } },
+    links: { isValidLink: isNoteLink },
+  });
+
+  useEffect(() => {
+    if (!openMenu) return;
+    function closeMenu(event: PointerEvent) {
+      if (event.target instanceof Node && !actionTools.current?.contains(event.target)) setOpenMenu(null);
+    }
+    document.addEventListener('pointerdown', closeMenu);
+    return () => document.removeEventListener('pointerdown', closeMenu);
+  }, [openMenu]);
+
+  function insertBlock() {
+    setOpenMenu(null);
+    editor.focus();
+    editor.getExtension(SuggestionMenu)?.openSuggestionMenu('/', { deleteTriggerCharacter: false });
+  }
+
+  function changeBlock(choice: BlockChoice) {
+    const current = editor.getTextCursorPosition().block;
+    if (choice.block.type === 'divider' && noteBlockText(current).trim()) {
+      const [divider] = editor.insertBlocks([choice.block], current, 'after');
+      editor.setTextCursorPosition(divider);
+    } else if (choice.block.type === 'codeBlock') {
+      editor.updateBlock(current, { ...choice.block, content: noteBlockText(current) });
+    } else {
+      editor.updateBlock(current, choice.block);
+    }
+  }
+
+  function act(run: (editor: Editor) => void) {
+    return () => {
+      run(editor);
+      setOpenMenu(null);
+      editor.focus();
+    };
+  }
+
+  function handleLink(event: MouseEvent<HTMLElement>) {
+    if (!(event.target instanceof Element)) return;
+    const link = event.target.closest('a[href]');
+    if (!link) return;
+    const href = link.getAttribute('href') ?? '';
+    event.preventDefault();
+    event.stopPropagation();
+    if (isNoteLink(href)) void onOpenLink(href).catch(() => undefined);
+  }
+
+  return (
+    <section className={scrollOnWeb ? 'mc-note-editor mc-note-web-scroll' : 'mc-note-editor'}
+      onClickCapture={handleLink} onAuxClickCapture={handleLink}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && openMenu) {
+          event.stopPropagation();
+          setOpenMenu(null);
+          editor.focus();
+        }
+      }}>
+      {editable && <div ref={actionTools} className="mc-note-tools" role="toolbar" aria-label="Ferramentas da anotação"
+        onMouseDown={(event) => event.preventDefault()}>
+        <button type="button" className="mc-note-add" onClick={insertBlock} aria-label="Adicionar bloco">
+          <span className="mc-note-plus-icon" aria-hidden="true" /> Bloco
+        </button>
+        <button type="button" className="mc-note-more" aria-label="Ações do bloco" title="Ações do bloco"
+          aria-expanded={openMenu !== null} onClick={() => setOpenMenu(openMenu ? null : 'actions')}>
+          <span className="mc-note-more-icon" aria-hidden="true" />
+        </button>
+        <div className="mc-note-history">
+          <button type="button" aria-label="Desfazer" title="Desfazer" onClick={act((value) => value.undo())}>↶</button>
+          <button type="button" aria-label="Refazer" title="Refazer" onClick={act((value) => value.redo())}>↷</button>
+        </div>
+        {openMenu && <div className="mc-note-menu mc-note-actions" role="group" aria-label="Opções do bloco">
+          <div className="mc-note-menu-heading">{openMenu === 'actions' ? 'Ações do bloco' : 'Transformar em'}</div>
+          <div className="mc-note-menu-list">{openMenu === 'actions' ? <>
+            <button type="button" onClick={() => setOpenMenu('convert')}>Transformar em</button>
+            <button type="button" onClick={act((value) => value.moveBlocksUp())}>Mover para cima</button>
+            <button type="button" onClick={act((value) => value.moveBlocksDown())}>Mover para baixo</button>
+            <button type="button" onClick={act((value) => {
+              const current = value.getTextCursorPosition().block;
+              const [copy] = value.insertBlocks([duplicateBlock(current)], current, 'after');
+              value.setTextCursorPosition(copy);
+            })}>Duplicar bloco</button>
+            <button type="button" onClick={act((value) => {
+              value.removeBlocks([value.getTextCursorPosition().block]);
+            })}>Excluir bloco</button>
+          </> : choices.map((choice) => <button type="button" key={choice.title}
+            onClick={act(() => changeBlock(choice))}>
+            <span className="mc-note-glyph" aria-hidden="true">{choice.glyph}</span>{choice.title}
+          </button>)}</div>
+        </div>}
+      </div>}
+      <BlockNoteView editor={editor} editable={editable} theme="light" slashMenu={false} sideMenu={false}
+        formattingToolbar={false} emojiPicker={false}
+        onChange={() => { void onDocumentChange({ version: 1, blocks: editor.document }); }}>
+        {editable && <FormattingToolbarController formattingToolbar={NoteFormattingToolbar} />}
+        {editable && <SideMenuController sideMenu={NoteDragHandle} />}
+        <SuggestionMenuController<(query: string) => Promise<BlockSuggestion[]>>
+          triggerCharacter="/" suggestionMenuComponent={BlockSuggestions}
+          floatingUIOptions={{ elementProps: { className: 'mc-note-floating' } }}
+          onItemClick={(item) => item.onItemClick()}
+          getItems={async (query) => filterSuggestionItems(
+          choices.map(({ title, aliases, glyph, block }) => ({
+            title, aliases, glyph, onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, block),
+          })), query,
+        )} />
+      </BlockNoteView>
+    </section>
+  );
+}

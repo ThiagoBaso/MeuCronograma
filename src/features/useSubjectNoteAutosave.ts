@@ -3,15 +3,17 @@ import { AppState, Platform } from 'react-native';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { saveSubjectNote } from '@/data/subjectNotes';
 import type { SubjectNote } from '@/types/domain';
+import { noteHasContent, type NoteDocument } from '@/types/noteDocument';
 
-type Draft = { title: string; content: string };
-const sameDraft = (left: Draft, right: Draft) => left.title === right.title && left.content === right.content;
+type Draft = { title: string; document: NoteDocument };
+const sameDraft = (left: Draft, right: Draft) => left.title === right.title && left.document === right.document;
 
-export function useSubjectNoteAutosave({ db, ownerId, subjectId, initialNote, syncNow }: {
+export function useSubjectNoteAutosave({ db, ownerId, subjectId, initialNote, initialDocument, syncNow }: {
   db: SQLiteDatabase; ownerId: string; subjectId: string; initialNote: SubjectNote | null;
+  initialDocument: NoteDocument;
   syncNow: () => Promise<void>;
 }) {
-  const [draft, setDraft] = useState<Draft>({ title: initialNote?.title ?? '', content: initialNote?.content ?? '' });
+  const [draft, setDraft] = useState<Draft>({ title: initialNote?.title ?? '', document: initialDocument });
   const [savedDraft, setSavedDraft] = useState(draft);
   const [noteId, setNoteId] = useState(initialNote?.id);
   const [saving, setSaving] = useState(false);
@@ -24,8 +26,8 @@ export function useSubjectNoteAutosave({ db, ownerId, subjectId, initialNote, sy
   const mounted = useRef(true);
 
   const needsSave = useCallback(() => !sameDraft(latest.current, saved.current)
-    && Boolean(persistedId.current || latest.current.title.trim() || latest.current.content.trim()), []);
-  const dirty = !sameDraft(draft, savedDraft) && Boolean(noteId || draft.title.trim() || draft.content.trim());
+    && Boolean(persistedId.current || latest.current.title.trim() || noteHasContent(latest.current.document)), []);
+  const dirty = !sameDraft(draft, savedDraft) && Boolean(noteId || draft.title.trim() || noteHasContent(draft.document));
 
   const updateDraft = useCallback((patch: Partial<Draft>) => {
     latest.current = { ...latest.current, ...patch };
@@ -48,7 +50,7 @@ export function useSubjectNoteAutosave({ db, ownerId, subjectId, initialNote, sy
           const snapshot = latest.current;
           const id = await saveSubjectNote(db, ownerId, {
             id: persistedId.current, subjectId,
-            title: snapshot.title.trim() || 'Sem título', content: snapshot.content,
+            title: snapshot.title.trim() || 'Sem título', document: snapshot.document,
           });
           persistedId.current = id;
           saved.current = snapshot;

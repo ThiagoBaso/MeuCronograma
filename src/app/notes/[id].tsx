@@ -1,14 +1,17 @@
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import { Stack, useLocalSearchParams, usePreventRemove, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Linking, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { randomUUID } from 'expo-crypto';
 import { useSQLiteContext, type SQLiteDatabase } from 'expo-sqlite';
+import NoteBodyEditor from '@/components/blocks/NoteBodyEditor';
 import { EmptyState } from '@/components/EmptyState';
 import { getSubject } from '@/data/repositories';
 import { deleteSubjectNote, getSubjectNote } from '@/data/subjectNotes';
 import { useAuth } from '@/features/auth/AuthProvider';
 import { useSubjectNoteAutosave } from '@/features/useSubjectNoteAutosave';
 import type { SubjectNote, SubjectWithSchedule } from '@/types/domain';
+import { isNoteLink, textNoteDocument, type NoteDocument } from '@/types/noteDocument';
 
 type LoadedDocument = { key: string; savedKey?: string; note: SubjectNote | null; subject: SubjectWithSchedule };
 
@@ -83,9 +86,13 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, syncNow, onCreat
   onCreated: (noteId: string) => void;
 }) {
   const router = useRouter();
+  const [initialDocument] = useState(() => initialNote?.document ?? textNoteDocument(initialNote?.content ?? '', randomUUID));
   const { draft, updateDraft, noteId, saving, dirty, saveError, flush } = useSubjectNoteAutosave({
-    db, ownerId, subjectId: subject.id, initialNote, syncNow,
+    db, ownerId, subjectId: subject.id, initialNote, initialDocument, syncNow,
   });
+  const updateDocument = useCallback(async (document: NoteDocument) => {
+    updateDraft({ document });
+  }, [updateDraft]);
   const [deleting, setDeleting] = useState(false);
   const [allowLeave, setAllowLeave] = useState(false);
   const leaving = useRef(false);
@@ -140,25 +147,32 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, syncNow, onCreat
           <Text style={styles.link}>Tentar salvar novamente</Text>
         </Pressable>
       </View>}
-      <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={styles.document}>
+      <View style={styles.document}>
         <TextInput accessibilityLabel="Título da anotação" placeholder="Título da anotação" placeholderTextColor="#969CA5"
           autoFocus={!initialNote} editable={!deleting} value={draft.title}
           onChangeText={(title) => updateDraft({ title })} style={styles.title} />
-        <TextInput accessibilityLabel="Conteúdo da anotação" placeholder="Comece a escrever suas anotações..."
-          placeholderTextColor="#969CA5" multiline editable={!deleting} value={draft.content}
-          onChangeText={(content) => updateDraft({ content })} style={styles.body} />
-      </ScrollView>
+        <View style={styles.body}>
+          <NoteBodyEditor initialDocument={initialDocument} editable={!deleting} onDocumentChange={updateDocument}
+            onOpenLink={openNoteLink} scrollOnWeb={Platform.OS === 'web'}
+            dom={{ style: styles.webView, showsHorizontalScrollIndicator: false }} />
+        </View>
+      </View>
     </KeyboardAvoidingView>
   );
+}
+
+async function openNoteLink(href: string) {
+  if (isNoteLink(href)) await Linking.openURL(href);
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#fff' },
   loading: { marginTop: 40 },
   feedback: { padding: 20 },
-  document: { flexGrow: 1, paddingHorizontal: 20, paddingTop: 20, paddingBottom: 28 },
-  title: { color: '#191C1E', fontSize: 26, fontWeight: '700', padding: 0, minHeight: 48, marginBottom: 8 },
-  body: { flexGrow: 1, minHeight: 280, padding: 0, paddingTop: 10, color: '#191C1E', fontSize: 16, lineHeight: 25, textAlignVertical: 'top' },
+  document: { flex: 1, width: '100%', maxWidth: 760, alignSelf: 'center', paddingTop: 16 },
+  title: { color: '#191C1E', fontSize: 26, fontWeight: '700', padding: 0, minHeight: 48, marginHorizontal: 24, marginBottom: 6 },
+  body: { flex: 1, minHeight: 0, overflow: 'hidden' },
+  webView: { flex: 1, backgroundColor: '#fff' },
   saveFeedback: { gap: 8, paddingHorizontal: 20, paddingTop: 12 },
   saveError: { color: '#BA1A1A', fontSize: 13, lineHeight: 19 },
   headerAction: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },

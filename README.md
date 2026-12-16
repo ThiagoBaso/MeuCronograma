@@ -25,7 +25,7 @@ Importação do portal da instituição, notas sem vínculo com uma disciplina, 
 ## Configuração local
 
 1. Use Node.js 24 ou superior e instale as dependências com `npm install`.
-2. Crie um projeto Supabase e aplique os arquivos em `supabase/migrations` em ordem de nome pelo SQL Editor. Em um projeto existente, aplique somente as migrations ainda não executadas. Esta versão requer também `202612120001_subject_notes.sql`, após as migrations anteriores, antes de sincronizar.
+2. Crie um projeto Supabase e aplique os arquivos em `supabase/migrations` em ordem de nome pelo SQL Editor. Em um projeto existente, aplique somente as migrations ainda não executadas. A sincronização das notas em blocos requer `202612150001_subject_note_documents.sql`, após as migrations anteriores. Atualize os clientes em conjunto com a migração, pois versões antigas não reconhecem a nova coluna no retorno da API.
 3. Copie `.env.example` para `.env` e configure `EXPO_PUBLIC_SUPABASE_URL` e `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
 4. No Supabase Auth, habilite cadastro por e-mail, confirmação de e-mail e recuperação de senha. Adicione `meucronograma://auth/callback` à lista de URLs de redirecionamento.
 5. Inicie com `npm run android` ou `npm start`.
@@ -47,7 +47,7 @@ Sem variáveis Supabase, o app continua disponível em modo visitante; login e s
 - `npm run typecheck` verifica os tipos TypeScript.
 - `npm test` executa os testes de datas, conflitos e integração dos repositórios/migrações com SQLite real via `node:sqlite`. Esses testes não equivalem a testes em aparelho Android ou no Supabase real.
 - Os testes de sincronização usam SQLite local real e um transporte Supabase simulado. Eles verificam ordem de envio, tipos, IDs e conflitos; não executam as migrations PostgreSQL ou as políticas RLS.
-- O banco local usa migrações versionadas por `PRAGMA user_version`; a versão 5 adiciona páginas de anotações por disciplina, preservando atividades, recorrências, cards de andamento e a fila anterior. A migração local ocorre automaticamente ao abrir o app atualizado.
+- O banco local usa migrações versionadas por `PRAGMA user_version`; a versão 5 adiciona páginas de anotações por disciplina e a versão 6 acrescenta o documento do editor de blocos. A migração local preserva notas e fila de sincronização e ocorre automaticamente ao abrir o app atualizado.
 - Há testes da interface de anotações com renderização simulada de React Native, incluindo preservação de rascunhos após falha e remoção recebida da nuvem. Ainda é necessário conferir o comportamento e o layout no aparelho.
 - Registros de demonstração não são inseridos automaticamente. Em desenvolvimento e modo visitante, use Configurações → Carregar dados de exemplo.
 
@@ -77,11 +77,13 @@ Sem variáveis Supabase, o app continua disponível em modo visitante; login e s
 
 - Toque em uma disciplina na lista ou em uma aula da Home para abrir seu caderno. O botão **Editar** no topo abre o formulário de nome, tipo, tema, professor, horários e arquivamento/restauração.
 - Use **Nova anotação** para criar uma página com título e conteúdo. A busca da disciplina encontra títulos e trechos do texto, sem diferenciar acentos ou letras maiúsculas.
-- O caderno da disciplina não exibe professor nem contagem de anotações. No editor, o cabeçalho mostra o nome da disciplina e o documento contém apenas título e texto.
+- O cabeçalho do editor mostra o nome da disciplina. Digite `/` no conteúdo ou use **+** para inserir títulos, listas, checklist, seção recolhível, citação, destaque, divisória e código. Selecione texto para formatar ou adicionar um link.
+- Use **Ações do bloco** para transformar, duplicar, mover ou excluir o bloco onde está o cursor. No navegador, também é possível arrastar um bloco pelo controle ao lado dele. Use as setas na barra do editor para desfazer e refazer alterações.
 - O editor salva automaticamente no SQLite após uma pausa de 700 ms na digitação, ao voltar e ao enviar o app para segundo plano, sem botão fixo no rodapé e sem depender de internet. O salvamento é silencioso, sem mensagens de progresso ou sucesso no documento; a sincronização ocorre separadamente.
 - Título e texto continuam editáveis durante a gravação. Alterações feitas enquanto uma gravação está em andamento são salvas em sequência na mesma página, sem criar cópias. Uma falha mantém o rascunho, exibe **Tentar salvar novamente** e impede sair até conseguir salvar.
 - Uma página nova vazia não cria registro. Escrever apenas o conteúdo salva a página como **Sem título**. Após o primeiro salvamento, a URL passa a usar o ID da anotação sem remontar o editor, para permitir recarregar a mesma página no navegador.
-- Quebras de linha e espaços do conteúdo são preservados. Fechar ou recarregar o navegador com uma gravação pendente usa o aviso nativo do navegador. Apenas falhas de gravação exibem um aviso com nova tentativa abaixo do cabeçalho, fora da área de escrita.
+- As notas antigas abrem como parágrafos de texto literal e recebem o documento em blocos na primeira edição. Título, endereço, espaçamento, quebra de linha e vínculo com a disciplina são preservados.
+- O documento estruturado e o texto usado na busca e na prévia são gravados juntos. A sincronização usa a página inteira e segue a regra da edição mais recente. Fechar ou recarregar o navegador com uma gravação pendente usa o aviso nativo do navegador.
 - Anotações de aula pertencem à disciplina, independentemente de atividades e ocorrências. Arquivar a disciplina preserva seu caderno, que continua acessível pela lista de arquivadas.
 - A exclusão de uma página é lógica e sincronizada. Ao sair da conta após sincronizar, as páginas também são retiradas do cache local daquela conta.
-- O antigo protótipo de editor com blocos de exemplo foi substituído pela rota com persistência real. Nenhum conteúdo de demonstração é inserido automaticamente no caderno.
+- O navegador renderiza o editor diretamente. A exportação Android inclui JavaScript e estilos do editor para uso local pela WebView do Expo. A instalação aplica um patch do SDK 58.1.0 que aguarda o editor sinalizar que está pronto antes de enviar atualizações à WebView. Ele pode ser retirado quando a correção chegar ao SDK. O fluxo de edição foi conferido no Expo Go em um moto g86 5G via USB. A abertura em modo avião com um aplicativo instalado continua pendente.

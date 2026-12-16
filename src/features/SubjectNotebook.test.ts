@@ -8,6 +8,8 @@ import SubjectNoteScreen from '@/app/notes/[id]';
 import { saveSubject } from '@/data/repositories';
 import { deleteSubjectNote, saveSubjectNote } from '@/data/subjectNotes';
 import type { SubjectNote, SubjectWithSchedule } from '@/types/domain';
+import { noteDocumentText } from '@/types/noteDocument';
+import type { NoteBodyEditorProps } from '@/components/blocks/NoteBodyEditor';
 
 const mockDb = {};
 const mockPush = jest.fn();
@@ -31,6 +33,23 @@ const mockNotes: SubjectNote[] = [
 
 jest.mock('@react-native-vector-icons/fontawesome', () => ({ FontAwesome: () => null }));
 jest.mock('@/components/ColorOptions', () => ({ ColorOptions: () => null }));
+jest.mock('@/components/blocks/NoteBodyEditor', () => ({
+  __esModule: true,
+  default: ({ initialDocument, editable, onDocumentChange }: NoteBodyEditorProps) => {
+    const React = require('react');
+    const { TextInput } = require('react-native');
+    const { noteDocumentText, textNoteDocument } = require('@/types/noteDocument');
+    const [text, setText] = React.useState(noteDocumentText(initialDocument));
+    return React.createElement(TextInput, {
+      accessibilityLabel: 'Conteúdo da anotação', value: text, editable,
+      onChangeText: (value: string) => {
+        setText(value);
+        let id = 0;
+        return onDocumentChange(textNoteDocument(value, () => String(++id)));
+      },
+    });
+  },
+}));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: require('react-native').View }));
 jest.mock('expo-sqlite', () => ({ useSQLiteContext: () => mockDb }));
 jest.mock('expo-router', () => ({
@@ -116,8 +135,9 @@ it('autosaves a new class note after typing without a save button or leaving the
     await act(async () => { jest.advanceTimersByTime(1); });
     expect(saveSubjectNote).toHaveBeenCalledTimes(1);
     expect(saveSubjectNote).toHaveBeenCalledWith(mockDb, 'guest', {
-      id: undefined, subjectId: 'subject', title: 'Aula de hoje', content: 'Primeira linha\n\n    exemplo',
+      id: undefined, subjectId: 'subject', title: 'Aula de hoje', document: expect.any(Object),
     });
+    expect(noteDocumentText(jest.mocked(saveSubjectNote).mock.calls[0][2].document!)).toBe('Primeira linha\n\n    exemplo');
     expect(screen.queryByText('Salvo neste aparelho')).toBeNull();
     expect(mockPrevention.enabled).toBe(false);
     expect(mockBack).not.toHaveBeenCalled();
@@ -132,7 +152,7 @@ it('flushes pending text before navigating back without asking to discard', asyn
   const repeat = jest.fn();
   await act(async () => { mockPrevention.callback({ repeat }); });
   expect(saveSubjectNote).toHaveBeenCalledWith(mockDb, 'guest', {
-    id: undefined, subjectId: 'subject', title: 'Sem título', content: 'Texto sem título',
+    id: undefined, subjectId: 'subject', title: 'Sem título', document: expect.any(Object),
   });
   expect(mockDisablePrevention).toHaveBeenCalled();
   expect(repeat).toHaveBeenCalledTimes(1);
@@ -157,8 +177,9 @@ it('retains an editable draft and blocks leaving on failure, then retries the la
   await fireEvent.changeText(screen.getByLabelText('Conteúdo da anotação'), 'Rascunho corrigido');
   await act(async () => { mockPrevention.callback({ repeat }); });
   expect(saveSubjectNote).toHaveBeenLastCalledWith(mockDb, 'guest', {
-    id: 'note-1', subjectId: 'subject', title: 'Funções', content: 'Rascunho corrigido',
+    id: 'note-1', subjectId: 'subject', title: 'Funções', document: expect.any(Object),
   });
+  expect(noteDocumentText(jest.mocked(saveSubjectNote).mock.calls.at(-1)![2].document!)).toBe('Rascunho corrigido');
   expect(repeat).toHaveBeenCalled();
 });
 
@@ -177,8 +198,9 @@ it('saves edits typed during an in-flight insert in order with the same note ID'
   await act(async () => { resolveInsert('created-id'); });
   expect(saveSubjectNote).toHaveBeenCalledTimes(2);
   expect(saveSubjectNote).toHaveBeenLastCalledWith(mockDb, 'guest', {
-    id: 'created-id', subjectId: 'subject', title: 'Aula', content: 'Texto durante a gravação',
+    id: 'created-id', subjectId: 'subject', title: 'Aula', document: expect.any(Object),
   });
+  expect(noteDocumentText(jest.mocked(saveSubjectNote).mock.calls.at(-1)![2].document!)).toBe('Texto durante a gravação');
   expect(repeat).toHaveBeenCalledTimes(1);
   expect(mockPrevention.enabled).toBe(false);
 });
@@ -200,8 +222,9 @@ it('flushes text when the app goes to the background', async () => {
   const listener = subscribe.mock.calls.find(([event]) => event === 'change')![1];
   await act(async () => { listener('background'); });
   expect(saveSubjectNote).toHaveBeenLastCalledWith(mockDb, 'guest', {
-    id: 'note-1', subjectId: 'subject', title: 'Funções', content: 'Antes de sair do app',
+    id: 'note-1', subjectId: 'subject', title: 'Funções', document: expect.any(Object),
   });
+  expect(noteDocumentText(jest.mocked(saveSubjectNote).mock.calls.at(-1)![2].document!)).toBe('Antes de sair do app');
 });
 
 it('waits for the current save before deleting a note', async () => {

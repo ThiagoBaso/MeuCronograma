@@ -92,6 +92,7 @@ export interface SubjectNote {
   subjectId: string;
   title: string;
   content: string;
+  document?: import('./noteDocument').NoteDocument;
   createdAt: string;
   updatedAt: string;
 }
