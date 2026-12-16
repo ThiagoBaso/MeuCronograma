@@ -1,6 +1,6 @@
 # Plano do MeuCronograma
 
-**Atualizado em:** 12/12/2026
+**Atualizado em:** 15/12/2026
 **Status:** três etapas da ampliação e cadernos por disciplina implementados; aguardando validação visual no aparelho e integração com Supabase real.
 
 ## Objetivo
@@ -38,6 +38,7 @@ Notas sem vínculo com uma disciplina, importação de dados de instituições, 
 ## Decisões técnicas
 
 - **Plataforma inicial:** Android, usando Expo e React Native.
+- **Prévia web para desenvolvimento:** Metro configurado para WebAssembly e os cabeçalhos necessários ao SQLite. Abertura, cadastro de disciplina, persistência após recarregar e acesso ao caderno verificados no Chrome em modo visitante. A versão web completa continua pendente: adaptar confirmações `Alert.alert`, autenticação/links e cache dos arquivos para abertura offline. Isso não altera a prioridade do MVP Android.
 - **Offline-first:** SQLite local é a fonte de dados usada pelo app. Criar, editar e consultar o núcleo do produto não depende da rede.
 - **Nuvem:** Supabase Auth e Postgres para contas e sincronização. A nuvem complementa o modo local; não substitui o funcionamento offline.
 - **Fila de sincronização:** alterações locais aguardam conexão e são enviadas ao entrar no app, voltar ao primeiro plano ou recuperar a conexão. Configurações também oferece sincronização manual.
@@ -56,6 +57,10 @@ O usuário pediu confirmação antes de mudanças maiores no layout. As três et
 Em 12/12, o usuário pediu e autorizou uma edição de atividade mais compacta. Ao abrir uma atividade existente, título e descrição ficam visíveis, as outras configurações começam recolhidas em uma barra com resumo e os cards de andamento ficam logo abaixo. O cadastro novo mantém as configurações abertas. O botão de salvar fica no rodapé fixo; o editor de uma nova anotação abre sob demanda pelo botão Adicionar. Caixas externas redundantes foram removidas do seletor de tema e do editor de notas, com ações dos cards compactadas no cabeçalho. Recolher configurações preserva os valores e os rascunhos.
 
 O usuário também autorizou uma página de disciplina inspirada na organização de páginas do Notion: retirar o lápis dos cards, abrir o caderno ao tocar na disciplina e nas aulas da Home, manter Editar no topo e listar as anotações abaixo. A implementação mantém a identidade do app, com páginas de título e texto simples e uma lista sem caixas sobrepostas.
+
+Em 14/12, o usuário pediu a remoção do botão fixo **Salvar anotação** nas páginas do caderno. O editor passa a salvar automaticamente no SQLite após uma breve pausa na digitação, ao voltar e ao enviar o app para segundo plano. Novas páginas vazias não geram registro; conteúdo sem título usa **Sem título**. Falhas preservam o texto e oferecem nova tentativa, mantendo a página aberta enquanto houver alterações não salvas. Cards de andamento das atividades mantêm seu fluxo próprio de adição.
+
+Em 15/12, o usuário pediu uma apresentação mais limpa do caderno: ocultar o professor e a quantidade de anotações na página da disciplina; usar o nome da disciplina no cabeçalho do editor e retirar o nome repetido do documento. O salvamento automático passa a ser silencioso, sem mensagens de andamento ou sucesso entre título e conteúdo. Apenas falhas exibem um aviso com nova tentativa, fora da área de escrita, logo abaixo do cabeçalho.
 
 ## Estado atual
 

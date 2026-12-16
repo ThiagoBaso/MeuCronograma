@@ -1,18 +1,19 @@
 import { createElement } from 'react';
-import { Alert } from 'react-native';
+import { Alert, AppState } from 'react-native';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import SubjectsScreen from '@/app/(tabs)/subjects';
 import HomeScreen from '@/app/(tabs)/index';
 import SubjectScreen from '@/app/subjects/[id]';
 import SubjectNoteScreen from '@/app/notes/[id]';
 import { saveSubject } from '@/data/repositories';
-import { saveSubjectNote } from '@/data/subjectNotes';
+import { deleteSubjectNote, saveSubjectNote } from '@/data/subjectNotes';
 import type { SubjectNote, SubjectWithSchedule } from '@/types/domain';
 
 const mockDb = {};
 const mockPush = jest.fn();
 const mockBack = jest.fn();
 const mockReplace = jest.fn();
+const mockSetParams = jest.fn();
 const mockDisablePrevention = jest.fn();
 const mockSyncNow = jest.fn(async () => undefined);
 let mockParams: { id: string; subjectId?: string } = { id: 'subject' };
@@ -34,7 +35,7 @@ jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: require('reac
 jest.mock('expo-sqlite', () => ({ useSQLiteContext: () => mockDb }));
 jest.mock('expo-router', () => ({
   Stack: { Screen: ({ options }: { options: { headerRight?: () => unknown } }) => options.headerRight?.() ?? null },
-  useRouter: () => ({ push: mockPush, back: mockBack, replace: mockReplace, canGoBack: () => true }),
+  useRouter: () => ({ push: mockPush, back: mockBack, replace: mockReplace, setParams: mockSetParams, canGoBack: () => true }),
   useLocalSearchParams: () => mockParams,
   usePreventRemove: (enabled: boolean, callback: (options: { repeat: () => void }) => void) => {
     mockPrevention = { enabled, callback };
@@ -63,6 +64,7 @@ jest.mock('@/data/subjectNotes', () => ({
 
 beforeEach(() => {
   jest.clearAllMocks();
+  jest.mocked(saveSubjectNote).mockReset().mockResolvedValue('note-1');
   mockParams = { id: 'subject' };
   jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
 });
@@ -100,33 +102,119 @@ it('edits discipline settings from the button at the top of its notebook', async
   await waitFor(() => expect(saveSubject).toHaveBeenCalledWith(mockDb, 'guest', expect.objectContaining({ id: 'subject', name: 'Cálculo' })));
 });
 
-it('saves a new class note with its title and exact text, then returns to the notebook', async () => {
+it('autosaves a new class note after typing without a save button or leaving the editor', async () => {
   mockParams = { id: 'new', subjectId: 'subject' };
   await render(createElement(SubjectNoteScreen));
-  await fireEvent.changeText(await screen.findByLabelText('Título da anotação'), 'Aula de hoje');
-  await fireEvent.changeText(screen.getByLabelText('Conteúdo da anotação'), 'Primeira linha\n\n    exemplo');
-  await fireEvent.press(screen.getByRole('button', { name: 'Salvar anotação' }));
-  await waitFor(() => expect(saveSubjectNote).toHaveBeenCalledWith(mockDb, 'guest', {
-    id: undefined, subjectId: 'subject', title: 'Aula de hoje', content: 'Primeira linha\n\n    exemplo',
-  }));
-  expect(mockBack).toHaveBeenCalled();
-  expect(mockDisablePrevention).toHaveBeenCalled();
+  await screen.findByLabelText('Título da anotação');
+  jest.useFakeTimers();
+  try {
+    await fireEvent.changeText(screen.getByLabelText('Título da anotação'), 'Aula de hoje');
+    await fireEvent.changeText(screen.getByLabelText('Conteúdo da anotação'), 'Primeira linha\n\n    exemplo');
+    expect(screen.queryByRole('button', { name: 'Salvar anotação' })).toBeNull();
+    await act(async () => { jest.advanceTimersByTime(699); });
+    expect(saveSubjectNote).not.toHaveBeenCalled();
+    await act(async () => { jest.advanceTimersByTime(1); });
+    expect(saveSubjectNote).toHaveBeenCalledTimes(1);
+    expect(saveSubjectNote).toHaveBeenCalledWith(mockDb, 'guest', {
+      id: undefined, subjectId: 'subject', title: 'Aula de hoje', content: 'Primeira linha\n\n    exemplo',
+    });
+    expect(screen.queryByText('Salvo neste aparelho')).toBeNull();
+    expect(mockPrevention.enabled).toBe(false);
+    expect(mockBack).not.toHaveBeenCalled();
+    expect(mockSetParams).toHaveBeenCalledWith({ id: 'note-1' });
+  } finally { jest.useRealTimers(); }
 });
 
-it('retains the class-note draft on a save failure and guards navigation until explicitly discarded', async () => {
+it('flushes pending text before navigating back without asking to discard', async () => {
+  mockParams = { id: 'new', subjectId: 'subject' };
+  await render(createElement(SubjectNoteScreen));
+  await fireEvent.changeText(await screen.findByLabelText('Conteúdo da anotação'), 'Texto sem título');
+  const repeat = jest.fn();
+  await act(async () => { mockPrevention.callback({ repeat }); });
+  expect(saveSubjectNote).toHaveBeenCalledWith(mockDb, 'guest', {
+    id: undefined, subjectId: 'subject', title: 'Sem título', content: 'Texto sem título',
+  });
+  expect(mockDisablePrevention).toHaveBeenCalled();
+  expect(repeat).toHaveBeenCalledTimes(1);
+  expect(Alert.alert).not.toHaveBeenCalled();
+});
+
+it('retains an editable draft and blocks leaving on failure, then retries the latest text', async () => {
   mockParams = { id: 'note-1' };
   jest.mocked(saveSubjectNote).mockRejectedValueOnce(new Error('Falha de gravação local.'));
   await render(createElement(SubjectNoteScreen));
   await fireEvent.changeText(await screen.findByLabelText('Conteúdo da anotação'), 'Meu rascunho da aula');
-  await fireEvent.press(screen.getByRole('button', { name: 'Salvar anotação' }));
-  await waitFor(() => expect(Alert.alert).toHaveBeenCalledWith('Não foi possível salvar', 'Falha de gravação local.'));
-  expect(screen.getByLabelText('Conteúdo da anotação').props.value).toBe('Meu rascunho da aula');
-  expect(mockPrevention.enabled).toBe(true);
-  expect(mockBack).not.toHaveBeenCalled();
   const repeat = jest.fn();
   await act(async () => { mockPrevention.callback({ repeat }); });
-  const buttons = jest.mocked(Alert.alert).mock.calls.at(-1)![2]!;
-  expect(buttons[0].text).toBe('Continuar escrevendo');
-  await act(async () => { buttons[1].onPress?.(); });
+  expect(screen.getByRole('alert').props.children.join('')).toContain('Falha de gravação local.');
+  expect(screen.getByLabelText('Conteúdo da anotação').props.value).toBe('Meu rascunho da aula');
+  expect(screen.getByLabelText('Conteúdo da anotação').props.editable).toBe(true);
+  expect(mockPrevention.enabled).toBe(true);
+  expect(repeat).not.toHaveBeenCalled();
+  expect(mockDisablePrevention).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByRole('button', { name: 'Tentar salvar novamente' }));
+  expect(mockPrevention.enabled).toBe(false);
+  await fireEvent.changeText(screen.getByLabelText('Conteúdo da anotação'), 'Rascunho corrigido');
+  await act(async () => { mockPrevention.callback({ repeat }); });
+  expect(saveSubjectNote).toHaveBeenLastCalledWith(mockDb, 'guest', {
+    id: 'note-1', subjectId: 'subject', title: 'Funções', content: 'Rascunho corrigido',
+  });
   expect(repeat).toHaveBeenCalled();
+});
+
+it('saves edits typed during an in-flight insert in order with the same note ID', async () => {
+  mockParams = { id: 'new', subjectId: 'subject' };
+  let resolveInsert!: (id: string) => void;
+  jest.mocked(saveSubjectNote).mockImplementationOnce(() => new Promise((resolve) => { resolveInsert = resolve; }));
+  await render(createElement(SubjectNoteScreen));
+  await fireEvent.changeText(await screen.findByLabelText('Título da anotação'), 'Aula');
+  const repeat = jest.fn();
+  await act(async () => { mockPrevention.callback({ repeat }); });
+  expect(saveSubjectNote).toHaveBeenCalledTimes(1);
+  await fireEvent.changeText(screen.getByLabelText('Conteúdo da anotação'), 'Texto durante a gravação');
+  expect(screen.getByLabelText('Conteúdo da anotação').props.editable).toBe(true);
+  expect(repeat).not.toHaveBeenCalled();
+  await act(async () => { resolveInsert('created-id'); });
+  expect(saveSubjectNote).toHaveBeenCalledTimes(2);
+  expect(saveSubjectNote).toHaveBeenLastCalledWith(mockDb, 'guest', {
+    id: 'created-id', subjectId: 'subject', title: 'Aula', content: 'Texto durante a gravação',
+  });
+  expect(repeat).toHaveBeenCalledTimes(1);
+  expect(mockPrevention.enabled).toBe(false);
+});
+
+it('does not create a note just from opening an empty new page', async () => {
+  mockParams = { id: 'new', subjectId: 'subject' };
+  await render(createElement(SubjectNoteScreen));
+  await screen.findByLabelText('Título da anotação');
+  expect(mockPrevention.enabled).toBe(false);
+  expect(screen.queryByText('Salvamento automático')).toBeNull();
+  expect(saveSubjectNote).not.toHaveBeenCalled();
+});
+
+it('flushes text when the app goes to the background', async () => {
+  const subscribe = jest.spyOn(AppState, 'addEventListener');
+  mockParams = { id: 'note-1' };
+  await render(createElement(SubjectNoteScreen));
+  await fireEvent.changeText(await screen.findByLabelText('Conteúdo da anotação'), 'Antes de sair do app');
+  const listener = subscribe.mock.calls.find(([event]) => event === 'change')![1];
+  await act(async () => { listener('background'); });
+  expect(saveSubjectNote).toHaveBeenLastCalledWith(mockDb, 'guest', {
+    id: 'note-1', subjectId: 'subject', title: 'Funções', content: 'Antes de sair do app',
+  });
+});
+
+it('waits for the current save before deleting a note', async () => {
+  mockParams = { id: 'note-1' };
+  let resolveSave!: (id: string) => void;
+  jest.mocked(saveSubjectNote).mockImplementationOnce(() => new Promise((resolve) => { resolveSave = resolve; }));
+  await render(createElement(SubjectNoteScreen));
+  await fireEvent.changeText(await screen.findByLabelText('Conteúdo da anotação'), 'Última alteração');
+  await fireEvent.press(screen.getByRole('button', { name: 'Excluir anotação' }));
+  await act(async () => { jest.mocked(Alert.alert).mock.calls.at(-1)![2]![1].onPress?.(); });
+  expect(deleteSubjectNote).not.toHaveBeenCalled();
+  await act(async () => { resolveSave('note-1'); });
+  expect(deleteSubjectNote).toHaveBeenCalledWith(mockDb, 'guest', 'note-1');
+  expect(mockBack).toHaveBeenCalledTimes(1);
+  expect(saveSubjectNote).toHaveBeenCalledTimes(1);
 });

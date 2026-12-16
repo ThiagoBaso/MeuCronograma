@@ -1,0 +1,111 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, Platform } from 'react-native';
+import type { SQLiteDatabase } from 'expo-sqlite';
+import { saveSubjectNote } from '@/data/subjectNotes';
+import type { SubjectNote } from '@/types/domain';
+
+type Draft = { title: string; content: string };
+const sameDraft = (left: Draft, right: Draft) => left.title === right.title && left.content === right.content;
+
+export function useSubjectNoteAutosave({ db, ownerId, subjectId, initialNote, syncNow }: {
+  db: SQLiteDatabase; ownerId: string; subjectId: string; initialNote: SubjectNote | null;
+  syncNow: () => Promise<void>;
+}) {
+  const [draft, setDraft] = useState<Draft>({ title: initialNote?.title ?? '', content: initialNote?.content ?? '' });
+  const [savedDraft, setSavedDraft] = useState(draft);
+  const [noteId, setNoteId] = useState(initialNote?.id);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const latest = useRef(draft);
+  const saved = useRef(draft);
+  const persistedId = useRef(initialNote?.id);
+  const inFlight = useRef<Promise<boolean> | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const mounted = useRef(true);
+
+  const needsSave = useCallback(() => !sameDraft(latest.current, saved.current)
+    && Boolean(persistedId.current || latest.current.title.trim() || latest.current.content.trim()), []);
+  const dirty = !sameDraft(draft, savedDraft) && Boolean(noteId || draft.title.trim() || draft.content.trim());
+
+  const updateDraft = useCallback((patch: Partial<Draft>) => {
+    latest.current = { ...latest.current, ...patch };
+    setDraft(latest.current);
+    setSaveError(null);
+  }, []);
+
+  const flush = useCallback((): Promise<boolean> => {
+    clearTimeout(timer.current);
+    if (inFlight.current) return inFlight.current;
+    if (!needsSave()) return Promise.resolve(true);
+
+    setSaving(true);
+    // One writer drains snapshots in order. Text typed during a write is saved
+    // next, using the ID returned by the first insert rather than creating copies.
+    inFlight.current = Promise.resolve().then(async () => {
+      let wrote = false;
+      try {
+        while (needsSave()) {
+          const snapshot = latest.current;
+          const id = await saveSubjectNote(db, ownerId, {
+            id: persistedId.current, subjectId,
+            title: snapshot.title.trim() || 'Sem título', content: snapshot.content,
+          });
+          persistedId.current = id;
+          saved.current = snapshot;
+          wrote = true;
+          if (mounted.current) {
+            setNoteId(id);
+            setSavedDraft(snapshot);
+            setSaveError(null);
+          }
+        }
+        return true;
+      } catch (failure) {
+        if (mounted.current) setSaveError(failure instanceof Error ? failure.message : 'Tente novamente.');
+        return false;
+      } finally {
+        inFlight.current = null;
+        if (mounted.current) setSaving(false);
+        // The local write is sufficient to leave the editor, even without internet.
+        if (wrote) void syncNow().catch(() => undefined);
+      }
+    });
+    return inFlight.current;
+  }, [db, ownerId, subjectId, needsSave, syncNow]);
+
+  useEffect(() => {
+    if (needsSave()) timer.current = setTimeout(() => { void flush(); }, 700);
+    return () => clearTimeout(timer.current);
+  }, [draft, flush, needsSave]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') void flush();
+    });
+    // Browser refresh/close cannot await SQLite. Warn if a local write is pending,
+    // and start saving when the tab is hidden, without relying on cloud sync.
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return () => subscription.remove();
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (needsSave() || inFlight.current) {
+        void flush();
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    };
+    const visibilityChange = () => { if (document.hidden) void flush(); };
+    window.addEventListener('beforeunload', beforeUnload);
+    document.addEventListener('visibilitychange', visibilityChange);
+    return () => {
+      subscription.remove();
+      window.removeEventListener('beforeunload', beforeUnload);
+      document.removeEventListener('visibilitychange', visibilityChange);
+    };
+  }, [flush, needsSave]);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; clearTimeout(timer.current); };
+  }, []);
+
+  return { draft, updateDraft, noteId, saving, dirty, saveError, flush };
+}

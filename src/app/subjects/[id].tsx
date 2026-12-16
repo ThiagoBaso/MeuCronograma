@@ -71,10 +71,8 @@ export default function SubjectScreen() {
               <FontAwesome name="pencil" size={13} color="#005DB7" /><Text style={styles.link}>Editar</Text>
             </Pressable>
           </View>
-          {subject.kind === 'academic' && subject.teacher && <Text style={styles.teacher}>Prof. {subject.teacher}</Text>}
-
           <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Anotações <Text style={styles.count}>{notes.length}</Text></Text>
+            <Text style={styles.sectionTitle}>Anotações</Text>
             <Pressable accessibilityRole="button" accessibilityLabel="Nova anotação da disciplina" style={styles.action}
               onPress={() => router.push({ pathname: '/notes/[id]', params: { id: 'new', subjectId: subject.id } })}>
               <FontAwesome name="plus" size={12} color="#005DB7" /><Text style={styles.link}>Nova anotação</Text>
@@ -114,13 +112,11 @@ const styles = StyleSheet.create({
   subjectInfo: { flex: 1, gap: 4 },
   subjectName: { fontSize: 24, fontWeight: '700', color: '#191C1E' },
   muted: { color: '#69717D', fontSize: 13, lineHeight: 20 },
-  teacher: { color: '#69717D', fontSize: 14, marginTop: 12 },
   editAction: { flexDirection: 'row', gap: 6, alignItems: 'center', minHeight: 44, paddingHorizontal: 4 },
   action: { flexDirection: 'row', gap: 7, alignItems: 'center', minHeight: 44, alignSelf: 'flex-start' },
   link: { color: '#005DB7', fontSize: 13, fontWeight: '600' },
   sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginTop: 28, marginBottom: 10 },
   sectionTitle: { color: '#191C1E', fontSize: 18, fontWeight: '600', flexShrink: 1 },
-  count: { color: '#858B94', fontSize: 14, fontWeight: '400' },
   search: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#F1F3F6', borderRadius: 10, paddingHorizontal: 12 },
   searchInput: { flex: 1, minHeight: 44, color: '#191C1E', fontSize: 14 },
   empty: { gap: 6, paddingVertical: 32 },

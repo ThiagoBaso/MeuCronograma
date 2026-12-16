@@ -20,7 +20,7 @@ Aplicativo de organização pessoal e acadêmica feito com Expo e React Native. 
 - Conta por e-mail e senha, confirmação por e-mail, recuperação de senha e sincronização automática.
 - Ao entrar numa conta, os dados do visitante são preservados junto aos dados já existentes. A sincronização escolhe a edição com `updated_at` mais recente; a nuvem vence empates.
 
-Importação do portal da instituição, notas sem vínculo com uma disciplina, login Google, web, iOS e pagamentos não fazem parte desta entrega.
+Importação do portal da instituição, notas sem vínculo com uma disciplina, login Google, iOS e pagamentos não fazem parte desta entrega. A web tem uma prévia para desenvolvimento em modo visitante, com as limitações descritas abaixo.
 
 ## Configuração local
 
@@ -31,6 +31,16 @@ Importação do portal da instituição, notas sem vínculo com uma disciplina, 
 5. Inicie com `npm run android` ou `npm start`.
 
 Sem variáveis Supabase, o app continua disponível em modo visitante; login e sincronização ficam desabilitados. Nunca coloque uma chave `service_role` no app. Para envio de e-mails em produção, configure um provedor SMTP próprio no Supabase.
+
+## Prévia no navegador
+
+- Execute `npm run web` e abra a URL local indicada pelo Expo. Se o servidor já estava aberto antes da criação de `metro.config.js`, encerre-o e reinicie; se necessário, use `npm run web -- --clear`.
+- O Metro está configurado para carregar o WebAssembly do SQLite e enviar os cabeçalhos `Cross-Origin-Embedder-Policy: credentialless` e `Cross-Origin-Opener-Policy: same-origin`, exigidos pelo worker do banco. Use `localhost` no desenvolvimento ou HTTPS na hospedagem. Uma hospedagem do export precisa fornecer os mesmos cabeçalhos; eles não ficam embutidos nos arquivos HTML.
+- Foi verificada a abertura no Chrome, o cadastro de uma disciplina, sua persistência após recarregar e a navegação ao caderno, com perfil temporário isolado. O salvamento automático das páginas também foi verificado: manutenção do foco, URL com o ID salvo, recarregamento e preservação da última edição ao voltar e reabrir. `npx expo export --platform web` também foi validado. Isso não cobre todos os fluxos web nem outros navegadores.
+- Os dados pertencem ao armazenamento daquele navegador e daquela origem (incluindo a porta), separados do banco Android. Limpar os dados do site ou usar uma sessão anônima pode removê-los.
+- A prévia ainda precisa de adaptação das confirmações e mensagens com `Alert.alert`, que não tem implementação na web. Ações como arquivar, excluir ou confirmar descarte ainda não têm o mesmo comportamento do Android.
+- O login web também precisa de adaptação: o armazenamento atual da sessão usa SecureStore e os links de confirmação/recuperação usam o esquema do aplicativo. Use esta prévia em modo visitante, sem configurar as variáveis Supabase.
+- Não há service worker/PWA configurado. Salvar dados localmente no navegador não garante abrir ou recarregar o site sem acesso ao servidor; o funcionamento offline completo continua tendo Android como alvo inicial.
 
 ## Desenvolvimento e validação
 
@@ -67,7 +77,11 @@ Sem variáveis Supabase, o app continua disponível em modo visitante; login e s
 
 - Toque em uma disciplina na lista ou em uma aula da Home para abrir seu caderno. O botão **Editar** no topo abre o formulário de nome, tipo, tema, professor, horários e arquivamento/restauração.
 - Use **Nova anotação** para criar uma página com título e conteúdo. A busca da disciplina encontra títulos e trechos do texto, sem diferenciar acentos ou letras maiúsculas.
-- O editor salva texto simples com quebras de linha e espaços preservados. **Salvar anotação** grava e retorna ao caderno; voltar com alterações não salvas pede confirmação de descarte. Uma falha de gravação mantém o rascunho na tela.
+- O caderno da disciplina não exibe professor nem contagem de anotações. No editor, o cabeçalho mostra o nome da disciplina e o documento contém apenas título e texto.
+- O editor salva automaticamente no SQLite após uma pausa de 700 ms na digitação, ao voltar e ao enviar o app para segundo plano, sem botão fixo no rodapé e sem depender de internet. O salvamento é silencioso, sem mensagens de progresso ou sucesso no documento; a sincronização ocorre separadamente.
+- Título e texto continuam editáveis durante a gravação. Alterações feitas enquanto uma gravação está em andamento são salvas em sequência na mesma página, sem criar cópias. Uma falha mantém o rascunho, exibe **Tentar salvar novamente** e impede sair até conseguir salvar.
+- Uma página nova vazia não cria registro. Escrever apenas o conteúdo salva a página como **Sem título**. Após o primeiro salvamento, a URL passa a usar o ID da anotação sem remontar o editor, para permitir recarregar a mesma página no navegador.
+- Quebras de linha e espaços do conteúdo são preservados. Fechar ou recarregar o navegador com uma gravação pendente usa o aviso nativo do navegador. Apenas falhas de gravação exibem um aviso com nova tentativa abaixo do cabeçalho, fora da área de escrita.
 - Anotações de aula pertencem à disciplina, independentemente de atividades e ocorrências. Arquivar a disciplina preserva seu caderno, que continua acessível pela lista de arquivadas.
 - A exclusão de uma página é lógica e sincronizada. Ao sair da conta após sincronizar, as páginas também são retiradas do cache local daquela conta.
 - O antigo protótipo de editor com blocos de exemplo foi substituído pela rota com persistência real. Nenhum conteúdo de demonstração é inserido automaticamente no caderno.
