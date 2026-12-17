@@ -99,8 +99,8 @@ async function moveGuestRecords(db: SQLiteDatabase, guestOwnerId: string, userId
     for (const table of TABLES) {
       await db.runAsync(`UPDATE ${table} SET owner_id=? WHERE owner_id=?`, userId, guestOwnerId);
     }
-    // Local files keep their keys when the visitor becomes an account. Binary
-    // transfer will be added with Storage; never upload a device path as a URL.
+    // File keys remain local when a visitor becomes an account. Storage uses
+    // owner/id paths, independent from device paths and backup locations.
     await db.runAsync('UPDATE local_note_attachments SET owner_id=? WHERE owner_id=?', userId, guestOwnerId);
     await db.runAsync(`INSERT INTO backup_imports(owner_id,backup_id,fingerprint,imported_at)
       SELECT ?,backup_id,fingerprint,imported_at FROM backup_imports WHERE owner_id=?

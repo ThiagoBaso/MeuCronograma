@@ -1,7 +1,7 @@
 # Plano do MeuCronograma
 
-**Atualizado em:** 16/12/2026
-**Status:** editor por blocos, organização, recuperação, anexos locais, backup completo com restauração e paginação da sincronização implementados. Backup exportado e inspecionado no Motorola via ADB; restauração conferida no navegador. O banco Supabase já foi configurado e teve o isolamento entre contas validado. A validação de login e sincronização no aplicativo e o envio de anexos à nuvem permanecem pendentes.
+**Atualizado em:** 17/12/2026
+**Status:** editor por blocos, organização, recuperação, anexos, backup completo e sincronização paginada implementados. O APK Android abre e edita offline. Login, sessão persistente e envio/recuperação de anexos no Supabase real foram conferidos no Motorola via ADB; as políticas de isolamento foram verificadas no Postgres. A transferência completa entre dois clientes reais e a recuperação por e-mail continuam adiadas pelo usuário. O Auth ainda requer resolver a proteção contra senhas vazadas antes do lançamento público.
 
 ## Objetivo
 
@@ -105,7 +105,7 @@ A migração local **10** cria `local_note_attachments`, sem alterar notas, vers
 
 As imagens carregam perto da área visível. O Android abre arquivos no visualizador do sistema; a web baixa a cópia local. Remover um bloco preserva seu arquivo e registra uma versão imediatamente para permitir restauração. Lixeira e prévias do histórico mantêm o acesso aos anexos. Não há limpeza automática nem exclusão definitiva de arquivos nesta entrega.
 
-Os anexos são isolados por proprietário e acompanham a transferência de visitante para conta. O envio dos bytes e metadados ao Supabase Storage será implementado depois, junto com a política de acesso e a recuperação em outro aparelho. O JSON da página pode sincronizar referências, mas não transfere os arquivos; outro cliente sem a cópia mostra indisponibilidade. O status de sincronização informa essa diferença. A saída da conta e a limpeza de seu cache ficam protegidas enquanto houver anexos sem backup externo confirmado; não devem apagar a única cópia. Tabelas, fórmulas, etiquetas e modelos continuam pendentes.
+Os anexos são isolados por proprietário e acompanham a transferência de visitante para conta. Na entrega inicial, os bytes eram somente locais e exigiam backup externo antes de limpar o cache. A sincronização privada de metadados e arquivos foi acrescentada na etapa de 17/12 descrita abaixo: o envio confirmado também protege a saída da conta. Tabelas, fórmulas, etiquetas e modelos continuam pendentes.
 
 Foram necessários o seletor nativo `expo-document-picker` e uma dependência direta de `expo-file-system`. A verificação no Motorola revelou que o cache compartilhado do seletor no Expo Go fica fora do diretório da experiência. A importação Android passou a ler a URI concedida pelo seletor e copiar diretamente para o diretório do app. Isso foi conferido com imagem PNG e PDF no aparelho.
 
@@ -148,6 +148,35 @@ A verificação passou em TypeScript, **115 testes** e exportação dos bundles 
 
 ## Próximos passos
 
+### Pendências obrigatórias antes do lançamento público
+
+Registro solicitado pelo usuário em 17/12. Revisar esta lista antes de liberar o app ao público; os itens abaixo continuam abertos.
+
+- [ ] Resolver a proteção contra senhas vazadas no Auth, considerando a exigência de plano Pro ou superior já registrada abaixo, sem contratar ou alterar plano automaticamente.
+- [ ] Definir e aplicar no servidor as cotas de armazenamento por conta e os limites comerciais. Definir retenção e limpeza definitiva preservando os arquivos necessários ao histórico e à lixeira, com monitoramento de custos.
+- [ ] Retomar e concluir os testes de transferência completa entre dois clientes reais e de recuperação de senha por e-mail, adiados pelo usuário.
+- [ ] Configurar e validar o envio de e-mails de produção com SMTP próprio.
+
+### Próxima etapa sugerida: tabelas nas anotações
+
+Proposta para continuar a evolução do caderno, ainda sem autorização de implementação: permitir organizar resumos e comparações em tabelas simples dentro da página. Incluir inserção pelo menu de blocos, edição de células, adição/remoção de linhas e colunas e navegação adequada à largura do celular, preservando a estrutura visual atual. O conteúdo deve funcionar offline, acompanhar sincronização, histórico e backup e ser testado no Android antes da entrega. Tabelas simples pertencem à etapa de materiais do caderno; coleções com propriedades e visões continuam para uma fase posterior. Modelos e etiquetas permanecem como próximas melhorias de organização.
+
+### Anexos privados na nuvem — 17/12
+
+Etapa autorizada: permitir recuperar imagens e arquivos da conta sem deixar o uso local dependente de internet. A migração SQLite **13** preserva os anexos anteriores e acrescenta SHA-256, confirmação de envio e disponibilidade local. As pendências permanecem no banco para nova tentativa. A sincronização envia primeiro páginas e versões, reserva os metadados e envia os bytes; somente confirma o envio depois de baixar e validar o arquivo remoto. Uma confirmação perdida permite repetir sem sobrescrever o objeto. A retomada é por arquivo completo, sem envio parcial por bytes.
+
+A migration **`202612170003_note_attachment_storage.sql`** foi aplicada no projeto real. O bucket **`note-attachments`** é privado, limitado a 25 MB por objeto e ao tipo de armazenamento `application/octet-stream`; o tipo original fica nos metadados para exibição local. As políticas exigem usuário autenticado, metadados próprios e caminho exato `user_id/attachment_id`. Os vínculos com a página são validados por proprietário no servidor. Metadados são imutáveis e os objetos não podem ser sobrescritos ou excluídos pelo cliente, preservando histórico e lixeira. Não há URLs públicas no documento nem chaves de servidor no app.
+
+O recebimento percorre metadados em páginas de até 100 e mantém cópias internas para abrir depois sem rede. Cache ausente ou truncado é recuperado na sincronização; a abertura de um anexo ausente também tenta sincronizar. Tamanho e SHA-256 são conferidos em cada transferência. Arquivos já presentes são conferidos por disponibilidade e tamanho durante as sincronizações seguintes, sem reler todo o acervo. O visitante continua local e seus anexos só são enviados ao entrar numa conta. A saída tenta sincronizar antes da limpeza e preserva anexos sem envio ou backup externo confirmado.
+
+Verificação: **TypeScript e 124 testes em 13 suítes**, incluindo SQLite real em dois clientes simulados, falha após upload, repetição sem sobrescrita, corrupção, reparo de cache, migração interrompida e cancelamento por mudança de conta. No Postgres real, duas identidades temporárias verificaram isolamento de metadados e objetos, recusa de caminhos não reservados e imutabilidade; os dados da transação foram revertidos. No **MeuCronograma Teste**, no Motorola via ADB, uma imagem e um PDF foram enviados ao Storage real. As cópias locais de teste foram preservadas com outro nome para forçar o download; os arquivos recuperados tiveram SHA-256 idêntico. Esse teste identificou e corrigiu o comportamento de `File.move` do Expo, que altera a URI da instância e exigia ajustar a limpeza temporária. A disciplina **Teste nuvem** foi criada manualmente para a conferência. O APK independente foi recompilado com a implementação.
+
+O Security Advisor não reportou avisos de banco/Storage nessa conferência, mas reportou **proteção contra senhas vazadas desativada no Auth**. A [documentação do Supabase](https://supabase.com/docs/guides/auth/password-security#password-strength-and-leaked-password-protection) informa que o recurso exige plano Pro ou superior. Resolver antes do lançamento público; nenhum plano pago foi contratado ou alterado nesta etapa. Cotas totais por conta, limites comerciais, retenção/limpeza definitiva e monitoramento de custos também precisam ser definidos antes de oferecer anexos em produção. Não há coleta automática de arquivos antigos nesta entrega.
+
+O bundle web também foi exportado em `dist/cloud-web`. O APK independente foi instalado como atualização no Motorola, e a nota offline anterior abriu com título, texto, imagem e PDF preservados após a migração. A conectividade do aparelho foi restaurada. As fontes e duplicatas temporárias criadas para o teste de nuvem foram removidas somente depois da conferência dos arquivos recuperados.
+
+Continuam adiados os testes completos entre dois clientes reais e de recuperação por e-mail. O ensaio automatizado com dois bancos e o teste de recuperação de cache no mesmo celular não encerram esses itens.
+
 ### APK Android independente entregue
 
 Em 17/12, foi gerado o APK release ARM64 **MeuCronograma**, com identificador `com.meucronograma.app`, assinatura local própria e JavaScript, HTML, fontes e estilos do editor incluídos. O comando `npm run android:apk` gera o APK e o SHA-256 em `dist/android`. A chave e suas credenciais ficam em `.android-signing/`, fora do Git e com acesso restrito ao usuário no Windows. Guardar uma cópia privada para assinar atualizações. A configuração de publicação na Play Store será tratada antes do lançamento.
@@ -163,7 +192,7 @@ O comando definitivo também gerou um segundo APK com o mesmo certificado. A ins
 Em 17/12, após o cadastro e a confirmação pelo usuário, o Supabase registrou uma conta com e-mail confirmado e sessão ativa. No Motorola, o app mostrou a conta conectada e **Tudo sincronizado**. A sincronização manual terminou sem erro e a sessão permaneceu ativa após encerrar e reabrir o processo. Nesse teste, disciplinas, atividades e páginas na nuvem ainda estavam vazias. A transferência de registros entre dois clientes e a recuperação com e-mail real continuam pendentes.
 
 1. A abertura offline com APK instalado e os fluxos de edição/anexos foram conferidos conforme a entrega acima. Retomar os testes entre dois clientes e de recuperação de senha quando o usuário decidir.
-2. As migrations até `202612170002_restrict_auto_rls_trigger.sql` foram aplicadas no projeto MeuCronograma em São Paulo. O `.env` local usa URL HTTPS e chave publicável. Testes no Postgres com duas identidades temporárias verificaram leitura e escrita próprias, isolamento, integridade dos vínculos e imutabilidade das versões. Os testes foram revertidos ao final. A API recusou leitura sem login nas oito tabelas. Após o cadastro das URLs no painel, o Auth real aceitou ambos os destinos do app e recusou um destino externo fora da lista. No Motorola com Expo Go, o Supabase recusou credenciais fictícias e um pedido de recuperação com endereço inválido. Também foi compilado e instalado o **MeuCronograma Teste** (`com.meucronograma.authcheck`), separado do armazenamento do Expo Go e conectado ao Metro por USB na porta 8091. Num lançamento a frio, o Android entregou `meucronograma://auth/callback` ao app instalado e a tela de retorno rejeitou um código inválido. O cadastro e a confirmação reais foram concluídos pelo usuário e conferidos no Supabase e no aparelho, conforme registrado acima. Ainda faltam recuperação com e-mail real, transferência de registros entre dois clientes atualizados e envio de e-mails de produção.
+2. As migrations até `202612170003_note_attachment_storage.sql` foram aplicadas no projeto MeuCronograma em São Paulo. O `.env` local usa URL HTTPS e chave publicável. Testes no Postgres com duas identidades temporárias verificaram leitura e escrita próprias, isolamento, integridade dos vínculos e imutabilidade das versões. Os testes foram revertidos ao final. A API recusou leitura sem login nas oito tabelas. Após o cadastro das URLs no painel, o Auth real aceitou ambos os destinos do app e recusou um destino externo fora da lista. No Motorola com Expo Go, o Supabase recusou credenciais fictícias e um pedido de recuperação com endereço inválido. Também foi compilado e instalado o **MeuCronograma Teste** (`com.meucronograma.authcheck`), separado do armazenamento do Expo Go e conectado ao Metro por USB na porta 8091. Num lançamento a frio, o Android entregou `meucronograma://auth/callback` ao app instalado e a tela de retorno rejeitou um código inválido. O cadastro e a confirmação reais foram concluídos pelo usuário e conferidos no Supabase e no aparelho, conforme registrado acima. Ainda faltam recuperação com e-mail real, transferência de registros entre dois clientes atualizados e envio de e-mails de produção.
 3. Avaliar a Home com dados e apresentar para confirmação qualquer proposta de mudança maior de layout.
 4. Depois de estabilizar o núcleo, preparar relatórios e requisitos de produção, privacidade e monetização.
 

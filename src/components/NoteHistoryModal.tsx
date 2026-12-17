@@ -22,7 +22,7 @@ export function NoteHistoryModal({ ownerId, noteId, onClose, onRestore }: {
 }) {
   const db = useSQLiteContext();
   const { syncNow } = useAuth();
-  const { onResolveAttachment, onOpenAttachment } = useNoteAttachments(db, ownerId);
+  const { onResolveAttachment, onOpenAttachment } = useNoteAttachments(db, ownerId, undefined, syncNow);
   const [versions, setVersions] = useState<NoteVersion[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [preview, setPreview] = useState<NoteVersionDocument | null>(null);

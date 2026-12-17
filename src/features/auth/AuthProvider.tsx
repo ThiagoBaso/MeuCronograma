@@ -5,7 +5,9 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useSQLiteContext } from 'expo-sqlite';
 import { getGuestOwnerId } from '@/data/database';
 import { clearOwnerData } from '@/data/repositories';
-import { assertNoUnsyncedAttachments, hasLocalNoteAttachments, ownerAttachmentKeys } from '@/data/noteAttachments';
+import { assertNoUnsyncedAttachments, ownerAttachmentKeys } from '@/data/noteAttachments';
+import { attachmentTransferStatus } from '@/data/attachmentTransfers';
+import { synchronizeAttachmentFiles } from '@/features/attachmentCloudSync';
 import { removeImportedAttachment } from '@/features/noteAttachmentFiles';
 import { getPendingCount, synchronizeAccount } from '@/data/sync';
 import { getAuthRedirectUrl, isSupabaseConfigured, supabase } from '@/data/supabase';
@@ -40,6 +42,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const syncInProgress = useRef(false);
+  const accountRef = useRef<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -50,7 +53,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       if (supabase) {
         const { data } = await supabase.auth.getSession();
-        if (active) setSession(data.session);
+        if (active) { accountRef.current = data.session?.user.id ?? null; setSession(data.session); }
       }
       if (active) setIsReady(true);
     };
@@ -64,6 +67,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
 
     const authSubscription = supabase?.auth.onAuthStateChange((_event, nextSession) => {
+      accountRef.current = nextSession?.user.id ?? null;
       setSession(nextSession);
     }).data.subscription;
 
@@ -91,11 +95,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setSyncMessage(null);
       for (let pass = 0; pass < 3; pass += 1) {
         await synchronizeAccount(db, userId, guestOwnerId);
+        await synchronizeAttachmentFiles(db, userId, supabase, undefined, () => {
+          if (accountRef.current !== userId) throw new Error('A conta mudou durante a sincronização.');
+        });
         if (await getPendingCount(db, userId) === 0) break;
       }
+      const files = await attachmentTransferStatus(db, userId);
+      if (files.pending > 0) throw new Error('Há anexos aguardando transferência. Tente sincronizar novamente.');
       setSyncStatus('synced');
-      setSyncMessage(await hasLocalNoteAttachments(db, userId)
-        ? 'Anotações sincronizadas. Os arquivos anexados continuam apenas neste aparelho.' : 'Tudo sincronizado.');
+      setSyncMessage(files.total > 0 ? 'Anotações e anexos sincronizados. Cópias disponíveis neste aparelho.' : 'Tudo sincronizado.');
       finishedWithoutError = true;
     } catch (error) {
       setSyncStatus('error');
@@ -166,8 +174,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     if (!userId || !supabase) return;
-    await assertNoUnsyncedAttachments(db, userId);
     await syncNow();
+    await assertNoUnsyncedAttachments(db, userId);
     const pending = await getPendingCount(db, userId);
     if (pending > 0) throw new Error('Conecte-se e sincronize as alterações antes de sair da conta.');
     const fileKeys = await ownerAttachmentKeys(db, userId);

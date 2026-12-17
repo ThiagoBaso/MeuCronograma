@@ -102,7 +102,7 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
   const { draft, updateDraft, noteId, saving, dirty, saveError, flush, getNoteId, ensureNoteId, acceptSavedDraft } = useSubjectNoteAutosave({
     db, ownerId, subjectId: subject.id, parentNoteId: initialNote ? undefined : parentId, initialNote, initialDocument, syncNow,
   });
-  const { importing, onPickAttachment, onResolveAttachment, onOpenAttachment } = useNoteAttachments(db, ownerId, ensureNoteId);
+  const { importing, onPickAttachment, onResolveAttachment, onOpenAttachment } = useNoteAttachments(db, ownerId, ensureNoteId, syncNow);
   const updateDocument = useCallback(async (document: NoteDocument) => {
     if (editorGeneration !== editorGenerationRef.current) return;
     updateDraft({ document });

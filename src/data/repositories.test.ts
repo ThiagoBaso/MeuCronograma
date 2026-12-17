@@ -98,7 +98,29 @@ it('rolls back the backup confirmation migration and can apply it again without 
   expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 11 });
   await migrateDatabase(db); await migrateDatabase(db);
   expect(sqlite.prepare('SELECT * FROM backup_imports').all()).toHaveLength(1);
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 13 });
+});
+
+it('retries an interrupted attachment transfer migration without losing notes, files or queued edits', async () => {
+  const transaction = db.withTransactionAsync.bind(db);
+  const migration = jest.spyOn(db, 'withTransactionAsync');
+  for (let version = 2; version <= 12; version++) migration.mockImplementationOnce(transaction);
+  migration.mockImplementationOnce(async () => transaction(async () => {
+    await db.execAsync('ALTER TABLE local_note_attachments ADD COLUMN sha256 TEXT');
+    throw new Error('interrupted v13');
+  }));
+  await expect(migrateDatabase(db)).rejects.toThrow('interrupted v13');
   expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 12 });
+  expect(sqlite.prepare('PRAGMA table_info(local_note_attachments)').all().some((column) => column.name === 'sha256')).toBe(false);
+  const subjectId = await saveSubject(db, ownerId, { name: 'Preservada', colorId: 'blue' });
+  const noteId = await saveSubjectNote(db, ownerId, { subjectId, title: 'Nota', content: 'Texto existente' });
+  await registerNoteAttachment(db, ownerId, { id: 'old-file', noteId, name: 'a.pdf', mimeType: 'application/pdf', size: 4, storageKey: 'old-file.pdf' });
+  const queue = sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all();
+  migration.mockRestore();
+  await migrateDatabase(db);
+  expect(sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all()).toEqual(queue);
+  expect(sqlite.prepare('SELECT uploaded_at,local_available FROM local_note_attachments').get()).toEqual({ uploaded_at: null, local_available: 1 });
+  expect((await getNoteAttachment(db, ownerId, 'old-file')).noteId).toBe(noteId);
 });
 
 it('exports a complete owner snapshot and restores isolated copies with attachments, links, trash, versions and recurrence intact', async () => {
@@ -568,7 +590,7 @@ it('upgrades v1 without losing tasks, completed/deleted state, schedules or pend
   ]);
   expect(sqlite.prepare('SELECT * FROM sync_queue').all()).toHaveLength(1);
   expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 12 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 13 });
 });
 
 it('creates, edits and completes tasks without a discipline or date; sorts undated tasks last', async () => {
@@ -601,7 +623,7 @@ it('rolls back an interrupted upgrade so the existing database can be upgraded a
   expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 1 });
   expect(sqlite.prepare('PRAGMA table_info(subjects)').all().some((column) => column.name === 'kind')).toBe(false);
   await migrateDatabase(db);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 12 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 13 });
 });
 
 it('archives/restores without touching activities, schedules or their historical links', async () => {
@@ -1103,7 +1125,7 @@ it('upgrades v3 with all existing tasks and sync entries preserved, without crea
   expect(sqlite.prepare('SELECT * FROM tasks').all()).toEqual(tasksBefore);
   expect(sqlite.prepare('SELECT * FROM sync_queue').all()).toEqual(queueBefore);
   expect(sqlite.prepare('SELECT * FROM task_notes').all()).toEqual([]);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 12 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 13 });
 });
 
 it('stores titled class notes independently for each discipline and preserves text formatting on edit', async () => {
@@ -1436,5 +1458,5 @@ it('migrates v4 to v5 without losing activities, progress notes or pending sync 
   expect(sqlite.prepare('SELECT * FROM task_notes').all()).toEqual(notes);
   expect(sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all()).toEqual(queue);
   expect(await listSubjectNotes(db, ownerId, subjectId)).toEqual([]);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 12 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 13 });
 });

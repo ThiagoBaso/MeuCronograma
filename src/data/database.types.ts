@@ -48,6 +48,10 @@ export interface Database {
         note_id: string; title: string; content: string; document_json: string | null;
         note_updated_at: string; kind: import('./noteVersions').NoteVersionKind; created_at: string;
       }>;
+      note_attachments: Table<{
+        id: string; user_id: string; note_id: string; name: string; mime_type: string;
+        byte_size: number; sha256: string; created_at: string;
+      }>;
     };
     Views: Record<string, never>;
     Functions: Record<string, never>;

@@ -334,6 +334,17 @@ export async function migrateDatabase(db: SQLiteDatabase): Promise<void> {
       `);
     });
   }
+  if (currentVersion < 13) {
+    await db.withTransactionAsync(async () => {
+      await db.execAsync(`
+        ALTER TABLE local_note_attachments ADD COLUMN sha256 TEXT;
+        ALTER TABLE local_note_attachments ADD COLUMN uploaded_at TEXT;
+        ALTER TABLE local_note_attachments ADD COLUMN local_available INTEGER NOT NULL DEFAULT 1 CHECK (local_available IN (0,1));
+        CREATE INDEX idx_attachment_transfer ON local_note_attachments(owner_id,local_available,uploaded_at,id);
+        PRAGMA user_version = 13;
+      `);
+    });
+  }
 }
 
 export async function getGuestOwnerId(db: SQLiteDatabase): Promise<string> {

@@ -36,7 +36,7 @@ export async function hasLocalNoteAttachments(db: SQLiteDatabase, ownerId: strin
 }
 
 export async function assertNoUnsyncedAttachments(db: SQLiteDatabase, ownerId: string): Promise<void> {
-  if (await db.getFirstAsync<{ id: string }>('SELECT id FROM local_note_attachments WHERE owner_id=? AND backed_up_at IS NULL LIMIT 1', ownerId)) {
+  if (await db.getFirstAsync<{ id: string }>('SELECT id FROM local_note_attachments WHERE owner_id=? AND local_available=1 AND uploaded_at IS NULL AND backed_up_at IS NULL LIMIT 1', ownerId)) {
     throw new Error('Há anexos salvos apenas neste aparelho e sem backup confirmado. Crie e salve um backup completo em Configurações antes de sair da conta.');
   }
 }
