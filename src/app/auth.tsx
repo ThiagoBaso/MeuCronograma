@@ -28,6 +28,10 @@ export default function AuthScreen() {
         await signIn(email, password);
         router.replace('/(tabs)/config');
       } else if (mode === 'signUp') {
+        if (password.length < 8) {
+          Alert.alert('Senha curta', 'Use pelo menos 8 caracteres.');
+          return;
+        }
         const needsConfirmation = await signUp(email, password);
         if (needsConfirmation) {
           Alert.alert('Confirme seu e-mail', 'Abra o link enviado para seu e-mail. Seus dados de visitante continuarão neste aparelho.');
@@ -69,7 +73,7 @@ export default function AuthScreen() {
       <View style={styles.form}>
         {mode !== 'reset' ? <FormField label="E-mail" value={email} onChangeText={setEmail} placeholder="voce@email.com" keyboardType="email-address" autoCapitalize="none" autoComplete="email" /> : null}
         {mode === 'signUp' || mode === 'signIn' || params.mode === 'reset' ? <FormField label={mode === 'reset' ? 'Nova senha' : 'Senha'} value={password} onChangeText={setPassword} placeholder="Pelo menos 8 caracteres" secureTextEntry autoCapitalize="none" /> : null}
-        <PrimaryButton label={mode === 'signIn' ? 'Entrar' : mode === 'signUp' ? 'Criar conta' : 'Salvar nova senha'} onPress={() => void submit()} loading={busy} disabled={!isConfigured || !email.trim()} />
+        <PrimaryButton label={mode === 'signIn' ? 'Entrar' : mode === 'signUp' ? 'Criar conta' : 'Salvar nova senha'} onPress={() => void submit()} loading={busy} disabled={!isConfigured || (mode === 'reset' ? !password : !email.trim())} />
         {mode === 'signIn' ? (
           <>
             <Pressable onPress={() => void sendReset()} style={styles.textButton}><Text style={styles.link}>Esqueci minha senha</Text></Pressable>

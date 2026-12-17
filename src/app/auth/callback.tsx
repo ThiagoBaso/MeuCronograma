@@ -17,12 +17,14 @@ export default function AuthCallbackScreen() {
         setMessage(error_description);
         return;
       }
-      if (code && supabase) {
-        const { error } = await supabase.auth.exchangeCodeForSession(code);
-        if (error) {
-          if (active) setMessage(error.message);
-          return;
-        }
+      if (typeof code !== 'string' || !code || !supabase) {
+        setMessage('Não foi possível validar este link. Abra o link mais recente no aparelho em que você o solicitou.');
+        return;
+      }
+      const { error } = await supabase.auth.exchangeCodeForSession(code);
+      if (error) {
+        if (active) setMessage('Não foi possível validar este link. Abra o link mais recente no aparelho em que você o solicitou.');
+        return;
       }
       if (active) router.replace(type === 'recovery' ? '/auth?mode=reset' : '/(tabs)/config');
     }

@@ -25,9 +25,9 @@ Importação do portal da instituição, notas sem vínculo com uma disciplina, 
 ## Configuração local
 
 1. Use Node.js 24 ou superior e instale as dependências com `npm install`.
-2. Crie um projeto Supabase e aplique os arquivos em `supabase/migrations` em ordem de nome pelo SQL Editor. Em um projeto existente, aplique somente as migrations ainda não executadas. Esta versão requer as migrations até `202612160003_note_recovery.sql`, incluindo as anteriores de documentos em blocos, subpáginas e favoritos. Atualize os clientes em conjunto com as migrations, pois versões antigas não reconhecem as novas colunas no retorno da API.
+2. Em um projeto novo, aplique os arquivos em `supabase/migrations` em ordem de nome. Mantenha a API de Dados e o RLS habilitados, com a concessão automática de acesso a novas tabelas desativada. Aplique somente as migrations pendentes, até `202612170002_restrict_auto_rls_trigger.sql`. As permissões de sincronização cobrem leitura, inserção e atualização para contas autenticadas, sujeitas a RLS. As funções dos gatilhos não precisam de acesso pela API. O projeto MeuCronograma recebeu as migrations via MCP, que registra versões pelo horário da execução. Compare os nomes ao consultar o histórico remoto e reconcilie as versões antes de trocar para `supabase db push`.
 3. Copie `.env.example` para `.env` e configure `EXPO_PUBLIC_SUPABASE_URL` e `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
-4. No Supabase Auth, habilite cadastro por e-mail, confirmação de e-mail e recuperação de senha. Adicione `meucronograma://auth/callback` à lista de URLs de redirecionamento.
+4. No Supabase Auth, mantenha a confirmação de e-mail ativa. Em **Authentication → URL Configuration → Redirect URLs**, adicione `meucronograma://auth/callback` e `meucronograma://auth/callback?type=recovery`. Teste confirmação e recuperação num build Android do app, em que o esquema `meucronograma` está registrado.
 5. Inicie com `npm run android` ou `npm start`.
 
 Sem variáveis Supabase, o app continua disponível em modo visitante; login e sincronização ficam desabilitados. Nunca coloque uma chave `service_role` no app. Para envio de e-mails em produção, configure um provedor SMTP próprio no Supabase.
@@ -39,7 +39,7 @@ Sem variáveis Supabase, o app continua disponível em modo visitante; login e s
 - Foi verificada a abertura no Chrome, o cadastro de uma disciplina, sua persistência após recarregar e a navegação ao caderno, com perfil temporário isolado. O salvamento automático das páginas também foi verificado: manutenção do foco, URL com o ID salvo, recarregamento e preservação da última edição ao voltar e reabrir. `npx expo export --platform web` também foi validado. Isso não cobre todos os fluxos web nem outros navegadores.
 - Os dados pertencem ao armazenamento daquele navegador e daquela origem (incluindo a porta), separados do banco Android. Limpar os dados do site ou usar uma sessão anônima pode removê-los.
 - A prévia ainda precisa de adaptação das confirmações e mensagens com `Alert.alert`, que não tem implementação na web. Ações como arquivar, excluir ou confirmar descarte ainda não têm o mesmo comportamento do Android.
-- O login web também precisa de adaptação: o armazenamento atual da sessão usa SecureStore e os links de confirmação/recuperação usam o esquema do aplicativo. Use esta prévia em modo visitante, sem configurar as variáveis Supabase.
+- A prévia web fica em modo visitante mesmo com as variáveis Supabase configuradas. O login web ainda precisa de armazenamento de sessão e URLs de autenticação próprios.
 - Não há service worker/PWA configurado. Salvar dados localmente no navegador não garante abrir ou recarregar o site sem acesso ao servidor; o funcionamento offline completo continua tendo Android como alvo inicial.
 
 ## Desenvolvimento e validação
@@ -126,4 +126,4 @@ Sem variáveis Supabase, o app continua disponível em modo visitante; login e s
 
 A fila local é lida em lotes de 100, mantendo a ordem entre tabelas e a proteção de alterações feitas durante o envio. As consultas remotas usam páginas de até 100 registros, ordenadas por ID e continuadas pelo último ID recebido. Continuam até uma página vazia, para respeitar também servidores com limite menor. Não usam `OFFSET` nem carregam a tabela inteira na memória de uma vez. Incluem versões e exclusões lógicas.
 
-Cada sincronização ainda percorre todas as páginas; não há marcador incremental persistente. Falhas entre páginas permitem repetir a operação sem duplicar dados. Os testes usam SQLite real e transporte remoto simulado, incluindo mais de 1.000 registros, limite remoto menor, interrupção e edição durante envio. Auth, PostgreSQL e RLS ainda precisam ser validados em um projeto Supabase real.
+Cada sincronização ainda percorre todas as páginas; não há marcador incremental persistente. Falhas entre páginas permitem repetir a operação sem duplicar dados. Os testes usam SQLite real e transporte remoto simulado, incluindo mais de 1.000 registros, limite remoto menor, interrupção e edição durante envio. No Supabase real, foram verificados a recusa de acesso sem login pela API, o isolamento entre duas identidades e as regras de atualização no Postgres. Cadastro, recuperação por e-mail e sincronização entre dois clientes ainda precisam ser validados de ponta a ponta.

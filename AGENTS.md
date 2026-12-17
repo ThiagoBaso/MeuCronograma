@@ -15,6 +15,7 @@
 - Mantenha o fluxo de sincronização compatível com a fila local e com o modo visitante.
 - Alterações no schema local precisam de uma nova migração versionada. Alterações do schema Supabase precisam de um novo arquivo de migration; não reescreva uma migration que possa já ter sido aplicada.
 - Nunca coloque segredos de servidor ou a chave `service_role` no aplicativo.
+- Trate segurança e privacidade como requisitos de produção. Conceda apenas os acessos necessários, valide autorização por proprietário no servidor e teste o isolamento entre contas quando mudar permissões ou políticas.
 - Reaproveite componentes compartilhados e tokens/paleta já existentes antes de criar variações locais.
 - Evite adicionar dependências sem necessidade clara.
 

@@ -1,7 +1,7 @@
 # Plano do MeuCronograma
 
 **Atualizado em:** 16/12/2026
-**Status:** editor por blocos, organização, recuperação, anexos locais, backup completo com restauração e paginação da sincronização implementados. Backup exportado e inspecionado no Motorola via ADB; restauração conferida no navegador. A integração com o Supabase real e o envio dos arquivos à nuvem permanecem pendentes.
+**Status:** editor por blocos, organização, recuperação, anexos locais, backup completo com restauração e paginação da sincronização implementados. Backup exportado e inspecionado no Motorola via ADB; restauração conferida no navegador. O banco Supabase já foi configurado e teve o isolamento entre contas validado. A validação de login e sincronização no aplicativo e o envio de anexos à nuvem permanecem pendentes.
 
 ## Objetivo
 
@@ -149,7 +149,7 @@ A verificação passou em TypeScript, **115 testes** e exportação dos bundles 
 ## Próximos passos
 
 1. A validação das alterações recentes do caderno no celular foi confirmada pelo usuário. Manter pendente a abertura offline com aplicativo instalado, se a conferência anterior tiver sido feita apenas no Expo Go, além dos fluxos antigos que não tenham sido incluídos nessa validação.
-2. Aplicar as migrations pendentes até `202612160003_note_recovery.sql` em um projeto Supabase configurado e validar a sincronização entre dois clientes atualizados, incluindo lixeira e histórico de versões.
+2. As migrations até `202612170002_restrict_auto_rls_trigger.sql` foram aplicadas no projeto MeuCronograma em São Paulo. O `.env` local usa URL HTTPS e chave publicável. Testes no Postgres com duas identidades temporárias verificaram leitura e escrita próprias, isolamento, integridade dos vínculos e imutabilidade das versões. Os testes foram revertidos ao final. A API recusou leitura sem login nas oito tabelas. Após o cadastro das URLs no painel, o Auth real aceitou ambos os destinos do app e recusou um destino externo fora da lista. O teste de redirecionamento usou um código inválido, sem gerar contas ou e-mails. Ainda faltam confirmação e recuperação por e-mail num build Android, sincronização entre dois clientes atualizados e envio de e-mails de produção.
 3. Avaliar a Home com dados e apresentar para confirmação qualquer proposta de mudança maior de layout.
 4. Depois de estabilizar o núcleo, preparar relatórios e requisitos de produção, privacidade e monetização.
 
