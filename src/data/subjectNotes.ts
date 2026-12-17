@@ -1,7 +1,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { randomUUID } from 'expo-crypto';
 import type { SubjectNote } from '@/types/domain';
-import { linkedNoteIds, noteDocumentText, readNoteDocument, type NoteDocument } from '@/types/noteDocument';
+import { linkedNoteIds, noteAttachmentIds, noteDocumentText, readNoteDocument, type NoteDocument } from '@/types/noteDocument';
 import { queueSync } from './database';
 import { localTransaction } from './localTransaction';
 import { nextUpdatedAt } from './time';
@@ -85,7 +85,12 @@ export async function saveSubjectNote(
     const id = old?.id ?? randomUUID();
     const updatedAt = nextUpdatedAt(old?.updated_at);
     const version = (old?.sync_version ?? 0) + 1;
-    if (old) await recordNoteVersion(db, ownerId, old, 'automatic');
+    if (old) {
+      const previousIds = old.document_json ? noteAttachmentIds(readNoteDocument(old.document_json)) : new Set<string>();
+      const nextIds = input.document ? noteAttachmentIds(input.document) : previousIds;
+      const removesAttachment = [...previousIds].some((attachmentId) => !nextIds.has(attachmentId));
+      await recordNoteVersion(db, ownerId, old, 'automatic', removesAttachment);
+    }
     await db.runAsync(
       `INSERT INTO subject_notes (id, owner_id, subject_id, title, content, document_json, created_at, updated_at, sync_version, parent_note_id)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)

@@ -112,6 +112,12 @@ export function useSubjectNoteAutosave({ db, ownerId, subjectId, parentNoteId, i
   }, []);
 
   const getNoteId = useCallback(() => persistedId.current, []);
+  const ensureNoteId = useCallback(async () => {
+    if (!persistedId.current && !latest.current.title.trim() && !noteHasContent(latest.current.document)) {
+      updateDraft({ title: 'Sem título' });
+    }
+    return await flush() ? persistedId.current : undefined;
+  }, [flush, updateDraft]);
   // A history restore already committed this content. Adopt it without another
   // autosave; the history is opened only after flushing and freezes the editor.
   const acceptSavedDraft = useCallback((snapshot: Draft) => {
@@ -122,5 +128,5 @@ export function useSubjectNoteAutosave({ db, ownerId, subjectId, parentNoteId, i
     setSavedDraft(snapshot);
     setSaveError(null);
   }, []);
-  return { draft, updateDraft, noteId, saving, dirty, saveError, flush, getNoteId, acceptSavedDraft };
+  return { draft, updateDraft, noteId, saving, dirty, saveError, flush, getNoteId, ensureNoteId, acceptSavedDraft };
 }

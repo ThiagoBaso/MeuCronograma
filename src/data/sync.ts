@@ -6,9 +6,9 @@ import type { Database } from './database.types';
 import { localTransaction } from './localTransaction';
 import { refreshRecurringTasks } from './recurringTasks';
 import { recordNoteVersion, type NoteSnapshot } from './noteVersions';
+import { SYNC_TABLES as TABLES, SYNC_PAGE_SIZE } from './syncTables';
 
 type Table = keyof Database['public']['Tables'];
-const TABLES: Table[] = ['subjects', 'subject_pauses', 'schedule_slots', 'task_series', 'tasks', 'task_notes', 'subject_notes', 'subject_note_versions'];
 
 interface QueueRow {
   entity_type: Table;
@@ -94,76 +94,105 @@ async function applyRemoteRow(
 }
 
 async function moveGuestRecords(db: SQLiteDatabase, guestOwnerId: string, userId: string): Promise<void> {
+  if (guestOwnerId === userId) return;
   await localTransaction(db, async () => {
     for (const table of TABLES) {
       await db.runAsync(`UPDATE ${table} SET owner_id=? WHERE owner_id=?`, userId, guestOwnerId);
     }
+    // Local files keep their keys when the visitor becomes an account. Binary
+    // transfer will be added with Storage; never upload a device path as a URL.
+    await db.runAsync('UPDATE local_note_attachments SET owner_id=? WHERE owner_id=?', userId, guestOwnerId);
+    await db.runAsync(`INSERT INTO backup_imports(owner_id,backup_id,fingerprint,imported_at)
+      SELECT ?,backup_id,fingerprint,imported_at FROM backup_imports WHERE owner_id=?
+      ON CONFLICT(owner_id,backup_id) DO NOTHING`, userId, guestOwnerId);
+    await db.runAsync('DELETE FROM backup_imports WHERE owner_id=?', guestOwnerId);
     await db.runAsync('UPDATE sync_queue SET owner_id=? WHERE owner_id=?', userId, guestOwnerId);
   });
 }
 
-async function pushPending(db: SQLiteDatabase, client: SupabaseClient<Database>, userId: string): Promise<void> {
-  const pending = await db.getAllAsync<QueueRow>(
-    `SELECT entity_type, entity_id, owner_id, version FROM sync_queue WHERE owner_id=?
-     ORDER BY CASE entity_type WHEN 'subjects' THEN 0 WHEN 'subject_pauses' THEN 1
-       WHEN 'schedule_slots' THEN 2 WHEN 'task_series' THEN 3 WHEN 'tasks' THEN 4 WHEN 'task_notes' THEN 5 WHEN 'subject_notes' THEN 6 ELSE 7 END, queued_at`,
-    userId,
-  );
-
-  for (const item of pending) {
-    const local = await loadLocal(db, item.entity_type, item.entity_id, userId);
-    if (!local) {
-      await localTransaction(db, () => db.runAsync(
-        'DELETE FROM sync_queue WHERE entity_type=? AND entity_id=? AND owner_id=? AND version=?',
-        item.entity_type, item.entity_id, userId, item.version,
-      ));
-      continue;
-    }
-
-    const remoteResult = await client.from(item.entity_type as never).select('*')
-      .eq('id', item.entity_id).eq('user_id', userId).maybeSingle();
-    if (remoteResult.error) throw remoteResult.error;
-
-    let resolvedRemote = remoteResult.data as Record<string, unknown> | null;
-    // Generated snapshots must never replace an explicit edit/completion from another device.
-    const preserveRemoteOccurrence = item.entity_type === 'tasks' && Boolean(local.series_id) && !local.is_override &&
-      (resolvedRemote?.is_override === true || resolvedRemote?.completed === true);
-    if (resolvedRemote && (preserveRemoteOccurrence || chooseConflictWinner(local.updated_at, String(resolvedRemote.updated_at)) === 'remote')) {
-      await applyRemoteRow(db, item.entity_type, resolvedRemote, userId, item.version);
-    } else {
-      const upload = await client.from(item.entity_type as never)
-        .upsert(remotePayload(local, userId) as never, { onConflict: 'id' }).select('*').single();
-      if (upload.error) throw upload.error;
-      resolvedRemote = upload.data as Record<string, unknown>;
-      await applyRemoteRow(db, item.entity_type, resolvedRemote, userId, item.version);
-    }
-
-    const latestLocal = await loadLocal(db, item.entity_type, item.entity_id, userId);
-    if (!latestLocal || latestLocal.sync_version !== item.version) continue;
+async function pushPendingItem(db: SQLiteDatabase, client: SupabaseClient<Database>, userId: string, item: QueueRow): Promise<void> {
+  const local = await loadLocal(db, item.entity_type, item.entity_id, userId);
+  if (!local) {
     await localTransaction(db, () => db.runAsync(
       'DELETE FROM sync_queue WHERE entity_type=? AND entity_id=? AND owner_id=? AND version=?',
       item.entity_type, item.entity_id, userId, item.version,
     ));
+    return;
+  }
+
+  const remoteResult = await client.from(item.entity_type as never).select('*')
+    .eq('id', item.entity_id).eq('user_id', userId).maybeSingle();
+  if (remoteResult.error) throw remoteResult.error;
+
+  let resolvedRemote = remoteResult.data as Record<string, unknown> | null;
+  // Generated snapshots must never replace an explicit edit/completion from another device.
+  const preserveRemoteOccurrence = item.entity_type === 'tasks' && Boolean(local.series_id) && !local.is_override &&
+    (resolvedRemote?.is_override === true || resolvedRemote?.completed === true);
+  if (resolvedRemote && (preserveRemoteOccurrence || chooseConflictWinner(local.updated_at, String(resolvedRemote.updated_at)) === 'remote')) {
+    await applyRemoteRow(db, item.entity_type, resolvedRemote, userId, item.version);
+  } else {
+    const upload = await client.from(item.entity_type as never)
+      .upsert(remotePayload(local, userId) as never, { onConflict: 'id' }).select('*').single();
+    if (upload.error) throw upload.error;
+    resolvedRemote = upload.data as Record<string, unknown>;
+    await applyRemoteRow(db, item.entity_type, resolvedRemote, userId, item.version);
+  }
+
+  const latestLocal = await loadLocal(db, item.entity_type, item.entity_id, userId);
+  if (!latestLocal || latestLocal.sync_version !== item.version) return;
+  await localTransaction(db, () => db.runAsync(
+    'DELETE FROM sync_queue WHERE entity_type=? AND entity_id=? AND owner_id=? AND version=?',
+    item.entity_type, item.entity_id, userId, item.version,
+  ));
+}
+
+async function pushPending(db: SQLiteDatabase, client: SupabaseClient<Database>, userId: string): Promise<void> {
+  for (const table of TABLES) {
+    let cursor = '';
+    while (true) {
+      const pending = await db.getAllAsync<QueueRow>(
+        `SELECT entity_type,entity_id,owner_id,version FROM sync_queue
+         WHERE owner_id=? AND entity_type=? AND entity_id>? ORDER BY entity_id LIMIT ?`,
+        userId, table, cursor, SYNC_PAGE_SIZE,
+      );
+      if (pending.length === 0) break;
+      for (const item of pending) await pushPendingItem(db, client, userId, item);
+      // A queue row can change while being uploaded. Its version guard keeps it
+      // pending for the next pass; deleting rows cannot shift this ID cursor.
+      cursor = pending[pending.length - 1].entity_id;
+    }
   }
 }
 
 async function pullRemote(db: SQLiteDatabase, client: SupabaseClient<Database>, userId: string): Promise<void> {
   for (const table of TABLES) {
-    const response = await client.from(table as never).select('*').eq('user_id', userId);
-    if (response.error) throw response.error;
-
-    for (const remote of (response.data ?? []) as Record<string, unknown>[]) {
-      const local = await loadLocal(db, table, String(remote.id), userId);
-      if (!local) {
-        await applyRemoteRow(db, table, remote, userId);
-        continue;
-      }
-      const queued = await db.getFirstAsync<{ count: number }>(
-        'SELECT COUNT(*) AS count FROM sync_queue WHERE entity_type=? AND entity_id=? AND owner_id=?',
-        table, String(remote.id), userId,
-      );
-      if ((queued?.count ?? 0) === 0 || chooseConflictWinner(local.updated_at, String(remote.updated_at)) === 'remote') {
-        await applyRemoteRow(db, table, remote, userId);
+    let cursor: string | null = null;
+    while (true) {
+      let query = client.from(table as never).select('*').eq('user_id', userId)
+        .order('id', { ascending: true }).limit(SYNC_PAGE_SIZE);
+      if (cursor) query = query.gt('id', cursor);
+      const response = await query;
+      if (response.error) throw response.error;
+      const rows = (response.data ?? []) as Record<string, unknown>[];
+      // Do not stop on a short page: the server may enforce a smaller limit.
+      if (rows.length === 0) break;
+      for (const remote of rows) {
+        if (typeof remote.id !== 'string' || (cursor !== null && remote.id <= cursor) || remote.user_id !== userId) {
+          throw new Error('A nuvem retornou uma página de sincronização inválida. Tente novamente.');
+        }
+        cursor = remote.id;
+        const local = await loadLocal(db, table, String(remote.id), userId);
+        if (!local) {
+          await applyRemoteRow(db, table, remote, userId);
+          continue;
+        }
+        const queued = await db.getFirstAsync<{ count: number }>(
+          'SELECT COUNT(*) AS count FROM sync_queue WHERE entity_type=? AND entity_id=? AND owner_id=?',
+          table, String(remote.id), userId,
+        );
+        if ((queued?.count ?? 0) === 0 || chooseConflictWinner(local.updated_at, String(remote.updated_at)) === 'remote') {
+          await applyRemoteRow(db, table, remote, userId);
+        }
       }
     }
   }

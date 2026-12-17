@@ -293,6 +293,47 @@ export async function migrateDatabase(db: SQLiteDatabase): Promise<void> {
       `);
     });
   }
+  if (currentVersion < 10) {
+    await db.withTransactionAsync(async () => {
+      await db.execAsync(`
+        CREATE TABLE local_note_attachments (
+          id TEXT PRIMARY KEY NOT NULL,
+          owner_id TEXT NOT NULL,
+          note_id TEXT NOT NULL REFERENCES subject_notes(id),
+          name TEXT NOT NULL,
+          mime_type TEXT NOT NULL,
+          byte_size INTEGER NOT NULL CHECK (byte_size BETWEEN 0 AND 26214400),
+          storage_key TEXT NOT NULL UNIQUE,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX idx_local_attachments_owner ON local_note_attachments(owner_id, note_id);
+        PRAGMA user_version = 10;
+      `);
+    });
+  }
+  if (currentVersion < 11) {
+    await db.withTransactionAsync(async () => {
+      await db.execAsync(`
+        CREATE TABLE backup_imports (
+          owner_id TEXT NOT NULL,
+          backup_id TEXT NOT NULL,
+          fingerprint TEXT NOT NULL,
+          imported_at TEXT NOT NULL,
+          PRIMARY KEY (owner_id, backup_id)
+        );
+        CREATE INDEX idx_queue_owner_entity ON sync_queue(owner_id,entity_type,entity_id);
+        PRAGMA user_version = 11;
+      `);
+    });
+  }
+  if (currentVersion < 12) {
+    await db.withTransactionAsync(async () => {
+      await db.execAsync(`
+        ALTER TABLE local_note_attachments ADD COLUMN backed_up_at TEXT;
+        PRAGMA user_version = 12;
+      `);
+    });
+  }
 }
 
 export async function getGuestOwnerId(db: SQLiteDatabase): Promise<string> {

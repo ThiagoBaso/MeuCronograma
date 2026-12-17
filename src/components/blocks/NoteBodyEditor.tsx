@@ -15,10 +15,12 @@ import {
   createReactBlockSpec, DragHandleButton, FormattingToolbar, FormattingToolbarController, SideMenu, SideMenuController,
   SuggestionMenuController, useCreateBlockNote, useEditorState, useExtensionState, type SuggestionMenuProps,
 } from '@blocknote/react';
-import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import type { DOMProps } from 'expo/dom';
 import { isNoteLink, noteBlockText, noteHeadings, noteLink, type NoteBlock, type NoteDocument } from '@/types/noteDocument';
 import type { NoteLinkTarget } from '@/data/subjectNotes';
+import { AttachmentContext, createFileAttachment, createImageAttachment, type AttachmentBridge } from './AttachmentBlock';
+import type { AttachmentDescriptor, AttachmentKind } from '@/types/noteAttachments';
 
 const createCallout = createReactBlockSpec(
   { type: 'callout', propSchema: {}, content: 'inline' },
@@ -34,7 +36,7 @@ const { paragraph, heading, bulletListItem, numberedListItem, checkListItem, tog
 
 const schema = BlockNoteSchema.create({
   blockSpecs: { paragraph, heading, bulletListItem, numberedListItem, checkListItem, toggleListItem,
-    quote, divider, codeBlock, callout: createCallout() },
+    quote, divider, codeBlock, callout: createCallout(), imageAttachment: createImageAttachment(), fileAttachment: createFileAttachment() },
 });
 
 type Editor = typeof schema.BlockNoteEditor;
@@ -110,6 +112,9 @@ export interface NoteBodyEditorProps {
   scrollOnWeb?: boolean;
   linkTargets?: NoteLinkTarget[];
   backlinks?: NoteLinkTarget[];
+  onPickAttachment?: (kind: AttachmentKind) => Promise<AttachmentDescriptor | null>;
+  onResolveAttachment?: AttachmentBridge['onResolveAttachment'];
+  onOpenAttachment?: AttachmentBridge['onOpenAttachment'];
   dom?: DOMProps;
 }
 
@@ -133,13 +138,49 @@ export default function NoteBodyEditor(props: NoteBodyEditorProps) {
   return mounted ? <MountedNoteBodyEditor {...props} /> : null;
 }
 
-function MountedNoteBodyEditor({ initialDocument, editable, onDocumentChange, onOpenLink, scrollOnWeb, linkTargets = [], backlinks = [] }: NoteBodyEditorProps) {
+function MountedNoteBodyEditor({ initialDocument, editable, onDocumentChange, onOpenLink, scrollOnWeb, linkTargets = [], backlinks = [],
+  onPickAttachment, onResolveAttachment, onOpenAttachment }: NoteBodyEditorProps) {
   const [openMenu, setOpenMenu] = useState<'actions' | 'convert' | 'links' | null>(null);
   const [linkQuery, setLinkQuery] = useState('');
+  const [attaching, setAttaching] = useState(false);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const attachmentBridge = useMemo(() => ({ onResolveAttachment, onOpenAttachment, downloadOnWeb: Boolean(scrollOnWeb), editable }),
+    [onResolveAttachment, onOpenAttachment, scrollOnWeb, editable]);
   const normalizedQuery = linkQuery.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const matchingLinks = linkTargets.filter((target) =>
     `${target.title} ${target.subjectName}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().includes(normalizedQuery));
   const actionTools = useRef<HTMLDivElement>(null);
+  const scrollArea = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const area = scrollArea.current;
+    if (!area) return;
+    const updateWritingSpace = () => {
+      // Reserve half the visible writing area, plus any portion covered by the
+      // keyboard when the browser/WebView keeps its original layout height.
+      const viewport = window.visualViewport;
+      const height = viewport?.height ?? window.innerHeight;
+      let visible = height;
+      let covered = Math.max(0, window.innerHeight - height);
+      if (scrollOnWeb) {
+        const panel = area.getBoundingClientRect();
+        const top = viewport?.offsetTop ?? 0;
+        const bottom = top + height;
+        visible = Math.max(0, Math.min(panel.bottom, bottom) - Math.max(panel.top, top));
+        covered = Math.max(0, panel.bottom - bottom);
+      }
+      area.style.setProperty('--mc-note-writing-space', `${Math.round(visible / 2 + covered)}px`);
+    };
+    updateWritingSpace();
+    const observer = scrollOnWeb ? new ResizeObserver(updateWritingSpace) : null;
+    observer?.observe(area);
+    window.addEventListener('resize', updateWritingSpace);
+    window.visualViewport?.addEventListener('resize', updateWritingSpace);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', updateWritingSpace);
+      window.visualViewport?.removeEventListener('resize', updateWritingSpace);
+    };
+  }, [scrollOnWeb]);
   const editor = useCreateBlockNote({
     schema,
     initialContent: initialDocument.blocks,
@@ -184,6 +225,31 @@ function MountedNoteBodyEditor({ initialDocument, editable, onDocumentChange, on
     editor.getExtension(SuggestionMenu)?.openSuggestionMenu('/', { deleteTriggerCharacter: false });
   }
 
+  async function insertAttachment(kind: AttachmentKind, fromSlash = false) {
+    if (!onPickAttachment || attaching) return;
+    const anchor = editor.getTextCursorPosition().block.id;
+    setAttaching(true);
+    setAttachmentError(null);
+    setOpenMenu(null);
+    try {
+      const asset = await onPickAttachment(kind);
+      if (!asset) return;
+      const block: typeof schema.PartialBlock = { type: kind === 'image' ? 'imageAttachment' : 'fileAttachment',
+        props: { attachmentId: asset.id, name: asset.name, mimeType: asset.mimeType, size: asset.size } };
+      if (fromSlash) insertOrUpdateBlockForSlashMenu(editor, block);
+      else {
+        const current = editor.getBlock(anchor) ?? editor.getTextCursorPosition().block;
+        const inserted = current.type === 'paragraph' && !noteBlockText(current).trim() && current.children.length === 0
+          ? editor.updateBlock(current, block) : editor.insertBlocks([block], current, 'after')[0];
+        const next = editor.insertBlocks([{ type: 'paragraph' }], inserted, 'after')[0];
+        editor.setTextCursorPosition(next, 'start');
+      }
+      editor.focus();
+    } catch (failure) {
+      setAttachmentError(failure instanceof Error ? failure.message : 'Não foi possível adicionar o arquivo. Tente novamente.');
+    } finally { setAttaching(false); }
+  }
+
   function changeBlock(choice: BlockChoice) {
     const current = editor.getTextCursorPosition().block;
     if (choice.block.type === 'divider' && noteBlockText(current).trim()) {
@@ -215,7 +281,7 @@ function MountedNoteBodyEditor({ initialDocument, editable, onDocumentChange, on
   }
 
   return (
-    <section className={scrollOnWeb ? 'mc-note-editor mc-note-web-scroll' : 'mc-note-editor'}
+    <AttachmentContext.Provider value={attachmentBridge}><section ref={scrollArea} className={scrollOnWeb ? 'mc-note-editor mc-note-web-scroll' : 'mc-note-editor'}
       onClickCapture={handleLink} onAuxClickCapture={handleLink}
       onKeyDown={(event) => {
         if (event.key === 'Escape' && openMenu) {
@@ -250,6 +316,10 @@ function MountedNoteBodyEditor({ initialDocument, editable, onDocumentChange, on
             </button>)}
             {matchingLinks.length === 0 && <div className="mc-note-menu-empty">Nenhuma página encontrada</div>}
           </> : openMenu === 'actions' ? <>
+            {onPickAttachment && <>
+              <button type="button" disabled={attaching} onClick={() => void insertAttachment('image')}>Inserir imagem</button>
+              <button type="button" disabled={attaching} onClick={() => void insertAttachment('file')}>Anexar arquivo</button>
+            </>}
             <button type="button" onClick={() => setOpenMenu('convert')}>Transformar em</button>
             <button type="button" onClick={act((value) => value.moveBlocksUp())}>Mover para cima</button>
             <button type="button" onClick={act((value) => value.moveBlocksDown())}>Mover para baixo</button>
@@ -267,6 +337,8 @@ function MountedNoteBodyEditor({ initialDocument, editable, onDocumentChange, on
           </button>)}</div>
         </div>}
       </div>}
+      {attaching && <div className="mc-note-attachment-feedback" role="status">Adicionando arquivo…</div>}
+      {attachmentError && <div className="mc-note-attachment-feedback mc-note-attachment-error" role="alert">{attachmentError}</div>}
       {headings.length > 0 && <details className="mc-note-navigation">
         <summary>Sumário</summary>
         <nav className="mc-note-navigation-list" aria-label="Sumário da anotação">
@@ -295,11 +367,14 @@ function MountedNoteBodyEditor({ initialDocument, editable, onDocumentChange, on
           floatingUIOptions={{ elementProps: { className: 'mc-note-floating' } }}
           onItemClick={(item) => item.onItemClick()}
           getItems={async (query) => filterSuggestionItems(
-          choices.map(({ title, aliases, glyph, block }) => ({
+          [...choices.map(({ title, aliases, glyph, block }) => ({
             title, aliases, glyph, onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, block),
-          })), query,
+          })), ...(onPickAttachment ? [
+            { title: 'Imagem', aliases: ['foto', 'image', 'imagem'], glyph: '▧', onItemClick: () => { void insertAttachment('image', true); } },
+            { title: 'Arquivo', aliases: ['anexo', 'pdf', 'file'], glyph: '▤', onItemClick: () => { void insertAttachment('file', true); } },
+          ] : [])], query,
         )} />
       </BlockNoteView>
-    </section>
+    </section></AttachmentContext.Provider>
   );
 }

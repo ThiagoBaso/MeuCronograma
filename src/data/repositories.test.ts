@@ -12,6 +12,13 @@ import { deleteTaskNote, listRoutineNotes, listTaskNotes, saveTaskNote } from '.
 import { deleteSubjectNote, getSubjectNote, listSubjectNotes, saveSubjectNote, listNoteLinkTargets, noteAncestors, noteChildren,
   setSubjectNoteFavorite, listNotebookNotes, filterNotebookNotes, listNoteBacklinks, listTrashedNotes, restoreTrashedNote } from './subjectNotes';
 import { checkpointSubjectNote, getNoteVersion, listNoteVersions, restoreNoteVersion } from './noteVersions';
+import { getNoteAttachment, registerNoteAttachment, hasLocalNoteAttachments } from './noteAttachments';
+import { noteAttachmentIds } from '@/types/noteDocument';
+import { attachmentMimeType, assertAttachmentStorageKey, MAX_FILE_BYTES, MAX_IMAGE_BYTES, validateAttachment } from '@/types/noteAttachments';
+import { captureBackup, backupAlreadyImported, confirmBackupSaved } from './backups';
+import { createLocalBackup, inspectLocalBackup, restoreLocalBackup, saveLocalBackup } from '@/features/backupService';
+import { memoryBackupIO } from '@/features/testing/memoryBackupIO';
+import { unzipSync } from 'fflate';
 import {
   clearOwnerData, getSubject, listDaySchedule, listSubjects, listTasks, saveScheduleSlot, saveSubject, saveTask,
   setSubjectArchived, setTaskCompleted,
@@ -23,6 +30,7 @@ jest.mock('expo-crypto', () => ({
   digestStringAsync: async (algorithm: string, text: string) => require('node:crypto').createHash(algorithm).update(text).digest('hex'),
 }));
 jest.mock('./supabase', () => ({ supabase: null }));
+jest.mock('@/features/backupFiles', () => ({ backupIO: {} }));
 
 // Execute the application's SQL against real SQLite. Only the Expo native bridge is replaced.
 let sqlite: DatabaseSync;
@@ -50,6 +58,319 @@ beforeEach(() => {
 });
 
 afterEach(() => { sqlite.close(); jest.useRealTimers(); });
+
+it('upgrades backup tracking and its queue index atomically, preserving attachments, notes and pending work', async () => {
+  const transaction = db.withTransactionAsync.bind(db);
+  const migration = jest.spyOn(db, 'withTransactionAsync');
+  for (let version = 2; version <= 10; version++) migration.mockImplementationOnce(transaction);
+  migration.mockRejectedValueOnce(new Error('before v11'));
+  await expect(migrateDatabase(db)).rejects.toThrow('before v11');
+  const subjectId = await saveSubject(db, ownerId, { name: 'Biologia', colorId: 'green' });
+  const id = await saveSubjectNote(db, ownerId, { subjectId, title: 'Nota existente', content: 'Preservada' });
+  await registerNoteAttachment(db, ownerId, { id: 'old-file', noteId: id, name: 'a.pdf', mimeType: 'application/pdf', size: 1, storageKey: 'old-file.pdf' });
+  const before = await getSubjectNote(db, ownerId, id);
+  const queue = sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all();
+  const exec = db.execAsync.bind(db);
+  jest.spyOn(db, 'execAsync').mockImplementationOnce(exec).mockImplementationOnce(async () => {
+    sqlite.exec('CREATE TABLE backup_imports(owner_id TEXT)'); throw new Error('interrupted v11');
+  });
+  await expect(migrateDatabase(db)).rejects.toThrow('interrupted v11');
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 10 });
+  await migrateDatabase(db); await migrateDatabase(db);
+  expect(await getSubjectNote(db, ownerId, id)).toEqual(before);
+  expect(sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all()).toEqual(queue);
+  expect(sqlite.prepare('SELECT backed_up_at FROM local_note_attachments').get()!.backed_up_at).toBeNull();
+  expect(sqlite.prepare('PRAGMA index_list(sync_queue)').all()).toContainEqual(expect.objectContaining({ name: 'idx_queue_owner_entity' }));
+});
+
+it('rolls back the backup confirmation migration and can apply it again without changing existing backup records', async () => {
+  const transaction = db.withTransactionAsync.bind(db);
+  const migration = jest.spyOn(db, 'withTransactionAsync');
+  for (let version = 2; version <= 11; version++) migration.mockImplementationOnce(transaction);
+  migration.mockRejectedValueOnce(new Error('before v12'));
+  await expect(migrateDatabase(db)).rejects.toThrow('before v12');
+  sqlite.prepare('INSERT INTO backup_imports VALUES(?,?,?,?)').run(ownerId, 'existing-backup', 'hash', '2026-12-16');
+  const exec = db.execAsync.bind(db);
+  jest.spyOn(db, 'execAsync').mockImplementationOnce(exec).mockImplementationOnce(async () => {
+    sqlite.exec('ALTER TABLE local_note_attachments ADD COLUMN backed_up_at TEXT'); throw new Error('interrupted v12');
+  });
+  await expect(migrateDatabase(db)).rejects.toThrow('interrupted v12');
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 11 });
+  await migrateDatabase(db); await migrateDatabase(db);
+  expect(sqlite.prepare('SELECT * FROM backup_imports').all()).toHaveLength(1);
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 12 });
+});
+
+it('exports a complete owner snapshot and restores isolated copies with attachments, links, trash, versions and recurrence intact', async () => {
+  await migrateDatabase(db);
+  jest.useFakeTimers().setSystemTime(new Date('2026-12-16T12:00:00Z'));
+  const other = await saveSubject(db, 'another-owner', { name: 'Não exportar', colorId: 'blue' });
+  const subjectId = await saveSubject(db, ownerId, { name: 'Biologia', colorId: 'green' });
+  await saveScheduleSlot(db, ownerId, { subjectId, weekday: 3, startTime: '08:00', endTime: '09:00', room: '12' });
+  const parent = await saveSubjectNote(db, ownerId, { subjectId, title: 'Aulas', content: '' });
+  const child = await saveSubjectNote(db, ownerId, { subjectId, parentNoteId: parent, title: 'Citologia', content: '' });
+  const trash = await saveSubjectNote(db, ownerId, { subjectId, title: 'Na lixeira', content: 'Preservar' });
+  await deleteSubjectNote(db, ownerId, trash);
+  const file = { id: 'image-backup', noteId: child, storageKey: 'image-backup.png', name: 'Célula.png', mimeType: 'image/png', size: 4 };
+  await registerNoteAttachment(db, ownerId, file);
+  const rich = textNoteDocument('', () => 'reference');
+  rich.blocks[0].content = [{ type: 'link', href: noteLink(parent), content: [{ type: 'text', text: 'Aulas', styles: { bold: true } }] }];
+  rich.blocks.push({ id: 'file', type: 'imageAttachment', props: { attachmentId: file.id, name: file.name, mimeType: file.mimeType, size: 4 }, content: undefined, children: [] });
+  await saveSubjectNote(db, ownerId, { id: child, subjectId, title: 'Citologia', document: rich });
+  await checkpointSubjectNote(db, ownerId, child);
+  await setSubjectNoteFavorite(db, ownerId, child, true);
+  await saveRecurringTask(db, ownerId, { title: 'Revisão', description: '', subjectId, dueDate: '2026-12-15', colorId: 'green' },
+    { frequency: 'daily', weekdays: [], startDate: '2026-12-15', endDate: '2026-12-16', anchorDate: '2026-12-15', missedPolicy: 'carry' });
+  const task = sqlite.prepare('SELECT id FROM tasks WHERE owner_id=? AND occurrence_date=?').get(ownerId, '2026-12-15')!;
+  await setTaskCompleted(db, ownerId, String(task.id), true);
+  await saveTaskNote(db, ownerId, { taskId: String(task.id), text: 'Andamento preservado' });
+  await setSubjectArchived(db, ownerId, subjectId, true);
+  const store = memoryBackupIO(); store.asset(file.storageKey, new Uint8Array([1,2,3,4]));
+  const backup = await createLocalBackup(db, ownerId, undefined, store.io);
+  expect(backup.data.tables.subjects.map((row) => row.id)).toEqual([subjectId]);
+  expect(JSON.stringify(backup.data)).not.toContain(other);
+  const archive = unzipSync(store.files.get(backup.key)!);
+  expect(Object.keys(archive).sort()).toEqual(['attachments/image-backup', 'manifest.json']);
+  expect(archive['attachments/image-backup']).toEqual(new Uint8Array([1,2,3,4]));
+  expect(JSON.stringify(backup.data)).not.toContain('storage_key');
+  const before = (await captureBackup(db, ownerId)).tables;
+  store.select(backup.key);
+  const preview = (await inspectLocalBackup(undefined, store.io))!;
+  const targetOwner = 'restored-owner';
+  const existing = await saveSubject(db, targetOwner, { name: 'Já existente', colorId: 'blue' });
+  await restoreLocalBackup(db, targetOwner, preview);
+  expect((await captureBackup(db, ownerId)).tables).toEqual(before);
+  expect(await getSubject(db, targetOwner, existing)).not.toBeNull();
+  const restoredSubject = sqlite.prepare('SELECT * FROM subjects WHERE owner_id=? AND name=?').get(targetOwner, 'Biologia')!;
+  expect(restoredSubject.id).not.toBe(subjectId);
+  expect(restoredSubject.archived_at).not.toBeNull();
+  const notes = await listSubjectNotes(db, targetOwner, String(restoredSubject.id));
+  const restoredParent = notes.find((note) => note.title === 'Aulas')!;
+  const restoredChild = (await getSubjectNote(db, targetOwner, notes.find((note) => note.title === 'Citologia')!.id))!;
+  expect(restoredChild).toMatchObject({ parentNoteId: restoredParent.id, favoritedAt: expect.any(String) });
+  expect(linkedNoteIds(restoredChild.document!)).toEqual(new Set([restoredParent.id]));
+  const restoredAssetId = [...noteAttachmentIds(restoredChild.document!)][0];
+  expect(restoredAssetId).not.toBe(file.id);
+  const restoredFile = await getNoteAttachment(db, targetOwner, restoredAssetId);
+  expect(store.files.get(store.io.attachmentKey(restoredFile.storageKey))).toEqual(new Uint8Array([1,2,3,4]));
+  expect(await listTrashedNotes(db, targetOwner)).toMatchObject([{ title: 'Na lixeira' }]);
+  expect(await listNoteVersions(db, targetOwner, restoredChild.id)).toContainEqual(expect.objectContaining({ content: 'Aulas\nCélula.png' }));
+  const restoredTask = sqlite.prepare('SELECT * FROM tasks WHERE owner_id=? AND occurrence_date=?').get(targetOwner, '2026-12-15')!;
+  expect(restoredTask.completed).toBe(1);
+  expect(restoredTask.id).toBe(await occurrenceId(String(restoredTask.recurrence_root_id), '2026-12-15'));
+  expect(await listTaskNotes(db, targetOwner, String(restoredTask.id))).toMatchObject([{ text: 'Andamento preservado' }]);
+  const count = sqlite.prepare('SELECT COUNT(*) AS count FROM tasks WHERE owner_id=?').get(targetOwner)!.count;
+  await refreshRecurringTasks(db, targetOwner, '2026-12-17');
+  expect(sqlite.prepare('SELECT COUNT(*) AS count FROM tasks WHERE owner_id=?').get(targetOwner)!.count).toBe(count);
+  const records = (await captureBackup(db, targetOwner)).tables;
+  expect(await restoreLocalBackup(db, targetOwner, preview)).toEqual({ alreadyImported: true });
+  expect((await captureBackup(db, targetOwner)).tables).toEqual(records);
+  expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+  await preview.dispose(); await backup.dispose();
+});
+
+it('does not change the database or keep new attachment copies if restoring fails at commit', async () => {
+  await migrateDatabase(db);
+  const subjectId = await saveSubject(db, ownerId, { name: 'Origem', colorId: 'blue' });
+  const noteId = await saveSubjectNote(db, ownerId, { subjectId, title: 'Com arquivo', content: '' });
+  await registerNoteAttachment(db, ownerId, { id: 'pdf', noteId, name: 'Aula.pdf', mimeType: 'application/pdf', size: 3, storageKey: 'pdf.pdf' });
+  const store = memoryBackupIO(); store.asset('pdf.pdf', new Uint8Array([7,8,9]));
+  const backup = await createLocalBackup(db, ownerId, undefined, store.io); store.select(backup.key);
+  const preview = (await inspectLocalBackup(undefined, store.io))!;
+  const before = (await captureBackup(db, ownerId)).tables;
+  const keys = [...store.files.keys()].sort();
+  const queue = sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all();
+  const run = db.runAsync.bind(db);
+  jest.spyOn(db, 'runAsync').mockImplementation(async (sql, ...params) => {
+    if (sql.startsWith('INSERT INTO subject_notes')) throw new Error('disco cheio');
+    return run(sql, ...params);
+  });
+  await expect(restoreLocalBackup(db, ownerId, preview)).rejects.toThrow('disco cheio');
+  expect((await captureBackup(db, ownerId)).tables).toEqual(before);
+  expect(sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all()).toEqual(queue);
+  expect([...store.files.keys()].sort()).toEqual(keys);
+  expect(await backupAlreadyImported(db, ownerId, backup.data.id, backup.fingerprint)).toBe(false);
+});
+
+it('confirms only files included in a saved backup and keeps new attachments protected', async () => {
+  await migrateDatabase(db);
+  const subjectId = await saveSubject(db, ownerId, { name: 'Biologia', colorId: 'green' });
+  const noteId = await saveSubjectNote(db, ownerId, { subjectId, title: 'Aula', content: '' });
+  const store = memoryBackupIO();
+  for (const id of ['old','new']) store.asset(`${id}.pdf`, new Uint8Array([1]));
+  await registerNoteAttachment(db, ownerId, { id: 'old', noteId, name: 'old.pdf', mimeType: 'application/pdf', size: 1, storageKey: 'old.pdf' });
+  const backup = await createLocalBackup(db, ownerId, undefined, store.io);
+  await registerNoteAttachment(db, ownerId, { id: 'new', noteId, name: 'new.pdf', mimeType: 'application/pdf', size: 1, storageKey: 'new.pdf' });
+  jest.spyOn(store.io, 'save').mockResolvedValueOnce('confirm');
+  expect(await saveLocalBackup(db, ownerId, backup)).toBe('confirm');
+  expect(sqlite.prepare('SELECT backed_up_at FROM local_note_attachments WHERE id=?').get('old')!.backed_up_at).toBeNull();
+  await confirmBackupSaved(db, ownerId, backup.data.attachments.map((file) => file.id));
+  expect(sqlite.prepare('SELECT backed_up_at FROM local_note_attachments WHERE id=?').get('old')!.backed_up_at).not.toBeNull();
+  expect(sqlite.prepare('SELECT backed_up_at FROM local_note_attachments WHERE id=?').get('new')!.backed_up_at).toBeNull();
+  await expect(clearOwnerData(db, ownerId)).rejects.toThrow('sem backup confirmado');
+  const latest = await createLocalBackup(db, ownerId, undefined, store.io);
+  await saveLocalBackup(db, ownerId, latest);
+  await clearOwnerData(db, ownerId);
+  expect(sqlite.prepare('SELECT * FROM local_note_attachments').all()).toEqual([]);
+  expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+});
+
+it('downloads every page including tombstones even when the server caps pages below the requested size', async () => {
+  await migrateDatabase(db);
+  const remote = createRemoteStore({ pageCap: 37 });
+  for (let index = 0; index < 1105; index++) remote.put('subjects', {
+    id: `remote-${String(index).padStart(5,'0')}`, user_id: 'user', name: `Disciplina ${index}`, teacher: null, color_id: 'blue',
+    updated_at: '2026-12-01T12:00:00Z', deleted_at: index === 1024 ? '2026-12-02T12:00:00Z' : null, kind: 'academic', archived_at: null,
+  });
+  remote.put('subjects', { ...remote.getRows('subjects')[0], id: 'another-owner', user_id: 'other' });
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  expect(sqlite.prepare('SELECT COUNT(*) AS count FROM subjects WHERE owner_id=?').get('user')!.count).toBe(1105);
+  expect(await getSubject(db, 'user', 'remote-01024')).toBeNull();
+  expect(await getSubject(db, 'user', 'remote-01104')).not.toBeNull();
+  expect(remote.pages.filter((page) => page.table === 'subjects')).toHaveLength(31);
+  expect(remote.pages.every((page) => page.limit === 100 && page.count <= 37)).toBe(true);
+});
+
+it('drains a growing local queue in bounded pages without skipping rows as acknowledgments remove them', async () => {
+  await migrateDatabase(db);
+  for (let index = 0; index < 215; index++) {
+    const id = `queued-${String(index).padStart(4,'0')}`;
+    sqlite.prepare(`INSERT INTO subjects(id,owner_id,name,color_id,updated_at) VALUES(?,?,?,?,?)`).run(id, ownerId, id, 'blue', '2026-12-01');
+    sqlite.prepare(`INSERT INTO sync_queue VALUES(?,?,?,?,?)`).run('subjects', id, ownerId, 1, '2026-12-01');
+  }
+  const getAll = db.getAllAsync.bind(db);
+  const lengths: number[] = [];
+  jest.spyOn(db, 'getAllAsync').mockImplementation(async (sql, ...params) => {
+    const rows = await getAll(sql, ...params);
+    if (sql.includes('FROM sync_queue') && sql.includes('LIMIT')) lengths.push(rows.length);
+    return rows;
+  });
+  const remote = createRemoteStore();
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  expect(remote.getRows('subjects')).toHaveLength(215);
+  expect(sqlite.prepare('SELECT * FROM sync_queue').all()).toEqual([]);
+  expect(lengths.filter((length) => length > 0)).toEqual([100,100,15]);
+});
+
+it('retries an interrupted paginated pull without skipping earlier updates or creating duplicate rows', async () => {
+  await migrateDatabase(db);
+  let failed = false;
+  const remote = createRemoteStore({ pageCap: 20, beforePage(table, after) {
+    if (!failed && table === 'subjects' && after === 'remote-0019') { failed = true; throw new Error('conexão interrompida'); }
+  } });
+  for (let i = 0; i < 65; i++) remote.put('subjects', { id: `remote-${String(i).padStart(4,'0')}`, user_id: 'user',
+    name: `Disciplina ${i}`, color_id: 'blue', teacher: null, kind: 'academic', archived_at: null,
+    updated_at: '2026-12-01T12:00:00Z', deleted_at: null });
+  await expect(synchronizeAccount(db, 'user', ownerId, remote.client)).rejects.toThrow('interrompida');
+  expect(sqlite.prepare('SELECT COUNT(*) AS count FROM subjects').get()!.count).toBe(20);
+  remote.put('subjects', { ...remote.getRows('subjects')[5], name: 'Edição durante a interrupção', updated_at: '2026-12-02T12:00:00Z' });
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  expect(sqlite.prepare('SELECT COUNT(*) AS count FROM subjects').get()!.count).toBe(65);
+  expect(await getSubject(db, 'user', 'remote-0005')).toMatchObject({ name: 'Edição durante a interrupção' });
+});
+
+it('keeps an edit made during an upload pending and sends it on the following pass', async () => {
+  await migrateDatabase(db);
+  const id = await saveSubject(db, ownerId, { name: 'Primeira edição', colorId: 'blue' });
+  let edited = false;
+  const remote = createRemoteStore({ async beforeUploadResponse(table, row) {
+    if (!edited && table === 'subjects' && row.id === id) {
+      edited = true;
+      await saveSubject(db, 'user', { id, name: 'Edição mais recente', colorId: 'blue' });
+    }
+  } });
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  expect(await getSubject(db, 'user', id)).toMatchObject({ name: 'Edição mais recente' });
+  expect(remote.getRows('subjects')).toContainEqual(expect.objectContaining({ id, name: 'Edição mais recente' }));
+  expect(sqlite.prepare('SELECT * FROM sync_queue').all()).toEqual([]);
+});
+
+it('upgrades v9 attachments atomically without changing pages, history or pending synchronization', async () => {
+  const transaction = db.withTransactionAsync.bind(db);
+  const migration = jest.spyOn(db, 'withTransactionAsync');
+  for (let version = 2; version <= 9; version++) migration.mockImplementationOnce(transaction);
+  migration.mockRejectedValueOnce(new Error('before v10'));
+  await expect(migrateDatabase(db)).rejects.toThrow('before v10');
+  const subjectId = await saveSubject(db, ownerId, { name: 'Biologia', colorId: 'green' });
+  const id = await saveSubjectNote(db, ownerId, { subjectId, title: 'Existente', content: 'Texto antes da migração' });
+  const before = await getSubjectNote(db, ownerId, id);
+  const history = await listNoteVersions(db, ownerId, id);
+  const queue = sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all();
+  const exec = db.execAsync.bind(db);
+  jest.spyOn(db, 'execAsync').mockImplementationOnce(exec).mockImplementationOnce(async () => {
+    sqlite.exec('CREATE TABLE local_note_attachments (id TEXT)');
+    throw new Error('interrupted v10');
+  });
+  await expect(migrateDatabase(db)).rejects.toThrow('interrupted v10');
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 9 });
+  await migrateDatabase(db);
+  await migrateDatabase(db);
+  expect(await getSubjectNote(db, ownerId, id)).toEqual(before);
+  expect(await listNoteVersions(db, ownerId, id)).toEqual(history);
+  expect(sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all()).toEqual(queue);
+  expect(await hasLocalNoteAttachments(db, ownerId)).toBe(false);
+});
+
+it('keeps attachment IDs portable, names searchable and removed blocks recoverable immediately from history and trash', async () => {
+  await migrateDatabase(db);
+  const subjectId = await saveSubject(db, ownerId, { name: 'Biologia', colorId: 'green' });
+  const id = await saveSubjectNote(db, ownerId, { subjectId, title: 'Citologia', content: '' });
+  const attachment = { id: 'image-1', noteId: id, storageKey: 'image-1.png', name: 'Célula.png', mimeType: 'image/png', size: 42 };
+  await registerNoteAttachment(db, ownerId, attachment);
+  await expect(registerNoteAttachment(db, 'other', { ...attachment, id: 'wrong-owner', storageKey: 'wrong-owner.png' })).rejects.toThrow('conta');
+  const document: NoteDocument = { version: 1, blocks: [{ id: 'image-block', type: 'imageAttachment',
+    props: { attachmentId: attachment.id, name: attachment.name, mimeType: attachment.mimeType, size: attachment.size }, content: undefined, children: [] }] };
+  expect(readNoteDocument(JSON.stringify(document))).toEqual(document);
+  expect(noteAttachmentIds(document)).toEqual(new Set(['image-1']));
+  await saveSubjectNote(db, ownerId, { id, subjectId, title: 'Citologia', document });
+  expect((await listSubjectNotes(db, ownerId, subjectId))[0].content).toBe('Célula.png');
+  await saveSubjectNote(db, ownerId, { id, subjectId, title: 'Citologia', document: textNoteDocument('Sem imagem', () => 'text') });
+  const checkpoint = (await listNoteVersions(db, ownerId, id)).find((version) => version.content.includes('Célula.png'))!;
+  expect(checkpoint).toBeTruthy();
+  const current = (await getSubjectNote(db, ownerId, id))!;
+  await restoreNoteVersion(db, ownerId, id, checkpoint.id, current.updatedAt);
+  expect((await getSubjectNote(db, ownerId, id))?.document).toEqual(document);
+  await deleteSubjectNote(db, ownerId, id);
+  expect(await getNoteAttachment(db, ownerId, 'image-1')).toEqual(attachment);
+  await restoreTrashedNote(db, ownerId, id);
+  expect((await getSubjectNote(db, ownerId, id))?.document).toEqual(document);
+  await expect(getNoteAttachment(db, 'other', 'image-1')).rejects.toThrow('neste aparelho');
+});
+
+it('moves attachment ownership with the guest and prevents clearing the only local copy on logout', async () => {
+  await migrateDatabase(db);
+  const subjectId = await saveSubject(db, ownerId, { name: 'Biologia', colorId: 'green' });
+  const id = await saveSubjectNote(db, ownerId, { subjectId, title: 'Aula', content: '' });
+  const file = { id: 'pdf-1', noteId: id, storageKey: 'pdf-1.pdf', name: 'Aula.pdf', mimeType: 'application/pdf', size: 100 };
+  await registerNoteAttachment(db, ownerId, file);
+  const remote = createRemoteStore();
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  expect(await getNoteAttachment(db, 'user', file.id)).toEqual(file);
+  await expect(getNoteAttachment(db, ownerId, file.id)).rejects.toThrow('neste aparelho');
+  const before = await getSubjectNote(db, 'user', id);
+  const queue = sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all();
+  await expect(clearOwnerData(db, 'user')).rejects.toThrow('apenas neste aparelho');
+  expect(await getSubjectNote(db, 'user', id)).toEqual(before);
+  expect(await getNoteAttachment(db, 'user', file.id)).toEqual(file);
+  expect(sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all()).toEqual(queue);
+  expect(remote.uploads.some((upload) => JSON.stringify(upload.row).includes('storage_key'))).toBe(false);
+});
+
+it('rejects unsafe attachment addresses, unsupported inline images and oversized files without changing note data', () => {
+  expect(attachmentMimeType('AULA.PDF')).toBe('application/pdf');
+  expect(attachmentMimeType('foto.PNG', 'application/octet-stream')).toBe('image/png');
+  expect(() => assertAttachmentStorageKey('../another-user/file.png')).toThrow('endereço');
+  expect(() => assertAttachmentStorageKey('file:///private/data')).toThrow('endereço');
+  expect(() => validateAttachment('foto.png', 'image/png', MAX_IMAGE_BYTES + 1, 'image')).toThrow('10 MB');
+  expect(() => validateAttachment('arquivo.pdf', 'application/pdf', MAX_FILE_BYTES + 1, 'file')).toThrow('25 MB');
+  expect(() => validateAttachment('imagem.svg', 'image/svg+xml', 20, 'image')).toThrow('Escolha uma imagem');
+  const document: NoteDocument = { version: 1, blocks: [{ id: 'file', type: 'fileAttachment',
+    props: { attachmentId: 'asset-1', name: 'Arquivo.pdf', mimeType: 'application/pdf', size: 0 }, content: undefined, children: [] }] };
+  expect(readNoteDocument(JSON.stringify(document))).toEqual(document);
+  expect(() => readNoteDocument(JSON.stringify({ ...document, blocks: [{ ...document.blocks[0], props: {
+    ...document.blocks[0].props, attachmentId: 'https://example.com/tracker.png',
+  } }] }))).toThrow('blocos');
+});
 
 it('upgrades v8 recovery atomically without changing notes or pending sync and retries after failure', async () => {
   const transaction = db.withTransactionAsync.bind(db);
@@ -247,7 +568,7 @@ it('upgrades v1 without losing tasks, completed/deleted state, schedules or pend
   ]);
   expect(sqlite.prepare('SELECT * FROM sync_queue').all()).toHaveLength(1);
   expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 9 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 12 });
 });
 
 it('creates, edits and completes tasks without a discipline or date; sorts undated tasks last', async () => {
@@ -280,7 +601,7 @@ it('rolls back an interrupted upgrade so the existing database can be upgraded a
   expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 1 });
   expect(sqlite.prepare('PRAGMA table_info(subjects)').all().some((column) => column.name === 'kind')).toBe(false);
   await migrateDatabase(db);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 9 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 12 });
 });
 
 it('archives/restores without touching activities, schedules or their historical links', async () => {
@@ -782,7 +1103,7 @@ it('upgrades v3 with all existing tasks and sync entries preserved, without crea
   expect(sqlite.prepare('SELECT * FROM tasks').all()).toEqual(tasksBefore);
   expect(sqlite.prepare('SELECT * FROM sync_queue').all()).toEqual(queueBefore);
   expect(sqlite.prepare('SELECT * FROM task_notes').all()).toEqual([]);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 9 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 12 });
 });
 
 it('stores titled class notes independently for each discipline and preserves text formatting on edit', async () => {
@@ -1115,5 +1436,5 @@ it('migrates v4 to v5 without losing activities, progress notes or pending sync 
   expect(sqlite.prepare('SELECT * FROM task_notes').all()).toEqual(notes);
   expect(sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all()).toEqual(queue);
   expect(await listSubjectNotes(db, ownerId, subjectId)).toEqual([]);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 9 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 12 });
 });

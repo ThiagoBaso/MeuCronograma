@@ -1,7 +1,7 @@
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSQLiteContext } from 'expo-sqlite';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { loadDemoData } from '@/data/demoData';
@@ -48,7 +48,7 @@ export default function ConfigScreen() {
   }
 
   return (
-    <View style={styles.screen}>
+    <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
       <Text style={styles.heading}>Conta e sincronização</Text>
       <View style={styles.card}>
         <View style={styles.icon}><FontAwesome name={isGuest ? 'user-o' : 'user'} size={20} color="#1A4B8C" /></View>
@@ -84,12 +84,19 @@ export default function ConfigScreen() {
       )}
 
       <Text style={styles.privacy}>As alterações feitas offline permanecem no aparelho e entram na fila de sincronização quando a conexão voltar.</Text>
-    </View>
+      <Pressable accessibilityRole="button" accessibilityLabel="Abrir backup e restauração" style={styles.card} onPress={() => router.push('/backups')}>
+        <View style={styles.icon}><FontAwesome name="download" size={20} color="#1A4B8C" /></View>
+        <View style={{ flex: 1 }}><Text style={styles.cardTitle}>Backup e restauração</Text>
+          <Text style={styles.muted}>Guarde e recupere seus dados, incluindo os anexos.</Text></View>
+        <FontAwesome name="angle-right" size={20} color="#69717D" />
+      </Pressable>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, padding: 18, gap: 14, backgroundColor: '#F5F7FA' },
+  screen: { flex: 1, backgroundColor: '#F5F7FA' },
+  content: { padding: 18, gap: 14, paddingBottom: 30 },
   heading: { color: '#191C1E', fontSize: 21, fontWeight: '700', marginBottom: 3 },
   card: { flexDirection: 'row', alignItems: 'center', gap: 13, backgroundColor: '#fff', borderWidth: 1, borderColor: '#E0E3E6', borderRadius: 14, padding: 15, minHeight: 78 },
   icon: { width: 42, height: 42, borderRadius: 21, backgroundColor: '#EAF1FB', alignItems: 'center', justifyContent: 'center' },

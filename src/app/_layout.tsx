@@ -15,6 +15,7 @@ export default function Layout() {
           <Stack.Screen name="notes/[id]" options={{ title: 'Anotações' }} />
           <Stack.Screen name="notebooks" options={{ title: 'Anotações' }} />
           <Stack.Screen name="note-trash" options={{ title: 'Lixeira de anotações' }} />
+          <Stack.Screen name="backups" options={{ title: 'Backup e restauração' }} />
         </Stack>
       </AuthProvider>
     </SQLiteProvider>

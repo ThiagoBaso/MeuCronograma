@@ -6,6 +6,7 @@ import { useSQLiteContext } from 'expo-sqlite';
 import NoteBodyEditor from './blocks/NoteBodyEditor';
 import { EmptyState } from './EmptyState';
 import { useAuth } from '@/features/auth/AuthProvider';
+import { useNoteAttachments } from '@/features/useNoteAttachments';
 import { checkpointSubjectNote, getNoteVersion, listNoteVersions,
   type NoteVersion, type NoteVersionDocument, type NoteVersionKind } from '@/data/noteVersions';
 
@@ -21,6 +22,7 @@ export function NoteHistoryModal({ ownerId, noteId, onClose, onRestore }: {
 }) {
   const db = useSQLiteContext();
   const { syncNow } = useAuth();
+  const { onResolveAttachment, onOpenAttachment } = useNoteAttachments(db, ownerId);
   const [versions, setVersions] = useState<NoteVersion[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [preview, setPreview] = useState<NoteVersionDocument | null>(null);
@@ -100,6 +102,7 @@ export function NoteHistoryModal({ ownerId, noteId, onClose, onRestore }: {
         </View>
         <NoteBodyEditor key={preview.id} initialDocument={preview.document} editable={false}
           onDocumentChange={noChange} onOpenLink={noChange} scrollOnWeb={Platform.OS === 'web'}
+          onResolveAttachment={onResolveAttachment} onOpenAttachment={onOpenAttachment}
           dom={{ style: styles.body, showsHorizontalScrollIndicator: false }} />
       </View> : !error && <ActivityIndicator accessibilityLabel="Carregando versão" color="#1A4B8C" style={styles.feedback} />
         : <ScrollView contentContainerStyle={styles.list}>

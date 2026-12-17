@@ -5,6 +5,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useSQLiteContext } from 'expo-sqlite';
 import { getGuestOwnerId } from '@/data/database';
 import { clearOwnerData } from '@/data/repositories';
+import { assertNoUnsyncedAttachments, hasLocalNoteAttachments, ownerAttachmentKeys } from '@/data/noteAttachments';
+import { removeImportedAttachment } from '@/features/noteAttachmentFiles';
 import { getPendingCount, synchronizeAccount } from '@/data/sync';
 import { getAuthRedirectUrl, isSupabaseConfigured, supabase } from '@/data/supabase';
 
@@ -92,7 +94,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (await getPendingCount(db, userId) === 0) break;
       }
       setSyncStatus('synced');
-      setSyncMessage('Tudo sincronizado.');
+      setSyncMessage(await hasLocalNoteAttachments(db, userId)
+        ? 'Anotações sincronizadas. Os arquivos anexados continuam apenas neste aparelho.' : 'Tudo sincronizado.');
       finishedWithoutError = true;
     } catch (error) {
       setSyncStatus('error');
@@ -163,15 +166,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     if (!userId || !supabase) return;
+    await assertNoUnsyncedAttachments(db, userId);
     await syncNow();
     const pending = await getPendingCount(db, userId);
     if (pending > 0) throw new Error('Conecte-se e sincronize as alterações antes de sair da conta.');
+    const fileKeys = await ownerAttachmentKeys(db, userId);
     const { error } = await supabase.auth.signOut({ scope: 'local' });
     if (error) throw error;
     await clearOwnerData(db, userId);
+    const cleanup = await Promise.allSettled(fileKeys.map((key) => removeImportedAttachment(key)));
+    const failedCleanup = cleanup.some((result) => result.status === 'rejected');
     setSession(null);
-    setSyncStatus('idle');
-    setSyncMessage(null);
+    setSyncStatus(failedCleanup ? 'error' : 'idle');
+    setSyncMessage(failedCleanup ? 'Você saiu da conta, mas algumas cópias de arquivos não puderam ser removidas deste aparelho.' : null);
   }, [db, syncNow, userId]);
 
   const value = useMemo<AuthContextValue>(() => ({

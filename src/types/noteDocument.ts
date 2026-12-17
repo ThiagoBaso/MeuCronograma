@@ -1,12 +1,15 @@
 import type { Block, BlockConfig, DefaultBlockSchema } from '@blocknote/core';
+import { attachmentBlockProps, imageMimeTypes, MAX_FILE_BYTES } from './noteAttachments';
 
 export const noteBlockTypes = [
   'paragraph', 'heading', 'bulletListItem', 'numberedListItem', 'checkListItem',
-  'toggleListItem', 'quote', 'callout', 'divider', 'codeBlock',
+  'toggleListItem', 'quote', 'callout', 'divider', 'codeBlock', 'imageAttachment', 'fileAttachment',
 ] as const;
 
-type NoteBlockSchema = Pick<DefaultBlockSchema, Exclude<typeof noteBlockTypes[number], 'callout'>>
-  & { callout: BlockConfig<'callout', Record<never, never>, 'inline'> };
+type NoteBlockSchema = Pick<DefaultBlockSchema, Exclude<typeof noteBlockTypes[number], 'callout' | 'imageAttachment' | 'fileAttachment'>>
+  & { callout: BlockConfig<'callout', Record<never, never>, 'inline'>;
+    imageAttachment: BlockConfig<'imageAttachment', typeof attachmentBlockProps, 'none'>;
+    fileAttachment: BlockConfig<'fileAttachment', typeof attachmentBlockProps, 'none'> };
 
 export type NoteBlock = Block<NoteBlockSchema>;
 export type NoteDocument = { version: 1; blocks: NoteBlock[] };
@@ -34,9 +37,22 @@ export function noteDocumentText(document: NoteDocument): string {
 }
 
 export function noteBlockText(block: NoteBlock): string {
+  if (block.type === 'imageAttachment' || block.type === 'fileAttachment') return block.props.name;
   return (block.content ?? []).map((part) => part.type === 'text'
     ? part.text
     : part.content.map((run) => run.text).join('')).join('');
+}
+
+export function noteAttachmentIds(document: NoteDocument): Set<string> {
+  const ids = new Set<string>();
+  function visit(blocks: NoteBlock[]) {
+    for (const block of blocks) {
+      if (block.type === 'imageAttachment' || block.type === 'fileAttachment') ids.add(block.props.attachmentId);
+      visit(block.children);
+    }
+  }
+  visit(document.blocks);
+  return ids;
 }
 
 export type NoteHeading = { id: string; title: string; level: number };
@@ -122,6 +138,15 @@ function isTextRun(value: unknown): boolean {
 }
 
 function hasValidContent(block: Record<string, unknown>): boolean {
+  if (block.type === 'imageAttachment' || block.type === 'fileAttachment') {
+    const props = block.props;
+    return block.content === undefined && isRecord(props)
+      && typeof props.attachmentId === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(props.attachmentId)
+      && typeof props.name === 'string' && props.name.trim().length > 0 && props.name.length <= 255
+      && typeof props.mimeType === 'string' && props.mimeType.length <= 255
+      && typeof props.size === 'number' && Number.isSafeInteger(props.size) && props.size >= 0 && props.size <= MAX_FILE_BYTES
+      && (block.type !== 'imageAttachment' || imageMimeTypes.includes(props.mimeType));
+  }
   if (block.type === 'codeBlock') return Array.isArray(block.content) && block.content.every(isTextRun);
   if (block.type === 'divider') return block.content === undefined;
   return Array.isArray(block.content) && block.content.every((item: unknown) =>

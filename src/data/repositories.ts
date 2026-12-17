@@ -7,6 +7,7 @@ import { localTransaction } from './localTransaction';
 import { taskStatus, weekdaysFromMask } from './recurrence';
 import { refreshRecurringTasks } from './recurringTasks';
 import { tombstoneTask, writeTask, type TaskInput, type TaskRow } from './taskStorage';
+import { assertNoUnsyncedAttachments } from './noteAttachments';
 
 type EntityTable = 'subjects' | 'schedule_slots' | 'tasks';
 
@@ -295,6 +296,8 @@ export async function countPendingSync(db: SQLiteDatabase, ownerId: string): Pro
 
 export async function clearOwnerData(db: SQLiteDatabase, ownerId: string): Promise<void> {
   await localTransaction(db, async () => {
+    await assertNoUnsyncedAttachments(db, ownerId);
+    await db.runAsync('DELETE FROM local_note_attachments WHERE owner_id=?', ownerId);
     await db.runAsync('DELETE FROM sync_queue WHERE owner_id=?', ownerId);
     await db.runAsync('DELETE FROM subject_note_versions WHERE owner_id=?', ownerId);
     await db.runAsync('DELETE FROM subject_notes WHERE owner_id=?', ownerId);

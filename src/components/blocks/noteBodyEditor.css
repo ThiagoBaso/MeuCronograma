@@ -170,6 +170,21 @@
 .mc-note-target { display: flex; flex-direction: column; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
 .mc-note-target small { font-size: 11px; color: #626e80; }
 
+.mc-note-attachment { width: 100%; box-sizing: border-box; margin: 8px 0; }
+.mc-note-file { padding: 10px 12px; background: #f5f7fa; border: 1px solid #e4e8ef; border-radius: 8px; }
+.mc-note-image img { display: block; max-width: 100%; max-height: 480px; height: auto; object-fit: contain; border-radius: 6px; }
+.mc-note-image-placeholder { min-height: 90px; background: #f5f7fa; display: grid; place-items: center; color: #69717d; font-size: 13px; }
+.mc-note-attachment-row { display: flex; align-items: center; gap: 10px; padding-top: 6px; }
+.mc-note-file-icon { color: #69717d; font-size: 23px; }
+.mc-note-attachment-info { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 2px; color: #333f50; font-size: 13px; overflow-wrap: anywhere; }
+.mc-note-attachment-info small { color: #69717d; font-size: 11px; }
+.mc-note-attachment button { min-height: 36px; padding: 6px 8px; border: 0; background: transparent; color: #005db7; cursor: pointer; font: inherit; font-size: 12px; }
+.mc-note-attachment button:focus-visible { outline: 2px solid #1a4b8c; border-radius: 4px; }
+.mc-note-attachment button:disabled { opacity: 0.5; cursor: default; }
+.mc-note-attachment-error { color: #ba1a1a; font-size: 12px; line-height: 1.5; }
+.mc-note-attachment-feedback { margin: 0 24px 10px; font-size: 13px; color: #69717d; }
+.mc-note-attachment-feedback.mc-note-attachment-error { color: #ba1a1a; }
+
 .mc-note-navigation { margin: 0 24px 10px; color: #586579; font-size: 13px; }
 .mc-note-navigation summary { min-height: 34px; align-content: center; cursor: pointer; }
 .mc-note-navigation-list { max-height: 160px; overflow-y: auto; padding: 2px 0 6px; }
@@ -211,7 +226,7 @@
 }
 
 .mc-note-editor .bn-editor {
-  padding: 0 24px;
+  padding: 0 24px var(--mc-note-writing-space, 50dvh);
   line-height: 1.55;
   min-height: 180px;
   color: #191c1e;
