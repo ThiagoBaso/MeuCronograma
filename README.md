@@ -32,6 +32,16 @@ Importação do portal da instituição, notas sem vínculo com uma disciplina, 
 
 Sem variáveis Supabase, o app continua disponível em modo visitante; login e sincronização ficam desabilitados. Nunca coloque uma chave `service_role` no app. Para envio de e-mails em produção, configure um provedor SMTP próprio no Supabase.
 
+## APK Android independente
+
+Execute `npm run android:apk` com o SDK Android e Java 17 disponíveis. O comando gera `dist/android/MeuCronograma-1.0.0-arm64.apk` e seu SHA-256, para celulares Android ARM64. O APK usa o identificador `com.meucronograma.app`, inclui o bundle nativo e o editor DOM e abre sem Metro ou computador. O uso como visitante continua disponível offline.
+
+A assinatura local é criada em `.android-signing/`, excluída do Git e protegida para o usuário atual no Windows. Guarde uma cópia privada dessa pasta, incluindo a chave e as credenciais, para instalar atualizações sem remover o app e seus dados. A configuração de publicação na Play Store será definida antes do lançamento comercial.
+
+O script gera o diretório `android/`, também excluído do Git, e usa `.expo/` para o cache de compilação. Aplica correções locais de caminhos do Windows ao prebuild e ao CMake. O backup automático do Android fica desativado e a seleção de anexos usa as permissões concedidas pelo seletor de arquivos. O backup completo do próprio app segue disponível em Configurações.
+
+No moto g86 5G, foram verificados primeira abertura em modo avião com Wi-Fi desligado, editor com texto e imagem, importação/abertura de PDF, criação/conclusão de atividade e reabertura de nota com anexos após encerrar o processo. A remoção das fontes de teste em Downloads preservou as cópias internas. TypeScript e 116 testes passaram. Esse APK possui armazenamento próprio em relação ao Expo Go e ao MeuCronograma Teste.
+
 ## Prévia no navegador
 
 - Execute `npm run web` e abra a URL local indicada pelo Expo. Se o servidor já estava aberto antes da criação de `metro.config.js`, encerre-o e reinicie; se necessário, use `npm run web -- --clear`.

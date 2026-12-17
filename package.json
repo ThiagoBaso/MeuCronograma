@@ -52,6 +52,7 @@
     "postinstall": "patch-package --error-on-fail",
     "start": "expo start",
     "android": "expo start --android",
+    "android:apk": "node scripts/build-android.cjs",
     "ios": "expo start --ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
