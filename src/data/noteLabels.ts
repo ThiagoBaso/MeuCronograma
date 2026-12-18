@@ -5,6 +5,13 @@ import { queueSync } from './database';
 import { nextUpdatedAt } from './time';
 
 export type NoteLabel = { id: string; name: string; selected: boolean };
+export type SubjectNoteLabel = { noteId: string; id: string; name: string };
+export async function listSubjectNoteLabels(db: SQLiteDatabase, ownerId: string, subjectId: string): Promise<SubjectNoteLabel[]> {
+  return db.getAllAsync<SubjectNoteLabel>(`SELECT DISTINCT n.id AS noteId,l.id,l.name FROM subject_notes n
+    JOIN note_label_links x ON x.note_id=n.id AND x.owner_id=n.owner_id AND x.deleted_at IS NULL
+    JOIN note_labels l ON l.id=x.label_id AND l.owner_id=x.owner_id AND l.deleted_at IS NULL
+    WHERE n.owner_id=? AND n.subject_id=? AND n.deleted_at IS NULL ORDER BY l.name COLLATE NOCASE,l.id,n.id`, ownerId, subjectId);
+}
 type Row = { id: string; name: string; updated_at: string; sync_version: number; deleted_at: string | null };
 type Link = { id: string; updated_at: string; sync_version: number; deleted_at: string | null };
 function nameFor(input: string) {

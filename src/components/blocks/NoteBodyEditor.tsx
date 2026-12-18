@@ -114,6 +114,10 @@ export interface NoteBodyEditorProps {
   editable: boolean;
   onDocumentChange: (document: NoteDocument) => Promise<void>;
   onOpenLink: (href: string) => Promise<void>;
+  title?: string;
+  labels?: string[];
+  onTitleChange?: (value: string) => Promise<void>;
+  onCreateBacklink?: (id: string) => Promise<void>;
   scrollOnWeb?: boolean;
   linkTargets?: NoteLinkTarget[];
   backlinks?: NoteLinkTarget[];
@@ -143,9 +147,12 @@ export default function NoteBodyEditor(props: NoteBodyEditorProps) {
   return mounted ? <MountedNoteBodyEditor {...props} /> : null;
 }
 
-function MountedNoteBodyEditor({ initialDocument, editable, onDocumentChange, onOpenLink, scrollOnWeb, linkTargets = [], backlinks = [],
+function MountedNoteBodyEditor({ initialDocument, editable, onDocumentChange, onOpenLink, onTitleChange, title, labels = [], onCreateBacklink, scrollOnWeb, linkTargets = [], backlinks = [],
   onPickAttachment, onResolveAttachment, onOpenAttachment }: NoteBodyEditorProps) {
-  const [openMenu, setOpenMenu] = useState<'actions' | 'convert' | 'links' | null>(null);
+  const [openMenu, setOpenMenu] = useState<'actions' | 'convert' | 'links' | 'backlinks' | null>(null);
+  const [localTitle, setLocalTitle] = useState(title ?? '');
+  const titleInput = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (document.activeElement !== titleInput.current) setLocalTitle(title ?? ''); }, [title]);
   const [linkQuery, setLinkQuery] = useState('');
   const [attaching, setAttaching] = useState(false);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
@@ -320,6 +327,8 @@ function MountedNoteBodyEditor({ initialDocument, editable, onDocumentChange, on
         </button>
         <button type="button" aria-label="Vincular página" title="Vincular página"
           aria-expanded={openMenu === 'links'} onClick={() => { setLinkQuery(''); setOpenMenu(openMenu === 'links' ? null : 'links'); }}>↗</button>
+        {onCreateBacklink && <button type="button" aria-label="Criar referência em outra página" title="Criar referência em outra página"
+          aria-expanded={openMenu === 'backlinks'} onClick={() => { setLinkQuery(''); setOpenMenu(openMenu === 'backlinks' ? null : 'backlinks'); }}>↙</button>}
         <button type="button" className="mc-note-more" aria-label="Ações do bloco" title="Ações do bloco"
           aria-expanded={openMenu !== null} onClick={() => setOpenMenu(openMenu ? null : 'actions')}>
           <span className="mc-note-more-icon" aria-hidden="true" />
@@ -329,12 +338,14 @@ function MountedNoteBodyEditor({ initialDocument, editable, onDocumentChange, on
           <button type="button" aria-label="Refazer" title="Refazer" onClick={act((value) => value.redo())}>↷</button>
         </div>
         {openMenu && <div className="mc-note-menu mc-note-actions" role="group" aria-label="Opções do bloco">
-          <div className="mc-note-menu-heading">{openMenu === 'actions' ? (currentTable ? 'Tabela' : 'Ações do bloco') : openMenu === 'links' ? 'Vincular página' : 'Transformar em'}</div>
-          {openMenu === 'links' && <input className="mc-note-link-search" aria-label="Buscar página para vincular"
+          <div className="mc-note-menu-heading">{openMenu === 'actions' ? (currentTable ? 'Tabela' : 'Ações do bloco') : openMenu === 'links' ? 'Vincular página' : openMenu === 'backlinks' ? 'Referenciar esta página em' : 'Transformar em'}</div>
+          {(openMenu === 'links' || openMenu === 'backlinks') && <input className="mc-note-link-search" aria-label="Buscar página para vincular"
             placeholder="Buscar página ou disciplina" value={linkQuery} onChange={(event) => setLinkQuery(event.target.value)} />}
-          <div className="mc-note-menu-list">{openMenu === 'links' ? <>
+          <div className="mc-note-menu-list">{openMenu === 'links' || openMenu === 'backlinks' ? <>
             {matchingLinks.map((target) => <button type="button" key={target.id} aria-label={`Vincular ${target.title}`}
-              onClick={act((value) => value.createLink(noteLink(target.id), target.title))}>
+              onClick={openMenu === 'links' ? act((value) => value.createLink(noteLink(target.id), target.title)) : () => {
+                setOpenMenu(null); void onCreateBacklink?.(target.id);
+              }}>
               <span className="mc-note-target"><span>{target.title}</span><small>{target.subjectName}</small></span>
             </button>)}
             {matchingLinks.length === 0 && <div className="mc-note-menu-empty">Nenhuma página encontrada</div>}
@@ -371,6 +382,11 @@ function MountedNoteBodyEditor({ initialDocument, editable, onDocumentChange, on
           </button>)}</div>
         </div>}
       </div>}
+      {onTitleChange && <div className="mc-note-page-heading">
+        {labels.length > 0 && <div className="mc-note-labels">{labels.map((label, index) => <span key={`${label}-${index}`} className="mc-note-label"><svg aria-hidden="true" width="11" height="11" viewBox="0 0 16 16" fill="currentColor"><path d="M1 2v5l7.1 7.1a1.5 1.5 0 0 0 2.1 0l4-4a1.5 1.5 0 0 0 0-2.1L7 1H2a1 1 0 0 0-1 1Zm3 1a1 1 0 1 1 0 2 1 1 0 0 1 0-2Z" /></svg> {label}</span>)}</div>}
+        <input ref={titleInput} aria-label="Título da anotação" className="mc-note-title" placeholder="Título da anotação"
+          value={localTitle} disabled={!editable} onChange={(event) => { const value = event.target.value; setLocalTitle(value); void onTitleChange(value); }} />
+      </div>}
       {attaching && <div className="mc-note-attachment-feedback" role="status">Adicionando arquivo…</div>}
       {attachmentError && <div className="mc-note-attachment-feedback mc-note-attachment-error" role="alert">{attachmentError}</div>}
       {headings.length > 0 && <details className="mc-note-navigation">
@@ -381,7 +397,7 @@ function MountedNoteBodyEditor({ initialDocument, editable, onDocumentChange, on
             style={{ paddingInlineStart: 10 + (heading.level - 1) * 12 }}>{heading.title}</button>)}
         </nav>
       </details>}
-      {backlinks.length > 0 && <details className="mc-note-navigation">
+      {backlinks.length > 0 && <details className="mc-note-navigation mc-note-backlinks">
         <summary>Referências a esta página</summary>
         <nav className="mc-note-navigation-list" aria-label="Páginas que citam esta anotação">
           {backlinks.map((page) => <button type="button" key={page.id} disabled={!editable}

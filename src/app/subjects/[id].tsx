@@ -1,12 +1,13 @@
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSQLiteContext } from 'expo-sqlite';
 import { EmptyState } from '@/components/EmptyState';
 import { SubjectEditor } from '@/components/SubjectEditor';
 import { getSubject } from '@/data/repositories';
 import { listSubjectNotes, noteAncestors, noteChildren } from '@/data/subjectNotes';
+import { listSubjectNoteLabels, type SubjectNoteLabel } from '@/data/noteLabels';
 import { useAuth } from '@/features/auth/AuthProvider';
 import { useTaskRefresh } from '@/features/useTaskRefresh';
 import { SUBJECT_COLORS, type SubjectNote, type SubjectWithSchedule } from '@/types/domain';
@@ -27,15 +28,20 @@ export default function SubjectScreen() {
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [query, setQuery] = useState('');
+  const [labels, setLabels] = useState<SubjectNoteLabel[]>([]);
+  const [labelId, setLabelId] = useState<string | null>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
 
   const reload = useCallback(async () => {
     if (!isReady || !ownerId) return;
     try {
-      const [nextSubject, nextNotes] = await Promise.all([
-        getSubject(db, ownerId, id), listSubjectNotes(db, ownerId, id),
+      const [nextSubject, nextNotes, nextLabels] = await Promise.all([
+        getSubject(db, ownerId, id), listSubjectNotes(db, ownerId, id), listSubjectNoteLabels(db, ownerId, id),
       ]);
       setSubject(nextSubject);
       setNotes(nextNotes);
+      setLabels(nextLabels);
+      setLabelId((selected) => selected && !nextLabels.some((label) => label.id === selected) ? null : selected);
       setError(null);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Não foi possível carregar a disciplina.');
@@ -45,9 +51,15 @@ export default function SubjectScreen() {
 
   const filtered = useMemo(() => {
     const needle = normalized(query.trim());
-    return needle ? notes.filter((note) => normalized(`${note.title}\n${note.content}`).includes(needle))
-      : noteChildren(notes, null);
-  }, [notes, query]);
+    const candidates = needle || labelId ? notes : noteChildren(notes, null);
+    return candidates.filter((note) => {
+      const attached = labels.filter((label) => label.noteId === note.id);
+      return (!labelId || attached.some((label) => label.id === labelId))
+        && (!needle || normalized(`${note.title}\n${note.content}\n${attached.map((label) => label.name).join('\n')}`).includes(needle));
+    });
+  }, [notes, query, labels, labelId]);
+  const availableLabels = [...new Map(labels.map((label) => [label.id, label])).values()];
+  const selectedLabel = availableLabels.find((label) => label.id === labelId);
   const color = SUBJECT_COLORS.find((item) => item.id === subject?.colorId)?.value ?? '#1A4B8C';
 
   return (
@@ -79,20 +91,23 @@ export default function SubjectScreen() {
               <FontAwesome name="plus" size={12} color="#005DB7" /><Text style={styles.link}>Nova anotação</Text>
             </Pressable>
           </View>
-          <View style={styles.search}>
+          <View style={styles.searchRow}><View style={styles.search}>
             <FontAwesome name="search" size={14} color="#69717D" />
             <TextInput accessibilityLabel="Buscar anotações" placeholder="Buscar anotações" placeholderTextColor="#858B94"
               value={query} onChangeText={setQuery} style={styles.searchInput} />
-          </View>
+          </View><Pressable accessibilityRole="button" accessibilityLabel="Filtrar por etiqueta" accessibilityState={{ selected: Boolean(labelId), expanded: filterOpen }} onPress={() => setFilterOpen(true)} style={[styles.filterButton, labelId && styles.filterActive]}>
+            <FontAwesome name="filter" size={17} color={labelId ? '#fff' : '#526071'} />
+          </Pressable></View>
+          {selectedLabel && <Pressable accessibilityRole="button" accessibilityLabel="Limpar filtro de etiqueta" onPress={() => setLabelId(null)} style={styles.activeLabel}><FontAwesome name="tag" size={11} color="#1A4B8C" /><Text style={styles.activeLabelText}>{selectedLabel.name}  ×</Text></Pressable>}
           {filtered.length === 0 ? <View style={styles.empty}>
-            <Text style={styles.emptyTitle}>{query.trim() ? 'Nenhuma anotação encontrada' : 'Seu caderno começa aqui'}</Text>
-            <Text style={styles.muted}>{query.trim() ? 'Tente outro título ou trecho do conteúdo.' : 'Crie páginas para registrar suas aulas, resumos e ideias.'}</Text>
+            <Text style={styles.emptyTitle}>{query.trim() || labelId ? 'Nenhuma anotação encontrada' : 'Seu caderno começa aqui'}</Text>
+            <Text style={styles.muted}>{query.trim() || labelId ? 'Experimente outra busca ou etiqueta.' : 'Crie páginas para registrar suas aulas, resumos e ideias.'}</Text>
           </View> : filtered.map((note) => <Pressable key={note.id} accessibilityRole="button" accessibilityLabel={`Abrir anotação ${note.title}`}
             onPress={() => router.push({ pathname: '/notes/[id]', params: { id: note.id } })} style={styles.noteRow}>
             <FontAwesome name="file-text-o" size={19} color="#69717D" style={styles.noteIcon} />
             <View style={styles.noteInfo}>
               <Text style={styles.noteTitle}>{note.title}</Text>
-              {query.trim().length > 0 && noteAncestors(notes, note).length > 0 &&
+              {(query.trim().length > 0 || labelId) && noteAncestors(notes, note).length > 0 &&
                 <Text style={styles.date}>{noteAncestors(notes, note).map((parent) => parent.title).join(' › ')}</Text>}
               {note.content.trim() ? <Text style={styles.preview} numberOfLines={2}>{note.content.trim().replace(/\s+/g, ' ')}</Text> : null}
               <Text style={styles.date}>Atualizada em {new Date(note.updatedAt).toLocaleDateString('pt-BR')}</Text>
@@ -101,6 +116,15 @@ export default function SubjectScreen() {
           </Pressable>)}
         </ScrollView>}
       {editing && subject && <SubjectEditor subject={subject} onClose={() => setEditing(false)} onSaved={reload} />}
+      <Modal visible={filterOpen} transparent animationType="fade" onRequestClose={() => setFilterOpen(false)}>
+        <View style={styles.filterBackdrop}><View style={styles.filterPanel}>
+          <View style={styles.filterHeader}><Text style={styles.filterTitle}>Filtrar por etiqueta</Text><Pressable accessibilityRole="button" onPress={() => setFilterOpen(false)}><Text style={styles.link}>Fechar</Text></Pressable></View>
+          <ScrollView keyboardShouldPersistTaps="handled"><Pressable accessibilityRole="button" accessibilityState={{ selected: !labelId }} onPress={() => { setLabelId(null); setFilterOpen(false); }} style={styles.filterOption}><Text style={styles.filterOptionText}>Todas as etiquetas{!labelId ? ' ✓' : ''}</Text></Pressable>
+            {availableLabels.map((label) => <Pressable key={label.id} accessibilityRole="button" accessibilityState={{ selected: labelId === label.id }} onPress={() => { setLabelId(label.id); setFilterOpen(false); }} style={styles.filterOption}><Text style={styles.filterOptionText}>{label.name}{labelId === label.id ? ' ✓' : ''}</Text></Pressable>)}
+            {availableLabels.length === 0 && <Text style={styles.muted}>Nenhuma etiqueta nas anotações desta disciplina.</Text>}
+          </ScrollView>
+        </View></View>
+      </Modal>
     </View>
   );
 }
@@ -120,7 +144,18 @@ const styles = StyleSheet.create({
   link: { color: '#005DB7', fontSize: 13, fontWeight: '600' },
   sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginTop: 28, marginBottom: 10 },
   sectionTitle: { color: '#191C1E', fontSize: 18, fontWeight: '600', flexShrink: 1 },
-  search: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#F1F3F6', borderRadius: 10, paddingHorizontal: 12 },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  search: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#F1F3F6', borderRadius: 10, paddingHorizontal: 12 },
+  filterButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F1F3F6', borderRadius: 10 },
+  filterActive: { backgroundColor: '#1A4B8C' },
+  activeLabel: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 8, paddingHorizontal: 9, paddingVertical: 5, borderRadius: 6, backgroundColor: '#EEF4FB' },
+  activeLabelText: { color: '#1A4B8C', fontSize: 12 },
+  filterBackdrop: { flex: 1, backgroundColor: '#0006', justifyContent: 'flex-end' },
+  filterPanel: { backgroundColor: '#fff', padding: 20, borderTopLeftRadius: 18, borderTopRightRadius: 18, maxHeight: '70%' },
+  filterHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
+  filterTitle: { fontSize: 18, fontWeight: '700', color: '#191C1E' },
+  filterOption: { minHeight: 44, justifyContent: 'center' },
+  filterOptionText: { fontSize: 15, color: '#191C1E' },
   searchInput: { flex: 1, minHeight: 44, color: '#191C1E', fontSize: 14 },
   empty: { gap: 6, paddingVertical: 32 },
   emptyTitle: { color: '#434750', fontSize: 16, fontWeight: '600' },

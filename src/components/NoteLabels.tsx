@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { deleteLabel, listLabels, saveLabel, setNoteLabel, type NoteLabel } from '@/data/noteLabels';
 
-export function NoteLabels({ db, ownerId, ensureNoteId, syncNow }: { db: SQLiteDatabase; ownerId: string; ensureNoteId: () => Promise<string | undefined>; syncNow: () => Promise<void> }) {
+export function NoteLabels({ db, ownerId, ensureNoteId, syncNow, onChanged }: { db: SQLiteDatabase; ownerId: string; ensureNoteId: () => Promise<string | undefined>; syncNow: () => Promise<void>; onChanged?: () => void }) {
   const [visible, setVisible] = useState(false); const [labels, setLabels] = useState<NoteLabel[]>([]);
   const [noteId, setNoteId] = useState<string>(); const [name, setName] = useState(''); const [editing, setEditing] = useState<string>();
   const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
@@ -15,7 +16,7 @@ export function NoteLabels({ db, ownerId, ensureNoteId, syncNow }: { db: SQLiteD
   }
   async function run(action: () => Promise<unknown>) {
     if (!noteId || busy) return; setBusy(true);
-    try { await action(); await reload(noteId); setError(''); void syncNow(); }
+    try { await action(); await reload(noteId); onChanged?.(); setError(''); void syncNow(); }
     catch (failure) { setError(failure instanceof Error ? failure.message : 'Não foi possível atualizar as etiquetas.'); }
     finally { setBusy(false); }
   }
@@ -25,13 +26,13 @@ export function NoteLabels({ db, ownerId, ensureNoteId, syncNow }: { db: SQLiteD
     else Alert.alert('Excluir etiqueta?', `“${label.name}” deixará de aparecer nas anotações.`, [{ text: 'Cancelar', style: 'cancel' }, { text: 'Excluir', style: 'destructive', onPress: execute }]);
   }
   return <>
-    <Pressable accessibilityRole="button" accessibilityLabel="Gerenciar etiquetas" disabled={busy} onPress={() => void open()} style={styles.open}><Text style={styles.link}>+ Etiquetas</Text></Pressable>
+    <Pressable accessibilityRole="button" accessibilityLabel="Gerenciar etiquetas" disabled={busy} onPress={() => void open()} style={{ minWidth: 40, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}><FontAwesome name="tag" size={17} color="#fff" /></Pressable>
     {!!error && !visible && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
     <Modal visible={visible} animationType="slide" transparent onRequestClose={() => setVisible(false)}>
-      <View style={styles.backdrop}><View style={styles.panel}>
+      <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}><View style={styles.panel}>
         <View style={styles.header}><Text style={styles.title}>Etiquetas</Text><Pressable accessibilityRole="button" onPress={() => setVisible(false)}><Text style={styles.link}>Concluído</Text></Pressable></View>
         <Text style={styles.hint}>Selecione as etiquetas desta anotação.</Text>
-        <View style={styles.form}><TextInput accessibilityLabel="Nome da etiqueta" placeholder="Nome da etiqueta" maxLength={80} value={name} onChangeText={setName} style={styles.input} />
+        <View style={styles.form}><TextInput accessibilityLabel="Nome da etiqueta" placeholder="Nome da etiqueta" placeholderTextColor="#69717D" maxLength={80} value={name} onChangeText={setName} style={styles.input} />
           <Pressable accessibilityRole="button" disabled={busy} onPress={() => void run(async () => { await saveLabel(db, ownerId, name, editing); setName(''); setEditing(undefined); })}><Text style={styles.link}>{editing ? 'Salvar' : 'Criar'}</Text></Pressable>
           {editing && <Pressable accessibilityRole="button" onPress={() => { setName(''); setEditing(undefined); }}><Text style={styles.link}>Cancelar</Text></Pressable>}
         </View>
@@ -41,7 +42,7 @@ export function NoteLabels({ db, ownerId, ensureNoteId, syncNow }: { db: SQLiteD
           <Pressable accessibilityRole="button" accessibilityLabel={`Editar ${label.name}`} onPress={() => { setEditing(label.id); setName(label.name); }}><Text style={styles.link}>Editar</Text></Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel={`Excluir ${label.name}`} onPress={() => remove(label)}><Text style={styles.remove}>Excluir</Text></Pressable>
         </View>)}</ScrollView>
-      </View></View>
+      </View></KeyboardAvoidingView>
     </Modal>
   </>;
 }

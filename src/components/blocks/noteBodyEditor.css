@@ -17,7 +17,10 @@
   display: flex;
   align-items: center;
   gap: 5px;
-  position: relative;
+  position: sticky;
+  top: 0;
+  z-index: 80;
+  background: #fff;
   margin: 0 24px 14px;
   padding-bottom: 9px;
   border-bottom: 1px solid #edf0f4;
@@ -188,6 +191,9 @@
 
 .mc-note-navigation { margin: 0 24px 10px; color: #586579; font-size: 13px; }
 .mc-note-navigation summary { min-height: 34px; align-content: center; cursor: pointer; }
+.mc-note-backlinks { margin-bottom: 4px; }
+.mc-note-backlinks summary { min-height: 28px; }
+.mc-note-backlinks .mc-note-navigation-list { padding-top: 0; padding-bottom: 3px; }
 .mc-note-navigation-list { max-height: 160px; overflow-y: auto; padding: 2px 0 6px; }
 .mc-note-navigation-list button {
   display: flex;
@@ -243,6 +249,11 @@
 }
 
 .mc-note-editor .bn-editor a { color: #005db7; }
+.mc-note-page-heading { margin: 0 24px 14px; }
+.mc-note-title { width: 100%; box-sizing: border-box; border: 0; outline: 0; padding: 0; background: transparent; color: #191c1e; font: 700 26px/1.4 system-ui, sans-serif; }
+.mc-note-title::placeholder { color: #969ca5; opacity: 1; }
+.mc-note-labels { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.mc-note-label { color: #526885; background: #eff3f8; border-radius: 5px; font: 11px/1.4 system-ui, sans-serif; padding: 2px 7px; }
 
 .mc-note-editor [data-content-type="table"] { min-width: 0; width: 100%; }
 .mc-note-editor [data-content-type="table"] .tableWrapper {

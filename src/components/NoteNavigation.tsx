@@ -12,7 +12,7 @@ export function NoteNavigation({ notes, noteId, parentId, subjectName, disabled,
     : parent ? [...noteAncestors(notes, parent), parent] : [];
   const children = noteId ? noteChildren(notes, noteId) : [];
   return <View style={styles.container}>
-    <View style={styles.row}>
+    {ancestors.length > 0 && <View style={styles.row}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.trail}>
         <View style={styles.row}>
           <Pressable accessibilityRole="button" accessibilityLabel="Abrir caderno da disciplina" disabled={disabled} onPress={onSubject}>
@@ -25,10 +25,7 @@ export function NoteNavigation({ notes, noteId, parentId, subjectName, disabled,
           </View>)}
         </View>
       </ScrollView>
-      <Pressable accessibilityRole="button" accessibilityLabel="Nova subpágina" disabled={disabled} onPress={onCreate} style={styles.create}>
-        <Text style={styles.link}>+ Subpágina</Text>
-      </Pressable>
-    </View>
+    </View>}
     {children.length > 0 && <ScrollView style={styles.children} keyboardShouldPersistTaps="handled">
       {children.map((note) => <Pressable key={note.id} accessibilityRole="button"
         accessibilityLabel={`Abrir subpágina ${note.title}`} disabled={disabled} onPress={() => onOpen(note.id)} style={styles.child}>

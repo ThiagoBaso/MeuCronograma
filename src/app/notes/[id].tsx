@@ -1,17 +1,19 @@
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import { Stack, useLocalSearchParams, usePreventRemove, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Linking, Platform, Pressable, StyleSheet, Text, TextInput, View, type AlertButton } from 'react-native';
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View, type AlertButton } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import { useSQLiteContext, type SQLiteDatabase } from 'expo-sqlite';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import NoteBodyEditor from '@/components/blocks/NoteBodyEditor';
 import { EmptyState } from '@/components/EmptyState';
 import { NoteNavigation } from '@/components/NoteNavigation';
 import { NoteHistoryModal } from '@/components/NoteHistoryModal';
 import { NoteLabels } from '@/components/NoteLabels';
+import { listLabels, type NoteLabel } from '@/data/noteLabels';
 import { restoreNoteVersion } from '@/data/noteVersions';
 import { getSubject } from '@/data/repositories';
-import { deleteSubjectNote, getSubjectNote, listSubjectNotes, listNoteLinkTargets, listNoteBacklinks, setSubjectNoteFavorite, type NoteLinkTarget } from '@/data/subjectNotes';
+import { appendIncomingNoteReference, deleteSubjectNote, getSubjectNote, listSubjectNotes, listNoteLinkTargets, listNoteBacklinks, setSubjectNoteFavorite, type NoteLinkTarget } from '@/data/subjectNotes';
 import { useAuth } from '@/features/auth/AuthProvider';
 import { useSubjectNoteAutosave } from '@/features/useSubjectNoteAutosave';
 import { useNoteAttachments } from '@/features/useNoteAttachments';
@@ -95,15 +97,24 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
 }) {
   const router = useRouter();
   const { syncStatus } = useAuth();
+  const insets = useSafeAreaInsets();
   const [initialDocument, setInitialDocument] = useState(() => initialNote?.document ?? textNoteDocument(initialNote?.content ?? '', randomUUID));
   const [editorGeneration, setEditorGeneration] = useState(0);
   const editorGenerationRef = useRef(0);
   const [history, setHistory] = useState<{ noteId: string; updatedAt: string } | null>(null);
   const [openingHistory, setOpeningHistory] = useState(false);
+  const [headerMenu, setHeaderMenu] = useState(false);
+  const [selectedLabels, setSelectedLabels] = useState<NoteLabel[]>([]);
   const { draft, updateDraft, noteId, saving, dirty, saveError, flush, getNoteId, ensureNoteId, acceptSavedDraft } = useSubjectNoteAutosave({
     db, ownerId, subjectId: subject.id, parentNoteId: initialNote ? undefined : parentId, initialNote, initialDocument, syncNow,
   });
   const { importing, onPickAttachment, onResolveAttachment, onOpenAttachment } = useNoteAttachments(db, ownerId, ensureNoteId, syncNow);
+  const refreshLabels = useCallback(async () => {
+    if (!noteId) { setSelectedLabels([]); return; }
+    try { setSelectedLabels((await listLabels(db, ownerId, noteId)).filter((label) => label.selected)); }
+    catch { setSelectedLabels([]); }
+  }, [db, ownerId, noteId, syncStatus]);
+  useTaskRefresh(refreshLabels);
   const updateDocument = useCallback(async (document: NoteDocument) => {
     if (editorGeneration !== editorGenerationRef.current) return;
     updateDraft({ document });
@@ -202,6 +213,15 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
     if (target) await openPage(target);
     else if (isNoteLink(href)) await Linking.openURL(href);
   }
+  const createBacklink = useCallback(async (targetId: string) => {
+    try {
+      const id = await ensureNoteId();
+      if (!id || !await flush()) throw new Error('Não foi possível salvar a anotação atual.');
+      await appendIncomingNoteReference(db, ownerId, id, targetId);
+      await reloadNavigation();
+      void syncNow();
+    } catch (failure) { setNavigationError(failure instanceof Error ? failure.message : 'Não foi possível criar a referência.'); }
+  }, [db, ownerId, ensureNoteId, flush, reloadNavigation, syncNow]);
   const [allowLeave, setAllowLeave] = useState(false);
   const leaving = useRef(false);
   const disablePrevention = usePreventRemove(!allowLeave && (dirty || saving || deleting || importing), ({ repeat }) => {
@@ -249,19 +269,29 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
   return (
     <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <Stack.Screen options={{ title: subject.name,
-        headerRight: () => <View style={styles.headerActions}>
+        header: () => <View style={{ paddingTop: insets.top, backgroundColor: '#1A4B8C' }}><View style={styles.compactHeader}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Voltar" onPress={() => { if (router.canGoBack()) router.back(); else router.replace({ pathname: '/subjects/[id]', params: { id: subject.id } }); }} style={styles.headerAction}><FontAwesome name="arrow-left" size={18} color="#fff" /></Pressable>
+          <Text numberOfLines={1} style={styles.compactTitle}>{subject.name}</Text>
+          <View style={styles.headerActions}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Nova subpágina" onPress={() => void createChild()} style={styles.headerAction}><FontAwesome name="file-o" size={18} color="#fff" /></Pressable>
+          <NoteLabels db={db} ownerId={ownerId} ensureNoteId={ensureNoteId} syncNow={syncNow} onChanged={() => void refreshLabels()} />
+          <Pressable accessibilityRole="button" accessibilityLabel="Mais opções da anotação" onPress={() => setHeaderMenu(true)} style={styles.headerAction}><FontAwesome name="ellipsis-v" size={19} color="#fff" /></Pressable>
+          </View></View></View>,
+      }} />
+      <Modal transparent visible={headerMenu} animationType="fade" onRequestClose={() => setHeaderMenu(false)}>
+        <Pressable style={styles.menuBackdrop} onPress={() => setHeaderMenu(false)}><View style={styles.menu}>
           {noteId && <Pressable accessibilityRole="button" accessibilityLabel="Abrir histórico de versões"
-            disabled={deleting || importing || favoriting || openingHistory || Boolean(history)} onPress={() => void openHistory()} style={styles.headerAction}>
-            <FontAwesome name="history" size={20} color="#fff" />
+            disabled={deleting || importing || favoriting || openingHistory || Boolean(history)} onPress={() => { setHeaderMenu(false); void openHistory(); }} style={styles.menuAction}>
+            <Text>Histórico de versões</Text>
           </Pressable>}
           <Pressable accessibilityRole="button" accessibilityLabel={favorite ? 'Remover dos favoritos' : 'Adicionar aos favoritos'}
-            accessibilityState={{ selected: favorite }} disabled={deleting || importing || favoriting || openingHistory || Boolean(history)} onPress={() => void toggleFavorite()} style={styles.headerAction}>
-            <FontAwesome name={favorite ? 'star' : 'star-o'} size={20} color={favorite ? '#FFE09A' : '#fff'} />
+            accessibilityState={{ selected: favorite }} disabled={deleting || importing || favoriting || openingHistory || Boolean(history)} onPress={() => { setHeaderMenu(false); void toggleFavorite(); }} style={styles.menuAction}>
+            <Text>{favorite ? 'Remover dos favoritos' : 'Adicionar aos favoritos'}</Text>
           </Pressable>
           {noteId && <Pressable accessibilityRole="button" accessibilityLabel="Excluir anotação"
-            disabled={deleting || importing || favoriting || openingHistory || Boolean(history)} onPress={remove} style={styles.headerAction}><FontAwesome name="trash-o" size={20} color="#fff" /></Pressable>}
-        </View>,
-      }} />
+            disabled={deleting || importing || favoriting || openingHistory || Boolean(history)} onPress={() => { setHeaderMenu(false); remove(); }} style={styles.menuAction}><Text>Excluir anotação</Text></Pressable>}
+        </View></Pressable>
+      </Modal>
       {saveError && <View style={styles.saveFeedback}>
         <Text accessibilityRole="alert" style={styles.saveError}>Não foi possível salvar. {saveError} Seu texto continua nesta tela.</Text>
         <Pressable accessibilityRole="button" disabled={saving || deleting} onPress={() => void flush()}>
@@ -279,13 +309,10 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
           <Text style={styles.saveError}>{navigationError}</Text>
           <Pressable accessibilityRole="button" onPress={() => void reloadNavigation()}><Text style={styles.link}>Atualizar páginas</Text></Pressable>
         </View>}
-        <TextInput accessibilityLabel="Título da anotação" placeholder="Título da anotação" placeholderTextColor="#969CA5"
-          autoFocus={!initialNote} editable={!deleting && !importing && !history && !openingHistory} value={draft.title}
-          onChangeText={(title) => updateDraft({ title })} style={styles.title} />
-        <NoteLabels db={db} ownerId={ownerId} ensureNoteId={ensureNoteId} syncNow={syncNow} />
         <View style={styles.body}>
           <NoteBodyEditor key={editorGeneration} initialDocument={initialDocument} editable={!deleting && !importing && !history && !openingHistory} onDocumentChange={updateDocument}
             onOpenLink={openLink} linkTargets={linkTargets} backlinks={backlinks} scrollOnWeb={Platform.OS === 'web'}
+            title={draft.title} labels={selectedLabels.map((label) => label.name)} onTitleChange={async (title) => updateDraft({ title })} onCreateBacklink={createBacklink}
             onPickAttachment={onPickAttachment} onResolveAttachment={onResolveAttachment} onOpenAttachment={onOpenAttachment}
             dom={{ style: styles.webView, showsHorizontalScrollIndicator: false }} />
         </View>
@@ -299,7 +326,7 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#fff' },
   loading: { marginTop: 40 },
   feedback: { padding: 20 },
-  document: { flex: 1, width: '100%', maxWidth: 760, alignSelf: 'center', paddingTop: 16 },
+  document: { flex: 1, width: '100%', maxWidth: 760, alignSelf: 'center', paddingTop: 4 },
   title: { color: '#191C1E', fontSize: 26, fontWeight: '700', padding: 0, minHeight: 48, marginHorizontal: 24, marginBottom: 6 },
   body: { flex: 1, minHeight: 0, overflow: 'hidden' },
   webView: { flex: 1, backgroundColor: '#fff' },
@@ -307,5 +334,13 @@ const styles = StyleSheet.create({
   saveError: { color: '#BA1A1A', fontSize: 13, lineHeight: 19 },
   headerAction: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   headerActions: { flexDirection: 'row', alignItems: 'center' },
+  compactHeader: { height: 44, flexDirection: 'row', alignItems: 'center' },
+  compactTitle: { flex: 1, color: '#fff', fontWeight: '600', fontSize: 16 },
+  labelRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginHorizontal: 24, marginBottom: 2 },
+  labelChip: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#EFF3F8', borderRadius: 5, paddingHorizontal: 7, paddingVertical: 2 },
+  labelText: { fontSize: 11, color: '#526885' },
+  menuBackdrop: { flex: 1, backgroundColor: '#0004', alignItems: 'flex-end', paddingTop: 52, paddingRight: 12 },
+  menu: { backgroundColor: '#fff', borderRadius: 10, minWidth: 210, padding: 6, elevation: 5 },
+  menuAction: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 },
   link: { color: '#005DB7', fontWeight: '600' },
 });

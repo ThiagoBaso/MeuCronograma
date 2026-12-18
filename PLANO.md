@@ -148,6 +148,12 @@ A verificação passou em TypeScript, **115 testes** e exportação dos bundles 
 
 ## Próximos passos
 
+**Busca no caderno:** o campo da disciplina pesquisa também nomes de etiquetas, sem diferenciar acentos ou maiúsculas. O botão de filtro ao lado restringe a lista a uma etiqueta usada naquela disciplina, combinando com o texto pesquisado e incluindo subpáginas. Etiquetas excluídas e dados de outras contas não entram no resultado. TypeScript e 140 testes passaram; o APK atualizado foi instalado no aparelho conectado.
+
+**Editor de anotações:** cabeçalho compacto com ações agrupadas; barra fixa acima do título e das etiquetas, que rolam com o conteúdo. A seta ↙ permite escolher outra anotação e acrescentar nela uma referência à página atual, preservando uma versão anterior e evitando repetir uma referência já existente. A operação é local e entra na fila normal de sincronização. Validação: TypeScript, 139 testes, interface e rolagem no navegador isolado, e criação da referência inversa com abertura da página de destino.
+
+**Preferência do usuário:** ao concluir uma entrega Android, se o celular estiver conectado via ADB, atualizar o aplicativo instalado preservando os dados. Testes no celular ficam a critério do pedido e das preferências já combinadas.
+
 ### Pendências obrigatórias antes do lançamento público
 
 Registro solicitado pelo usuário em 17/12. Revisar esta lista antes de liberar o app ao público; os itens abaixo continuam abertos.

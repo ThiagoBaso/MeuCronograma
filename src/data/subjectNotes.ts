@@ -1,7 +1,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { randomUUID } from 'expo-crypto';
 import type { SubjectNote } from '@/types/domain';
-import { linkedNoteIds, noteAttachmentIds, noteDocumentText, readNoteDocument, type NoteDocument } from '@/types/noteDocument';
+import { linkedNoteIds, noteAttachmentIds, noteDocumentText, noteLink, readNoteDocument, textNoteDocument, type NoteDocument } from '@/types/noteDocument';
 import { queueSync } from './database';
 import { localTransaction } from './localTransaction';
 import { nextUpdatedAt } from './time';
@@ -13,6 +13,26 @@ interface SubjectNoteRow {
   document_json?: string | null;
   parent_note_id?: string | null;
   favorited_at?: string | null;
+}
+
+/** Append a reference under the same serialized transaction used by autosave. */
+export async function appendIncomingNoteReference(db: SQLiteDatabase, ownerId: string, sourceId: string, destinationId: string): Promise<boolean> {
+  return localTransaction(db, async () => {
+    if (sourceId === destinationId) throw new Error('Escolha outra anotação.');
+    const source = await db.getFirstAsync<SubjectNoteRow>('SELECT * FROM subject_notes WHERE id=? AND owner_id=? AND deleted_at IS NULL', sourceId, ownerId);
+    const destination = await db.getFirstAsync<SubjectNoteRow>('SELECT * FROM subject_notes WHERE id=? AND owner_id=? AND deleted_at IS NULL', destinationId, ownerId);
+    if (!source || !destination) throw new Error('Uma das anotações não está disponível nesta conta.');
+    const document = destination.document_json ? readNoteDocument(destination.document_json) : textNoteDocument(destination.content, randomUUID);
+    if (linkedNoteIds(document).has(sourceId)) return false;
+    document.blocks.push({ id: randomUUID(), type: 'paragraph', props: { backgroundColor: 'default', textColor: 'default', textAlignment: 'left' },
+      content: [{ type: 'link', href: noteLink(sourceId), content: [{ type: 'text', text: source.title, styles: {} }] }], children: [] });
+    const updatedAt = nextUpdatedAt(destination.updated_at); const version = destination.sync_version + 1;
+    await recordNoteVersion(db, ownerId, destination, 'automatic', true);
+    await db.runAsync('UPDATE subject_notes SET content=?,document_json=?,updated_at=?,sync_version=? WHERE id=? AND owner_id=? AND deleted_at IS NULL',
+      noteDocumentText(document), JSON.stringify(document), updatedAt, version, destinationId, ownerId);
+    await queueSync(db, 'subject_notes', destinationId, ownerId, version);
+    return true;
+  });
 }
 
 function fromRow(row: SubjectNoteRow): SubjectNote {

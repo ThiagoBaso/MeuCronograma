@@ -9,14 +9,14 @@ import { internalNoteId, isNoteLink, noteLink, noteHeadings, linkedNoteIds, note
 import { synchronizeAccount } from './sync';
 import { createRemoteStore } from './testing/remoteStore';
 import { deleteTaskNote, listRoutineNotes, listTaskNotes, saveTaskNote } from './taskNotes';
-import { deleteSubjectNote, getSubjectNote, listSubjectNotes, saveSubjectNote, listNoteLinkTargets, noteAncestors, noteChildren,
+import { appendIncomingNoteReference, deleteSubjectNote, getSubjectNote, listSubjectNotes, saveSubjectNote, listNoteLinkTargets, noteAncestors, noteChildren,
   setSubjectNoteFavorite, listNotebookNotes, filterNotebookNotes, listNoteBacklinks, listTrashedNotes, restoreTrashedNote } from './subjectNotes';
 import { checkpointSubjectNote, getNoteVersion, listNoteVersions, restoreNoteVersion } from './noteVersions';
 import { getNoteAttachment, registerNoteAttachment, hasLocalNoteAttachments } from './noteAttachments';
 import { noteAttachmentIds } from '@/types/noteDocument';
 import { attachmentMimeType, assertAttachmentStorageKey, MAX_FILE_BYTES, MAX_IMAGE_BYTES, validateAttachment } from '@/types/noteAttachments';
 import { captureBackup, backupAlreadyImported, confirmBackupSaved } from './backups';
-import { saveLabel, deleteLabel, setNoteLabel, listLabels, noteIdsForLabel } from './noteLabels';
+import { saveLabel, deleteLabel, setNoteLabel, listLabels, noteIdsForLabel, listSubjectNoteLabels } from './noteLabels';
 import { createLocalBackup, inspectLocalBackup, restoreLocalBackup, saveLocalBackup } from '@/features/backupService';
 import { memoryBackupIO } from '@/features/testing/memoryBackupIO';
 import { unzipSync } from 'fflate';
@@ -149,6 +149,8 @@ it('saves and syncs labels and restores them from backup without exposing anothe
   await expect(saveLabel(db, ownerId, 'revisar')).rejects.toThrow('Já existe');
   await setNoteLabel(db, ownerId, noteId, labelId, true);
   expect(await noteIdsForLabel(db, ownerId, labelId)).toEqual([noteId]);
+  expect(await listSubjectNoteLabels(db, ownerId, subjectId)).toEqual([{ noteId, id: labelId, name: 'Revisar' }]);
+  expect(await listSubjectNoteLabels(db, 'other', subjectId)).toEqual([]);
   expect(await noteIdsForLabel(db, 'other', labelId)).toEqual([]);
   expect(await listLabels(db, ownerId, noteId)).toMatchObject([{ name: 'Revisar', selected: 1 }]);
   await saveLabel(db, ownerId, 'Importante', labelId);
@@ -163,6 +165,7 @@ it('saves and syncs labels and restores them from backup without exposing anothe
   await setNoteLabel(db, 'user', noteId, labelId, false); expect(await noteIdsForLabel(db, 'user', labelId)).toEqual([]);
   await setNoteLabel(db, 'user', noteId, labelId, true); await deleteLabel(db, 'user', labelId);
   expect(await listLabels(db, 'user')).toEqual([]); expect(await noteIdsForLabel(db, 'user', labelId)).toEqual([]);
+  expect(await listSubjectNoteLabels(db, 'user', subjectId)).toEqual([]);
   await preview.dispose(); await backup.dispose();
 });
 
@@ -1461,6 +1464,21 @@ it('preserves tables through local saves, history restore, sync and ZIP restore 
   expect(await getSubjectNote(db, 'wrong-owner', restoredTable.id)).toBeNull();
   expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
   await preview.dispose(); await backup.dispose();
+});
+
+it('adds an incoming reference atomically, preserves the destination and its history, and rejects another owner', async () => {
+  await migrateDatabase(db);
+  const subjectId = await saveSubject(db, ownerId, { name: 'Matéria', colorId: 'blue' });
+  const sourceId = await saveSubjectNote(db, ownerId, { subjectId, title: 'Origem', content: 'Texto fonte' });
+  const destinationId = await saveSubjectNote(db, ownerId, { subjectId, title: 'Destino', content: 'Conteúdo preservado' });
+  expect(await appendIncomingNoteReference(db, ownerId, sourceId, destinationId)).toBe(true);
+  const result = (await getSubjectNote(db, ownerId, destinationId))!;
+  expect(result.content).toBe('Conteúdo preservado\nOrigem');
+  expect(linkedNoteIds(result.document!)).toEqual(new Set([sourceId]));
+  expect(await listNoteVersions(db, ownerId, destinationId)).toContainEqual(expect.objectContaining({ content: 'Conteúdo preservado' }));
+  expect(await appendIncomingNoteReference(db, ownerId, sourceId, destinationId)).toBe(false);
+  await expect(appendIncomingNoteReference(db, 'other-owner', sourceId, destinationId)).rejects.toThrow('não está disponível');
+  expect((await getSubjectNote(db, ownerId, destinationId))!.content).toBe(result.content);
 });
 
 it('derives backlinks from nested links once per source, with current titles and owner isolation', async () => {
