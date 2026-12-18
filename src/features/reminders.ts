@@ -95,6 +95,7 @@ async function reconcile(db: SQLiteDatabase, ownerId: string): Promise<void> {
   const ours = scheduled.filter((item) => item.content.data?.marker === MARKER);
   const permission = await Notifications.getPermissionsAsync();
   const enabled = permission.granted && permission.status === 'granted';
+  const exact = enabled && Platform.OS === 'android' ? (await Notifications.getExactAlarmPermissionsAsync()).granted : true;
   if (enabled && Platform.OS === 'android') await Notifications.setNotificationChannelAsync(CHANNEL, {
     name: 'Lembretes de atividades', importance: Notifications.AndroidImportance.HIGH,
   });
@@ -107,14 +108,14 @@ async function reconcile(db: SQLiteDatabase, ownerId: string): Promise<void> {
     const data = item.content.data;
     const id = typeof data?.occurrence === 'string' ? data.occurrence : '';
     const next = target.get(id);
-    if (data?.owner === ownerId && next && data?.at === next.at && item.content.title === next.title && !valid.has(id)) valid.add(id);
+    if (data?.owner === ownerId && next && data?.at === next.at && data?.exact === exact && item.content.title === next.title && !valid.has(id)) valid.add(id);
     else await Notifications.cancelScheduledNotificationAsync(item.identifier);
   }
   for (const item of desired) {
     if (valid.has(item.id)) continue;
     await Notifications.scheduleNotificationAsync({
       content: { title: item.title, body: 'Você tem uma atividade programada.', sound: 'default',
-        data: { marker: MARKER, owner: ownerId, occurrence: item.id, at: item.at } },
+        data: { marker: MARKER, owner: ownerId, occurrence: item.id, at: item.at, exact } },
       trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(item.at), channelId: CHANNEL },
     });
   }
