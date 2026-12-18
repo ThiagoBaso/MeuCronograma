@@ -148,21 +148,25 @@ A verificação passou em TypeScript, **115 testes** e exportação dos bundles 
 
 ## Próximos passos
 
+**Objetivo atual:** preparar uma versão completa para uso pessoal e testes com um grupo restrito de amigos. Priorizar os recursos já aprovados, a estabilidade do uso cotidiano, o funcionamento offline, a proteção dos dados e a instalação simples para o grupo. Preparativos específicos de lançamento comercial, monetização e escala ficam para uma fase posterior. A privacidade, o isolamento entre contas e a preservação dos dados continuam necessários também nos testes.
+
 **Decisão do usuário:** relatórios de atividades recorrentes ficam para depois. Antes de implementá-los, definir o tratamento de ocorrências pendentes, atrasadas e canceladas na taxa de conclusão.
 
 **Lembretes de atividades:** opções desativado, no horário, ou 5, 10, 15, 30 minutos ou 1 hora antes, para atividades pontuais e recorrentes. A configuração é salva localmente, sincronizada com a conta e incluída nos backups. O agendamento ocorre no aparelho e funciona offline; concluir, cancelar ou editar uma ocorrência atualiza seus avisos. A permissão de notificações é solicitada ao ativar o lembrete e, no Android, é oferecido acesso à configuração de alarmes exatos.
 
 **Limites dos lembretes:** o aplicativo calcula até um ano de ocorrências sem materializá-las e agenda as próximas 400 no Android ou 60 no iOS, renovando a lista ao abrir ou usar o app. Se o aplicativo permanecer fechado até esgotar essa lista, ocorrências posteriores não serão avisadas até uma nova abertura. O Android pode atrasar avisos sem permissão para alarmes exatos; a web salva a preferência, mas não apresenta notificações. Validar entrega, reinício e permissões em dispositivos reais antes do lançamento.
 
-**Teste Android:** no Moto G86, uma notificação pontual chegou no horário com o app em segundo plano e a permissão de alarmes exatos ativa. Uma ocorrência recorrente agendada foi concluída antes do horário e seu alarme foi cancelado. Na ativação inicial da permissão, um alarme previamente aproximado atrasou; a reconciliação foi corrigida para reagendá-lo quando a permissão muda e conta com teste automatizado. Ainda falta validar o comportamento após reiniciar o aparelho e ampliar os testes de recorrência em dispositivos reais.
+**Teste Android:** no Moto G86, uma notificação pontual chegou no horário com o app em segundo plano e a permissão de alarmes exatos ativa. Uma ocorrência recorrente agendada foi concluída antes do horário e seu alarme foi cancelado. Na ativação inicial da permissão, um alarme previamente aproximado atrasou; a reconciliação foi corrigida para reagendá-lo quando a permissão muda e conta com teste automatizado. O usuário decidiu deixar para depois a validação após reiniciar o aparelho e os testes adicionais de recorrência; retomá-los antes do lançamento.
 
-**Segurança antes do lançamento:** a verificação do Supabase apontou proteção contra senhas vazadas desativada. A auditoria npm também apontou vulnerabilidade crítica em `cross-spawn`, usada pela cadeia de ferramentas; avaliar correção compatível com o Expo e o impacto real antes da distribuição, sem aplicar atualizações incompatíveis automaticamente.
+**Segurança antes do lançamento:** em 18/12/2026, `cross-spawn` foi atualizado de 7.0.6 para 7.1.2 e `terser` de 5.48.0 para 5.51.4 no lockfile. A auditoria npm deixou de apontar vulnerabilidades críticas ou altas, mantendo 22 alertas moderados relacionados a `glob` e `minimatch` e às ferramentas que os utilizam. A correção indicada pelo npm envolve mudanças incompatíveis de dependências: reavaliar versões compatíveis e sua exposição antes do lançamento, sem aplicar `audit fix --force`. O Supabase continua com a proteção nativa contra senhas vazadas desativada porque a organização está no plano gratuito e o recurso exige Pro ou superior; decidir e testar uma proteção efetiva no servidor antes do lançamento, sem depender de validação apenas no cliente.
 
 **Busca no caderno:** o campo da disciplina pesquisa também nomes de etiquetas, sem diferenciar acentos ou maiúsculas. O botão de filtro ao lado restringe a lista a uma etiqueta usada naquela disciplina, combinando com o texto pesquisado e incluindo subpáginas. Etiquetas excluídas e dados de outras contas não entram no resultado. TypeScript e 140 testes passaram; o APK atualizado foi instalado no aparelho conectado.
 
 **Editor de anotações:** cabeçalho compacto com ações agrupadas; barra fixa acima do título e das etiquetas, que rolam com o conteúdo. A seta ↙ permite escolher outra anotação e acrescentar nela uma referência à página atual, preservando uma versão anterior e evitando repetir uma referência já existente. A operação é local e entra na fila normal de sincronização. Validação: TypeScript, 139 testes, interface e rolagem no navegador isolado, e criação da referência inversa com abertura da página de destino.
 
 **Preferência do usuário:** ao concluir uma entrega Android, se o celular estiver conectado via ADB, atualizar o aplicativo instalado preservando os dados. Testes no celular ficam a critério do pedido e das preferências já combinadas.
+
+**Comunicação:** ao concluir uma implementação, indicar também o próximo passo recomendado.
 
 ### Pendências obrigatórias antes do lançamento público
 
