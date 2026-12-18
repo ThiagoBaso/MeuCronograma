@@ -4,7 +4,7 @@ import { BACKUP_COLUMNS, validateBackupData, type BackupAttachment, type BackupD
 import { SYNC_TABLES } from './syncTables';
 import { localTransaction } from './localTransaction';
 import { occurrenceId } from './recurringTasks';
-import { internalNoteId, noteLink, readNoteDocument, type NoteBlock } from '@/types/noteDocument';
+import { internalNoteId, noteLink, noteInlineContents, readNoteDocument, type NoteBlock } from '@/types/noteDocument';
 import { attachmentStorageKey } from '@/types/noteAttachments';
 
 export async function captureBackup(db: SQLiteDatabase, ownerId: string) {
@@ -49,7 +49,7 @@ export async function planBackupRestore(data: BackupData) {
     function visit(blocks: NoteBlock[]) {
       for (const block of blocks) {
         if (block.type === 'imageAttachment' || block.type === 'fileAttachment') block.props = { ...block.props, attachmentId: map('attachments', block.props.attachmentId) };
-        for (const part of block.content ?? []) {
+        for (const part of noteInlineContents(block).flat()) {
           if (part.type === 'link') { const id = internalNoteId(part.href); if (id) part.href = noteLink(map('subject_notes', id)); }
         }
         visit(block.children);
@@ -61,7 +61,7 @@ export async function planBackupRestore(data: BackupData) {
   const tables = {} as BackupData['tables'];
   for (const table of SYNC_TABLES) tables[table] = data.tables[table].map((source) => {
     const row: BackupRow = { ...source, id: map(table, String(source.id)) };
-    const refs: Record<string, string> = { subject_id: 'subjects', task_id: 'tasks', series_id: 'task_series', note_id: 'subject_notes', parent_note_id: 'subject_notes', root_id: 'roots', recurrence_root_id: 'roots' };
+    const refs: Record<string, string> = { subject_id: 'subjects', task_id: 'tasks', series_id: 'task_series', note_id: 'subject_notes', label_id: 'note_labels', parent_note_id: 'subject_notes', root_id: 'roots', recurrence_root_id: 'roots' };
     for (const [column, target] of Object.entries(refs)) if (typeof source[column] === 'string') row[column] = map(target, source[column]);
     if (typeof source.document_json === 'string') row.document_json = rewriteDocument(source.document_json);
     return row;

@@ -142,6 +142,7 @@
 
 .mc-note-menu-list button:hover,
 .mc-note-menu-list button[aria-selected="true"] { background: #edf3fb; }
+.mc-note-menu-list button:disabled { opacity: 0.45; cursor: default; }
 
 .mc-note-glyph {
   display: grid;
@@ -242,6 +243,25 @@
 }
 
 .mc-note-editor .bn-editor a { color: #005db7; }
+
+.mc-note-editor [data-content-type="table"] { min-width: 0; width: 100%; }
+.mc-note-editor [data-content-type="table"] .tableWrapper {
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 4px 1px 12px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #b8c5d6 transparent;
+}
+.mc-note-editor [data-content-type="table"] table { font-size: 14px; line-height: 1.5; }
+.mc-note-editor [data-content-type="table"] th,
+.mc-note-editor [data-content-type="table"] td { border-color: #dfe6ef; padding: 9px 11px; }
+.mc-note-editor .bn-editor [data-content-type="table"] .tableWrapper th,
+.mc-note-editor .bn-editor [data-content-type="table"] .tableWrapper td { min-width: 140px !important; }
+.mc-note-editor [data-content-type="table"] th { background: #f5f7fa; color: #233044; }
+.mc-note-editor [data-content-type="table"] td > p,
+.mc-note-editor [data-content-type="table"] th > p { min-height: 24px; }
 
 .mc-note-editor .bn-side-menu button.bn-side-menu-button {
   display: grid;

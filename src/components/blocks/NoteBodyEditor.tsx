@@ -10,6 +10,7 @@ import './noteBodyEditor.css';
 import { BlockNoteSchema, defaultBlockSpecs } from '@blocknote/core';
 import { filterSuggestionItems, insertOrUpdateBlockForSlashMenu, SuggestionMenu } from '@blocknote/core/extensions';
 import { pt } from '@blocknote/core/locales';
+import { addRowAfter, addColumnAfter, deleteRow, deleteColumn, toggleHeaderRow } from '@tiptap/pm/tables';
 import { BlockNoteView } from '@blocknote/mantine';
 import {
   createReactBlockSpec, DragHandleButton, FormattingToolbar, FormattingToolbarController, SideMenu, SideMenuController,
@@ -32,11 +33,11 @@ const createCallout = createReactBlockSpec(
 );
 
 const { paragraph, heading, bulletListItem, numberedListItem, checkListItem, toggleListItem,
-  quote, divider, codeBlock } = defaultBlockSpecs;
+  quote, divider, codeBlock, table } = defaultBlockSpecs;
 
 const schema = BlockNoteSchema.create({
   blockSpecs: { paragraph, heading, bulletListItem, numberedListItem, checkListItem, toggleListItem,
-    quote, divider, codeBlock, callout: createCallout(), imageAttachment: createImageAttachment(), fileAttachment: createFileAttachment() },
+    quote, divider, codeBlock, table, callout: createCallout(), imageAttachment: createImageAttachment(), fileAttachment: createFileAttachment() },
 });
 
 type Editor = typeof schema.BlockNoteEditor;
@@ -44,7 +45,7 @@ type BlockChoice = {
   title: string;
   glyph: string;
   aliases: string[];
-  block: typeof schema.PartialBlock;
+  block: Exclude<typeof schema.PartialBlock, { type?: 'imageAttachment' | 'fileAttachment' }> & { type: NoteBlock['type'] };
 };
 
 const choices: BlockChoice[] = [
@@ -60,6 +61,10 @@ const choices: BlockChoice[] = [
   { title: 'Destaque', glyph: '!', aliases: ['aviso', 'callout'], block: { type: 'callout' } },
   { title: 'Divisória', glyph: '—', aliases: ['divisoria', 'div', 'linha'], block: { type: 'divider' } },
   { title: 'Código', glyph: '</>', aliases: ['codigo', 'code'], block: { type: 'codeBlock' } },
+  { title: 'Tabela', glyph: '▦', aliases: ['tabela', 'table', 'grade'], block: { type: 'table', content: {
+    type: 'tableContent', headerRows: 1, columnWidths: [150, 150, 150],
+    rows: Array.from({ length: 3 }, () => ({ cells: ['', '', ''] })),
+  } } },
 ];
 
 type BlockSuggestion = Pick<BlockChoice, 'title' | 'aliases' | 'glyph'> & { onItemClick: () => void };
@@ -183,6 +188,7 @@ function MountedNoteBodyEditor({ initialDocument, editable, onDocumentChange, on
   }, [scrollOnWeb]);
   const editor = useCreateBlockNote({
     schema,
+    tables: { headers: true, splitCells: false, cellBackgroundColor: false, cellTextColor: false },
     initialContent: initialDocument.blocks,
     dictionary: {
       ...pt,
@@ -195,6 +201,10 @@ function MountedNoteBodyEditor({ initialDocument, editable, onDocumentChange, on
     editor,
     selector: () => noteHeadings({ version: 1, blocks: editor.document }),
   });
+  const currentTable = useEditorState({ editor, selector: () => {
+    const current = editor.getTextCursorPosition().block;
+    return current.type === 'table' ? current : null;
+  } });
 
   function jumpToHeading(id: string) {
     const target = editor.domElement?.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`);
@@ -250,12 +260,25 @@ function MountedNoteBodyEditor({ initialDocument, editable, onDocumentChange, on
     } finally { setAttaching(false); }
   }
 
+  function prepareTableInsertion(block: Pick<NoteBlock, 'id' | 'type'>) {
+    if (block.type !== 'table') return;
+    if (!editor.getNextBlock(block)) editor.insertBlocks([{ type: 'paragraph' }], block, 'after');
+    editor.setTextCursorPosition(block, 'start');
+  }
+
   function changeBlock(choice: BlockChoice) {
     const current = editor.getTextCursorPosition().block;
-    if (choice.block.type === 'divider' && noteBlockText(current).trim()) {
-      const [divider] = editor.insertBlocks([choice.block], current, 'after');
-      editor.setTextCursorPosition(divider);
-    } else if (choice.block.type === 'codeBlock') {
+    if (choice.block.type === 'table') {
+      const block = noteBlockText(current).trim()
+        ? editor.insertBlocks([choice.block], current, 'after')[0] : editor.updateBlock(current, choice.block);
+      prepareTableInsertion(block);
+    } else if (choice.block.type === 'divider') {
+      if (!noteBlockText(current).trim()) editor.updateBlock(current, choice.block);
+      else {
+        const [divider] = editor.insertBlocks([choice.block], current, 'after');
+        editor.setTextCursorPosition(divider);
+      }
+    } else if (choice.block.type === 'codeBlock' || current.type === 'table') {
       editor.updateBlock(current, { ...choice.block, content: noteBlockText(current) });
     } else {
       editor.updateBlock(current, choice.block);
@@ -306,7 +329,7 @@ function MountedNoteBodyEditor({ initialDocument, editable, onDocumentChange, on
           <button type="button" aria-label="Refazer" title="Refazer" onClick={act((value) => value.redo())}>↷</button>
         </div>
         {openMenu && <div className="mc-note-menu mc-note-actions" role="group" aria-label="Opções do bloco">
-          <div className="mc-note-menu-heading">{openMenu === 'actions' ? 'Ações do bloco' : openMenu === 'links' ? 'Vincular página' : 'Transformar em'}</div>
+          <div className="mc-note-menu-heading">{openMenu === 'actions' ? (currentTable ? 'Tabela' : 'Ações do bloco') : openMenu === 'links' ? 'Vincular página' : 'Transformar em'}</div>
           {openMenu === 'links' && <input className="mc-note-link-search" aria-label="Buscar página para vincular"
             placeholder="Buscar página ou disciplina" value={linkQuery} onChange={(event) => setLinkQuery(event.target.value)} />}
           <div className="mc-note-menu-list">{openMenu === 'links' ? <>
@@ -316,6 +339,17 @@ function MountedNoteBodyEditor({ initialDocument, editable, onDocumentChange, on
             </button>)}
             {matchingLinks.length === 0 && <div className="mc-note-menu-empty">Nenhuma página encontrada</div>}
           </> : openMenu === 'actions' ? <>
+            {currentTable && <>
+              <button type="button" onClick={act((value) => { value.exec(addRowAfter); })}>Inserir linha abaixo</button>
+              <button type="button" onClick={act((value) => { value.exec(addColumnAfter); })}>Inserir coluna à direita</button>
+              <button type="button" disabled={currentTable.content.rows.length <= 1}
+                onClick={act((value) => { value.exec(deleteRow); })}>Excluir linha</button>
+              <button type="button" disabled={currentTable.content.columnWidths.length <= 1}
+                onClick={act((value) => { value.exec(deleteColumn); })}>Excluir coluna</button>
+              <button type="button" onClick={act((value) => { value.exec(toggleHeaderRow); })}>
+                {currentTable.content.headerRows ? 'Remover cabeçalho' : 'Usar primeira linha como cabeçalho'}
+              </button>
+            </>}
             {onPickAttachment && <>
               <button type="button" disabled={attaching} onClick={() => void insertAttachment('image')}>Inserir imagem</button>
               <button type="button" disabled={attaching} onClick={() => void insertAttachment('file')}>Anexar arquivo</button>
@@ -358,7 +392,7 @@ function MountedNoteBodyEditor({ initialDocument, editable, onDocumentChange, on
         </nav>
       </details>}
       <BlockNoteView editor={editor} editable={editable} theme="light" slashMenu={false} sideMenu={false}
-        formattingToolbar={false} emojiPicker={false}
+        formattingToolbar={false} emojiPicker={false} tableHandles={false}
         onChange={() => { void onDocumentChange({ version: 1, blocks: editor.document }); }}>
         {editable && <FormattingToolbarController formattingToolbar={NoteFormattingToolbar} />}
         {editable && <SideMenuController sideMenu={NoteDragHandle} />}
@@ -368,7 +402,9 @@ function MountedNoteBodyEditor({ initialDocument, editable, onDocumentChange, on
           onItemClick={(item) => item.onItemClick()}
           getItems={async (query) => filterSuggestionItems(
           [...choices.map(({ title, aliases, glyph, block }) => ({
-            title, aliases, glyph, onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, block),
+            title, aliases, glyph, onItemClick: () => {
+              prepareTableInsertion(insertOrUpdateBlockForSlashMenu(editor, block));
+            },
           })), ...(onPickAttachment ? [
             { title: 'Imagem', aliases: ['foto', 'image', 'imagem'], glyph: '▧', onItemClick: () => { void insertAttachment('image', true); } },
             { title: 'Arquivo', aliases: ['anexo', 'pdf', 'file'], glyph: '▤', onItemClick: () => { void insertAttachment('file', true); } },

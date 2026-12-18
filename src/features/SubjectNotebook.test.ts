@@ -41,6 +41,7 @@ const mockVersion: NoteVersionDocument = {
 
 jest.mock('@react-native-vector-icons/fontawesome', () => ({ FontAwesome: () => null }));
 jest.mock('@/components/ColorOptions', () => ({ ColorOptions: () => null }));
+jest.mock('@/data/noteLabels', () => ({ listLabels: jest.fn(async () => []), noteIdsForLabel: jest.fn(async () => []), saveLabel: jest.fn(), deleteLabel: jest.fn(), setNoteLabel: jest.fn() }));
 jest.mock('@/components/blocks/NoteBodyEditor', () => ({
   __esModule: true,
   default: ({ initialDocument, editable, onDocumentChange }: NoteBodyEditorProps) => {

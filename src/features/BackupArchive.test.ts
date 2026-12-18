@@ -34,6 +34,19 @@ it('rejects a changed attachment even inside a well-formed ZIP and cleans all st
   expect([...store.files.keys()].sort()).toEqual(before);
 });
 
+it('accepts a verified backup from before labels existed', async () => {
+  const { store, entries } = await fixture();
+  const envelope = JSON.parse(strFromU8(entries['manifest.json']));
+  delete envelope.data.tables.note_labels;
+  delete envelope.data.tables.note_label_links;
+  envelope.sha256 = createHash('sha256').update(JSON.stringify(envelope.data)).digest('hex');
+  entries['manifest.json'] = strToU8(JSON.stringify(envelope));
+  const backup = await readBackupArchive(store.io, store.source(zipSync(entries)));
+  expect(backup.data.tables.note_labels).toEqual([]);
+  expect(backup.data.tables.note_label_links).toEqual([]);
+  await backup.dispose();
+});
+
 it('rejects corrupted metadata before restoring files', async () => {
   const { store, entries } = await fixture();
   const envelope = JSON.parse(strFromU8(entries['manifest.json']));

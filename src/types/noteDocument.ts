@@ -4,6 +4,7 @@ import { attachmentBlockProps, imageMimeTypes, MAX_FILE_BYTES } from './noteAtta
 export const noteBlockTypes = [
   'paragraph', 'heading', 'bulletListItem', 'numberedListItem', 'checkListItem',
   'toggleListItem', 'quote', 'callout', 'divider', 'codeBlock', 'imageAttachment', 'fileAttachment',
+  'table',
 ] as const;
 
 type NoteBlockSchema = Pick<DefaultBlockSchema, Exclude<typeof noteBlockTypes[number], 'callout' | 'imageAttachment' | 'fileAttachment'>>
@@ -38,9 +39,22 @@ export function noteDocumentText(document: NoteDocument): string {
 
 export function noteBlockText(block: NoteBlock): string {
   if (block.type === 'imageAttachment' || block.type === 'fileAttachment') return block.props.name;
-  return (block.content ?? []).map((part) => part.type === 'text'
+  if (block.type === 'table') return block.content.rows.map((row) => row.cells.map((cell) =>
+    inlineText(Array.isArray(cell) ? cell : cell.content)).join('\t')).join('\n');
+  return inlineText(block.content ?? []);
+}
+
+function inlineText(content: NonNullable<Extract<NoteBlock, { type: 'paragraph' }>['content']>): string {
+  return content.map((part) => part.type === 'text'
     ? part.text
     : part.content.map((run) => run.text).join('')).join('');
+}
+
+/** Includes both current table cells and the older inline-array cell shape. */
+export function noteInlineContents(block: NoteBlock) {
+  if (block.type === 'table') return block.content.rows.flatMap((row) =>
+    row.cells.map((cell) => Array.isArray(cell) ? cell : cell.content));
+  return [block.content ?? []];
 }
 
 export function noteAttachmentIds(document: NoteDocument): Set<string> {
@@ -73,7 +87,7 @@ export function linkedNoteIds(document: NoteDocument): Set<string> {
   const targets = new Set<string>();
   function visit(blocks: NoteBlock[]) {
     for (const block of blocks) {
-      for (const part of block.content ?? []) {
+      for (const part of noteInlineContents(block).flat()) {
         if (part.type === 'link') {
           const id = internalNoteId(part.href);
           if (id) targets.add(id);
@@ -138,6 +152,7 @@ function isTextRun(value: unknown): boolean {
 }
 
 function hasValidContent(block: Record<string, unknown>): boolean {
+  if (block.type === 'table') return hasValidTable(block.content);
   if (block.type === 'imageAttachment' || block.type === 'fileAttachment') {
     const props = block.props;
     return block.content === undefined && isRecord(props)
@@ -149,8 +164,59 @@ function hasValidContent(block: Record<string, unknown>): boolean {
   }
   if (block.type === 'codeBlock') return Array.isArray(block.content) && block.content.every(isTextRun);
   if (block.type === 'divider') return block.content === undefined;
-  return Array.isArray(block.content) && block.content.every((item: unknown) =>
+  return hasValidInlineContent(block.content);
+}
+
+function hasValidInlineContent(content: unknown): boolean {
+  return Array.isArray(content) && content.every((item: unknown) =>
     isTextRun(item) || (isRecord(item) && item.type === 'link'
       && typeof item.href === 'string' && isNoteLink(item.href)
       && Array.isArray(item.content) && item.content.every(isTextRun)));
+}
+
+function hasValidTable(content: unknown): boolean {
+  if (!isRecord(content) || content.type !== 'tableContent' || !Array.isArray(content.rows)
+    || !Array.isArray(content.columnWidths) || !content.rows.length || !content.columnWidths.length) return false;
+  const rows = content.rows;
+  const width = content.columnWidths.length;
+  // Bound grid validation before allocating occupancy arrays for pasted/remote data.
+  if (rows.length * width > 10_000 || !content.columnWidths.every((value) =>
+    value == null || (typeof value === 'number' && Number.isFinite(value) && value > 0))) return false;
+  for (const [key, maximum] of [['headerRows', rows.length], ['headerCols', width]] as const) {
+    const value = content[key];
+    if (value !== undefined && (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > maximum)) return false;
+  }
+  const occupied = Array.from({ length: rows.length }, () => Array<boolean>(width).fill(false));
+  for (let r = 0; r < rows.length; r++) {
+    const row = rows[r];
+    if (!isRecord(row) || !Array.isArray(row.cells)) return false;
+    let column = 0;
+    for (const cell of row.cells) {
+      while (occupied[r][column]) column++;
+      let colspan = 1, rowspan = 1;
+      if (Array.isArray(cell)) {
+        if (!hasValidInlineContent(cell)) return false;
+      } else {
+        if (!isRecord(cell) || cell.type !== 'tableCell' || !isRecord(cell.props)
+          || !hasValidInlineContent(cell.content)) return false;
+        const props = cell.props;
+        if (typeof props.backgroundColor !== 'string' || typeof props.textColor !== 'string'
+          || !['left', 'center', 'right', 'justify'].includes(String(props.textAlignment))) return false;
+        for (const key of ['colspan', 'rowspan']) {
+          if (props[key] !== undefined && (typeof props[key] !== 'number'
+            || !Number.isInteger(props[key]) || (props[key] as number) < 1)) return false;
+        }
+        colspan = (props.colspan as number | undefined) ?? 1;
+        rowspan = (props.rowspan as number | undefined) ?? 1;
+      }
+      if (column + colspan > width || r + rowspan > rows.length) return false;
+      for (let y = r; y < r + rowspan; y++) for (let x = column; x < column + colspan; x++) {
+        if (occupied[y][x]) return false;
+        occupied[y][x] = true;
+      }
+      column += colspan;
+    }
+    if (!occupied[r].every(Boolean)) return false;
+  }
+  return true;
 }

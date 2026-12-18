@@ -16,6 +16,7 @@ import { getNoteAttachment, registerNoteAttachment, hasLocalNoteAttachments } fr
 import { noteAttachmentIds } from '@/types/noteDocument';
 import { attachmentMimeType, assertAttachmentStorageKey, MAX_FILE_BYTES, MAX_IMAGE_BYTES, validateAttachment } from '@/types/noteAttachments';
 import { captureBackup, backupAlreadyImported, confirmBackupSaved } from './backups';
+import { saveLabel, deleteLabel, setNoteLabel, listLabels, noteIdsForLabel } from './noteLabels';
 import { createLocalBackup, inspectLocalBackup, restoreLocalBackup, saveLocalBackup } from '@/features/backupService';
 import { memoryBackupIO } from '@/features/testing/memoryBackupIO';
 import { unzipSync } from 'fflate';
@@ -98,7 +99,7 @@ it('rolls back the backup confirmation migration and can apply it again without 
   expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 11 });
   await migrateDatabase(db); await migrateDatabase(db);
   expect(sqlite.prepare('SELECT * FROM backup_imports').all()).toHaveLength(1);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 13 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 14 });
 });
 
 it('retries an interrupted attachment transfer migration without losing notes, files or queued edits', async () => {
@@ -121,6 +122,48 @@ it('retries an interrupted attachment transfer migration without losing notes, f
   expect(sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all()).toEqual(queue);
   expect(sqlite.prepare('SELECT uploaded_at,local_available FROM local_note_attachments').get()).toEqual({ uploaded_at: null, local_available: 1 });
   expect((await getNoteAttachment(db, ownerId, 'old-file')).noteId).toBe(noteId);
+});
+
+it('rolls back an interrupted label migration, preserving notes and queued work', async () => {
+  const transaction = db.withTransactionAsync.bind(db);
+  const migration = jest.spyOn(db, 'withTransactionAsync');
+  for (let version = 2; version <= 13; version++) migration.mockImplementationOnce(transaction);
+  migration.mockImplementationOnce(async () => transaction(async () => {
+    await db.execAsync('CREATE TABLE note_labels(id TEXT)'); throw new Error('interrupted v14');
+  }));
+  await expect(migrateDatabase(db)).rejects.toThrow('interrupted v14');
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 13 });
+  const subjectId = await saveSubject(db, ownerId, { name: 'Preservada', colorId: 'blue' });
+  const id = await saveSubjectNote(db, ownerId, { subjectId, title: 'Nota', content: 'Texto anterior' });
+  const queued = sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all();
+  migration.mockRestore(); await migrateDatabase(db);
+  expect((await getSubjectNote(db, ownerId, id))?.content).toBe('Texto anterior');
+  expect(sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all()).toEqual(queued);
+});
+
+it('saves and syncs labels and restores them from backup without exposing another owner', async () => {
+  await migrateDatabase(db);
+  const subjectId = await saveSubject(db, ownerId, { name: 'Etiquetas', colorId: 'blue' });
+  const noteId = await saveSubjectNote(db, ownerId, { subjectId, title: 'Página', content: 'Texto' });
+  const labelId = await saveLabel(db, ownerId, 'Revisar');
+  await expect(saveLabel(db, ownerId, 'revisar')).rejects.toThrow('Já existe');
+  await setNoteLabel(db, ownerId, noteId, labelId, true);
+  expect(await noteIdsForLabel(db, ownerId, labelId)).toEqual([noteId]);
+  expect(await noteIdsForLabel(db, 'other', labelId)).toEqual([]);
+  expect(await listLabels(db, ownerId, noteId)).toMatchObject([{ name: 'Revisar', selected: 1 }]);
+  await saveLabel(db, ownerId, 'Importante', labelId);
+  const remote = createRemoteStore(); await synchronizeAccount(db, 'user', ownerId, remote.client);
+  expect(remote.getRows('note_labels')).toMatchObject([{ name: 'Importante' }]);
+  await clearOwnerData(db, 'user'); await synchronizeAccount(db, 'user', ownerId, remote.client);
+  expect(await noteIdsForLabel(db, 'user', labelId)).toEqual([noteId]);
+  const store = memoryBackupIO(); const backup = await createLocalBackup(db, 'user', undefined, store.io); store.select(backup.key);
+  const preview = (await inspectLocalBackup(undefined, store.io))!; await restoreLocalBackup(db, 'copy', preview);
+  const restored = await listLabels(db, 'copy'); expect(restored).toHaveLength(1);
+  const restoredIds = await noteIdsForLabel(db, 'copy', restored[0].id); expect(restoredIds).toHaveLength(1); expect(restoredIds[0]).not.toBe(noteId);
+  await setNoteLabel(db, 'user', noteId, labelId, false); expect(await noteIdsForLabel(db, 'user', labelId)).toEqual([]);
+  await setNoteLabel(db, 'user', noteId, labelId, true); await deleteLabel(db, 'user', labelId);
+  expect(await listLabels(db, 'user')).toEqual([]); expect(await noteIdsForLabel(db, 'user', labelId)).toEqual([]);
+  await preview.dispose(); await backup.dispose();
 });
 
 it('exports a complete owner snapshot and restores isolated copies with attachments, links, trash, versions and recurrence intact', async () => {
@@ -590,7 +633,7 @@ it('upgrades v1 without losing tasks, completed/deleted state, schedules or pend
   ]);
   expect(sqlite.prepare('SELECT * FROM sync_queue').all()).toHaveLength(1);
   expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 13 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 14 });
 });
 
 it('creates, edits and completes tasks without a discipline or date; sorts undated tasks last', async () => {
@@ -623,7 +666,7 @@ it('rolls back an interrupted upgrade so the existing database can be upgraded a
   expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 1 });
   expect(sqlite.prepare('PRAGMA table_info(subjects)').all().some((column) => column.name === 'kind')).toBe(false);
   await migrateDatabase(db);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 13 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 14 });
 });
 
 it('archives/restores without touching activities, schedules or their historical links', async () => {
@@ -1125,7 +1168,7 @@ it('upgrades v3 with all existing tasks and sync entries preserved, without crea
   expect(sqlite.prepare('SELECT * FROM tasks').all()).toEqual(tasksBefore);
   expect(sqlite.prepare('SELECT * FROM sync_queue').all()).toEqual(queueBefore);
   expect(sqlite.prepare('SELECT * FROM task_notes').all()).toEqual([]);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 13 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 14 });
 });
 
 it('stores titled class notes independently for each discipline and preserves text formatting on edit', async () => {
@@ -1378,6 +1421,48 @@ it('syncs favorites, preserves them through content edits and searches nested an
   expect(filterNotebookNotes(await listNotebookNotes(db, 'user'), 'divisao')).toEqual([]);
 });
 
+it('preserves tables through local saves, history restore, sync and ZIP restore with cell links remapped', async () => {
+  await migrateDatabase(db);
+  const subjectId = await saveSubject(db, ownerId, { name: 'Tabelas', colorId: 'blue' });
+  const target = await saveSubjectNote(db, ownerId, { subjectId, title: 'Referência', content: 'Destino' });
+  const document: NoteDocument = { version: 1, blocks: [{ id: 'grid', type: 'table', props: { textColor: 'default' }, children: [],
+    content: { type: 'tableContent', headerRows: 1, columnWidths: [150, 160], rows: [
+      { cells: [[{ type: 'text', text: 'Tema', styles: { bold: true } }], [{ type: 'text', text: 'Estado', styles: {} }]] },
+      { cells: [[{ type: 'link', href: noteLink(target), content: [{ type: 'text', text: 'Citologia', styles: { italic: true } }] }],
+        [{ type: 'text', text: 'Pendente', styles: {} }]] },
+    ] } }] };
+  const id = await saveSubjectNote(db, ownerId, { subjectId, title: 'Comparação', document });
+  expect(filterNotebookNotes(await listNotebookNotes(db, ownerId), 'citologia pendente').map((note) => note.id)).toEqual([id]);
+  expect(await listNoteBacklinks(db, ownerId, target)).toMatchObject([{ id }]);
+  const original = (await listNoteVersions(db, ownerId, id))[0];
+  const edited = readNoteDocument(JSON.stringify(document));
+  if (edited.blocks[0].type !== 'table') throw new Error('Expected table');
+  edited.blocks[0].content.rows[1].cells[1] = [{ type: 'text', text: 'Concluído', styles: {} }];
+  await saveSubjectNote(db, ownerId, { id, subjectId, title: 'Comparação', document: edited });
+  const current = (await getSubjectNote(db, ownerId, id))!;
+  await restoreNoteVersion(db, ownerId, id, original.id, current.updatedAt);
+  expect((await getSubjectNote(db, ownerId, id))!.document).toEqual(document);
+  const remote = createRemoteStore({ pageCap: 1 });
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  await clearOwnerData(db, 'user');
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  expect((await getSubjectNote(db, 'user', id))!.document).toEqual(document);
+  const store = memoryBackupIO();
+  const backup = await createLocalBackup(db, 'user', undefined, store.io);
+  store.select(backup.key);
+  const preview = (await inspectLocalBackup(undefined, store.io))!;
+  await restoreLocalBackup(db, 'copy', preview);
+  const restored = await listNotebookNotes(db, 'copy');
+  const restoredTarget = restored.find((note) => note.title === 'Referência')!;
+  const restoredTable = (await getSubjectNote(db, 'copy', restored.find((note) => note.title === 'Comparação')!.id))!;
+  expect(linkedNoteIds(restoredTable.document!)).toEqual(new Set([restoredTarget.id]));
+  expect(restoredTable.content).toBe('Tema\tEstado\nCitologia\tPendente');
+  expect((await listNoteVersions(db, 'copy', restoredTable.id)).length).toBeGreaterThan(1);
+  expect(await getSubjectNote(db, 'wrong-owner', restoredTable.id)).toBeNull();
+  expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+  await preview.dispose(); await backup.dispose();
+});
+
 it('derives backlinks from nested links once per source, with current titles and owner isolation', async () => {
   await prepareRecurringTest();
   const subjectId = await saveSubject(db, ownerId, { name: 'Biologia', colorId: 'green' });
@@ -1458,5 +1543,5 @@ it('migrates v4 to v5 without losing activities, progress notes or pending sync 
   expect(sqlite.prepare('SELECT * FROM task_notes').all()).toEqual(notes);
   expect(sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all()).toEqual(queue);
   expect(await listSubjectNotes(db, ownerId, subjectId)).toEqual([]);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 13 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 14 });
 });

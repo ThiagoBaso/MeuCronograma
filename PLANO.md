@@ -1,6 +1,6 @@
 # Plano do MeuCronograma
 
-**Atualizado em:** 17/12/2026
+**Atualizado em:** 18/12/2026
 **Status:** editor por blocos, organização, recuperação, anexos, backup completo e sincronização paginada implementados. O APK Android abre e edita offline. Login, sessão persistente e envio/recuperação de anexos no Supabase real foram conferidos no Motorola via ADB; as políticas de isolamento foram verificadas no Postgres. A transferência completa entre dois clientes reais e a recuperação por e-mail continuam adiadas pelo usuário. O Auth ainda requer resolver a proteção contra senhas vazadas antes do lançamento público.
 
 ## Objetivo
@@ -157,9 +157,27 @@ Registro solicitado pelo usuário em 17/12. Revisar esta lista antes de liberar 
 - [ ] Retomar e concluir os testes de transferência completa entre dois clientes reais e de recuperação de senha por e-mail, adiados pelo usuário.
 - [ ] Configurar e validar o envio de e-mails de produção com SMTP próprio.
 
-### Próxima etapa sugerida: tabelas nas anotações
+### Tabelas nas anotações — 17/12
 
-Proposta para continuar a evolução do caderno, ainda sem autorização de implementação: permitir organizar resumos e comparações em tabelas simples dentro da página. Incluir inserção pelo menu de blocos, edição de células, adição/remoção de linhas e colunas e navegação adequada à largura do celular, preservando a estrutura visual atual. O conteúdo deve funcionar offline, acompanhar sincronização, histórico e backup e ser testado no Android antes da entrega. Tabelas simples pertencem à etapa de materiais do caderno; coleções com propriedades e visões continuam para uma fase posterior. Modelos e etiquetas permanecem como próximas melhorias de organização.
+O usuário autorizou a implementação. O caderno permite inserir uma tabela inicial de **3 × 3** pelo **+ Bloco**, pelo comando **`/tabela`** em um parágrafo ou pelo menu **Transformar em**. A primeira linha começa como cabeçalho. Ao selecionar uma célula e abrir os três pontos, é possível inserir uma linha abaixo, inserir uma coluna à direita, excluir a linha/coluna selecionada e ativar/desativar o cabeçalho. A última linha e a última coluna não são removidas por essas ações; para remover a tabela inteira, existe **Excluir bloco**. O layout do caderno foi preservado. As células mantêm uma largura mínima de leitura e a tabela rola horizontalmente dentro da página. Uma tabela inserida no fim ganha um parágrafo depois dela para permitir continuar a escrita.
+
+As tabelas usam o bloco nativo da versão instalada do BlockNote, dentro de `document_json`, sem alteração de schema SQLite ou Supabase. O conteúdo textual das células entra na busca, e os links internos participam das referências de volta. O histórico e o backup preservam a estrutura e a formatação. Ao restaurar um backup, os links nas células apontam para as novas cópias das páginas. A leitura valida estrutura, dimensões, spans e links, com limite de **10.000 posições por tabela** para limitar o processamento de conteúdo importado ou remoto. Clientes antigos sem esse bloco precisam ser atualizados antes de abrir notas com tabelas. `@tiptap/pm` foi declarado como dependência direta na mesma versão já instalada pelo editor, para usar os comandos públicos de edição de linhas e colunas; não houve atualização do BlockNote.
+
+Verificação: **TypeScript e 135 testes em 14 suítes**, incluindo validação de documentos, busca/referências em células, histórico, sincronização com transporte simulado, restauração de ZIP com remapeamento de links e isolamento local por proprietário. No Chrome com perfil isolado, foram conferidos edição de células, inserção/remoção de linhas e colunas, cabeçalho, inserção por **+** e `/tabela`, rolagem horizontal sem alargar a página a **390 px**, escrita com rede desativada e persistência após recarregar. As capturas da versão estreita e desktop foram revisadas. O celular se desconectou do ADB; foi solicitada a reconexão e a validação desta etapa no aparelho permanece pendente.
+
+O APK ARM64 atualizado foi gerado em `dist/android/MeuCronograma-1.0.0-arm64.apk`, com SHA-256 ao lado. A assinatura foi verificada e mantém o certificado das instalações anteriores. Os assets empacotados contêm o código e os estilos das tabelas. Instalação e teste desta atualização no celular aguardam sua reconexão; a geração do APK não equivale a validação no aparelho.
+
+**Validação no aparelho em 18/12:** após a reconexão autorizada pelo usuário, o APK foi instalado como atualização no moto g86 5G via ADB, sem limpar os dados. A disciplina de teste anterior permaneceu disponível. Na nova nota manual **Tabela no celular**, foram conferidos inserção da tabela, digitação em células, controles de linhas/colunas e rolagem horizontal. Em modo avião com Wi-Fi desligado, foi escrito conteúdo adicional; após encerrar o processo e abrir novamente o APK, todas as células escritas foram conferidas e estavam preservadas. A conectividade foi restaurada ao final. Essa execução conclui a pendência de instalação e conferência básica das tabelas no Android, sem substituir os testes entre dois clientes e de recuperação por e-mail que continuam adiados.
+
+**Decisão de 18/12:** o usuário deixou modelos de anotações para depois e autorizou etiquetas. Fórmulas, exportação de páginas e coleções com propriedades/visões continuam para etapas posteriores. As pendências de lançamento público acima não foram encerradas por esta entrega.
+
+### Etiquetas de anotações — 18/12
+
+Em cada anotação, **+ Etiquetas** abre a seleção e permite criar, renomear e excluir etiquetas. A exclusão é lógica e remove a etiqueta das listagens sem apagar as anotações. Na busca geral, o filtro horizontal combina etiqueta, texto e favoritas. Criar uma etiqueta não a adiciona automaticamente à nota; selecione-a na lista. Tudo funciona localmente e as alterações entram na fila de sincronização.
+
+A migração SQLite **14** cria as tabelas de etiquetas e vínculos e amplia a fila preservando registros pendentes. A migration **`202612180001_note_labels.sql`** foi aplicada ao projeto Supabase. As tabelas têm RLS, privilégios explícitos e vínculos por proprietário no servidor. O backup inclui etiquetas e seus vínculos, remapeando os IDs ao restaurar; backups anteriores continuam aceitos. Etiquetas e vínculos usam a regra existente de edição mais recente por registro; associações simultâneas podem produzir vínculos duplicados internamente, tratados como uma única etiqueta na interface. Clientes antigos não exibem etiquetas e devem ser atualizados.
+
+Verificação: TypeScript e **138 testes**, incluindo SQLite real, sincronização simulada, isolamento local, migração interrompida, backup anterior e restauração com remapeamento. No Supabase real, uma transação com duas identidades temporárias confirmou leitura própria, isolamento de leitura e recusa de vínculo entre contas; a transação foi revertida. No navegador isolado, foi criada e aplicada uma etiqueta, conferida sua persistência após recarregar e o filtro geral. O Security Advisor manteve o aviso anterior sobre senhas vazadas. O usuário pediu testar o celular pessoalmente; não foi executado teste no aparelho nesta etapa.
 
 ### Anexos privados na nuvem — 17/12
 

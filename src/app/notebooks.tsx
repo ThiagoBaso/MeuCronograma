@@ -7,6 +7,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { filterNotebookNotes, listNotebookNotes, type NotebookNote } from '@/data/subjectNotes';
 import { useAuth } from '@/features/auth/AuthProvider';
 import { useTaskRefresh } from '@/features/useTaskRefresh';
+import { listLabels, noteIdsForLabel, type NoteLabel } from '@/data/noteLabels';
 
 export default function NotebooksScreen() {
   const db = useSQLiteContext();
@@ -15,19 +16,24 @@ export default function NotebooksScreen() {
   const [notes, setNotes] = useState<NotebookNote[]>([]);
   const [query, setQuery] = useState('');
   const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [labels, setLabels] = useState<NoteLabel[]>([]);
+  const [labelId, setLabelId] = useState<string | null>(null);
+  const [labeledIds, setLabeledIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const reload = useCallback(async () => {
     if (!isReady || !ownerId) return;
     try {
       setNotes(await listNotebookNotes(db, ownerId));
+      setLabels(await listLabels(db, ownerId));
+      setLabeledIds(labelId ? await noteIdsForLabel(db, ownerId, labelId) : []);
       setError(null);
     } catch {
       setError('Não foi possível carregar as anotações.');
     } finally { setLoading(false); }
-  }, [db, ownerId, isReady, syncStatus]);
+  }, [db, ownerId, isReady, syncStatus, labelId]);
   useTaskRefresh(reload);
-  const results = filterNotebookNotes(notes, query, favoritesOnly);
+  const results = filterNotebookNotes(notes, query, favoritesOnly).filter((note) => !labelId || labeledIds.includes(note.id));
 
   return <View style={styles.screen}>
     <Stack.Screen options={{ title: 'Anotações', headerRight: () =>
@@ -48,14 +54,18 @@ export default function NotebooksScreen() {
           <Text style={[styles.filterText, favoritesOnly === favorite && styles.selectedText]}>{favorite ? 'Favoritas' : 'Todas'}</Text>
         </Pressable>)}
       </View>
+      {labels.length > 0 && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters}>
+        <Pressable accessibilityRole="button" accessibilityState={{ selected: !labelId }} onPress={() => setLabelId(null)} style={[styles.filter, !labelId && styles.selected]}><Text style={[styles.filterText, !labelId && styles.selectedText]}>Todas as etiquetas</Text></Pressable>
+        {labels.map((label) => <Pressable key={label.id} accessibilityRole="button" accessibilityState={{ selected: labelId === label.id }} onPress={() => setLabelId(label.id)} style={[styles.filter, labelId === label.id && styles.selected]}><Text style={[styles.filterText, labelId === label.id && styles.selectedText]}>{label.name}</Text></Pressable>)}
+      </ScrollView>}
     </View>
     {loading ? <ActivityIndicator accessibilityLabel="Carregando anotações" color="#1A4B8C" style={styles.feedback} />
       : error ? <View style={styles.feedback}>
         <EmptyState title="Não foi possível carregar" description={error} />
         <Pressable accessibilityRole="button" onPress={() => void reload()}><Text style={styles.retry}>Tentar novamente</Text></Pressable>
       </View> : <ScrollView contentContainerStyle={styles.results} keyboardShouldPersistTaps="handled">
-        {results.length === 0 ? <EmptyState title={query.trim() ? 'Nenhuma anotação encontrada' : favoritesOnly ? 'Nenhuma anotação favorita' : 'Seus cadernos começam nas disciplinas'}
-          description={query.trim() ? 'Tente outro título, trecho ou disciplina.' : favoritesOnly ? 'Marque a estrela no topo de uma anotação para encontrá-la aqui.' : 'Crie uma anotação dentro de uma disciplina.'} />
+        {results.length === 0 ? <EmptyState title={labelId || query.trim() ? 'Nenhuma anotação encontrada' : favoritesOnly ? 'Nenhuma anotação favorita' : 'Seus cadernos começam nas disciplinas'}
+          description={labelId ? 'Experimente outra etiqueta ou altere os filtros.' : query.trim() ? 'Tente outro título, trecho ou disciplina.' : favoritesOnly ? 'Marque a estrela no topo de uma anotação para encontrá-la aqui.' : 'Crie uma anotação dentro de uma disciplina.'} />
           : results.map((note) => <Pressable key={note.id} accessibilityRole="button"
             accessibilityLabel={`Abrir anotação ${note.title} de ${note.subjectName}`}
             onPress={() => router.push({ pathname: '/notes/[id]', params: { id: note.id } })} style={styles.note}>

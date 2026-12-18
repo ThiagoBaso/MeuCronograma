@@ -18,6 +18,8 @@ export const BACKUP_COLUMNS: Record<SyncTable, string[]> = {
   task_notes: ['id','task_id','text','created_at','updated_at','deleted_at'],
   subject_notes: ['id','subject_id','title','content','created_at','updated_at','deleted_at','document_json','parent_note_id','favorited_at'],
   subject_note_versions: ['id','note_id','title','content','document_json','note_updated_at','kind','created_at','updated_at','deleted_at'],
+  note_labels: ['id','name','created_at','updated_at','deleted_at'],
+  note_label_links: ['id','note_id','label_id','created_at','updated_at','deleted_at'],
 };
 const numeric = new Set(['weekday','weekdays_mask','completed','is_override']);
 const nullable = new Set(['teacher','deleted_at','archived_at','ended_at','room','subject_id','due_date','due_time','series_id','recurrence_root_id','occurrence_date','completed_at','document_json','parent_note_id','favorited_at']);
@@ -29,7 +31,10 @@ function invalid(): never { throw new Error('O backup está incompleto, corrompi
 export function validateBackupData(value: unknown): BackupData {
   if (!record(value) || !backupId(value.id) || typeof value.createdAt !== 'string' || !Number.isFinite(Date.parse(value.createdAt))
     || !record(value.tables) || !Array.isArray(value.attachments) || value.attachments.length > MAX_BACKUP_FILES) invalid();
-  if (Object.keys(value.tables).sort().join(',') !== [...SYNC_TABLES].sort().join(',')) invalid();
+  const legacy = !('note_labels' in value.tables) && !('note_label_links' in value.tables);
+  const expected = legacy ? SYNC_TABLES.filter((table) => table !== 'note_labels' && table !== 'note_label_links') : SYNC_TABLES;
+  if (Object.keys(value.tables).sort().join(',') !== [...expected].sort().join(',')) invalid();
+  if (legacy) { value.tables.note_labels = []; value.tables.note_label_links = []; }
   const ids = new Map<SyncTable, Set<string>>();
   let count = 0;
   for (const table of SYNC_TABLES) {
@@ -68,6 +73,7 @@ export function validateBackupData(value: unknown): BackupData {
     subject_pauses: { subject_id: 'subjects' }, schedule_slots: { subject_id: 'subjects' }, task_series: { subject_id: 'subjects' },
     tasks: { subject_id: 'subjects', series_id: 'task_series' }, task_notes: { task_id: 'tasks' },
     subject_notes: { subject_id: 'subjects' }, subject_note_versions: { note_id: 'subject_notes' },
+    note_label_links: { note_id: 'subject_notes', label_id: 'note_labels' },
   };
   for (const table of SYNC_TABLES) for (const row of data.tables[table]) {
     for (const [column, target] of Object.entries(linked[table] ?? {})) {

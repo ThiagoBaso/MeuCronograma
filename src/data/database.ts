@@ -345,6 +345,23 @@ export async function migrateDatabase(db: SQLiteDatabase): Promise<void> {
       `);
     });
   }
+  if (currentVersion < 14) {
+    await db.withTransactionAsync(async () => {
+      await db.execAsync(`
+        CREATE TABLE note_labels (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT, sync_version INTEGER NOT NULL DEFAULT 1);
+        CREATE TABLE note_label_links (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, note_id TEXT NOT NULL REFERENCES subject_notes(id), label_id TEXT NOT NULL REFERENCES note_labels(id), created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT, sync_version INTEGER NOT NULL DEFAULT 1);
+        CREATE INDEX idx_note_labels_owner ON note_labels(owner_id,id);
+        CREATE INDEX idx_note_label_links_owner_note ON note_label_links(owner_id,note_id,label_id);
+        CREATE TABLE sync_queue_v14 (entity_type TEXT NOT NULL CHECK (entity_type IN ('subjects','schedule_slots','tasks','task_series','subject_pauses','task_notes','subject_notes','subject_note_versions','note_labels','note_label_links')), entity_id TEXT NOT NULL, owner_id TEXT NOT NULL, version INTEGER NOT NULL, queued_at TEXT NOT NULL, PRIMARY KEY(entity_type,entity_id,owner_id));
+        INSERT INTO sync_queue_v14 SELECT * FROM sync_queue;
+        DROP TABLE sync_queue;
+        ALTER TABLE sync_queue_v14 RENAME TO sync_queue;
+        CREATE INDEX idx_sync_queue_owner ON sync_queue(owner_id);
+        CREATE INDEX idx_queue_owner_entity ON sync_queue(owner_id,entity_type,entity_id);
+        PRAGMA user_version = 14;
+      `);
+    });
+  }
 }
 
 export async function getGuestOwnerId(db: SQLiteDatabase): Promise<string> {
@@ -360,7 +377,7 @@ export async function getGuestOwnerId(db: SQLiteDatabase): Promise<string> {
 
 export async function queueSync(
   db: SQLiteDatabase,
-  entityType: 'subjects' | 'schedule_slots' | 'tasks' | 'task_series' | 'subject_pauses' | 'task_notes' | 'subject_notes' | 'subject_note_versions',
+  entityType: 'subjects' | 'schedule_slots' | 'tasks' | 'task_series' | 'subject_pauses' | 'task_notes' | 'subject_notes' | 'subject_note_versions' | 'note_labels' | 'note_label_links',
   entityId: string,
   ownerId: string,
   version: number,

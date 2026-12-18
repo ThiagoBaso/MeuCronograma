@@ -8,6 +8,7 @@ import NoteBodyEditor from '@/components/blocks/NoteBodyEditor';
 import { EmptyState } from '@/components/EmptyState';
 import { NoteNavigation } from '@/components/NoteNavigation';
 import { NoteHistoryModal } from '@/components/NoteHistoryModal';
+import { NoteLabels } from '@/components/NoteLabels';
 import { restoreNoteVersion } from '@/data/noteVersions';
 import { getSubject } from '@/data/repositories';
 import { deleteSubjectNote, getSubjectNote, listSubjectNotes, listNoteLinkTargets, listNoteBacklinks, setSubjectNoteFavorite, type NoteLinkTarget } from '@/data/subjectNotes';
@@ -281,6 +282,7 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
         <TextInput accessibilityLabel="Título da anotação" placeholder="Título da anotação" placeholderTextColor="#969CA5"
           autoFocus={!initialNote} editable={!deleting && !importing && !history && !openingHistory} value={draft.title}
           onChangeText={(title) => updateDraft({ title })} style={styles.title} />
+        <NoteLabels db={db} ownerId={ownerId} ensureNoteId={ensureNoteId} syncNow={syncNow} />
         <View style={styles.body}>
           <NoteBodyEditor key={editorGeneration} initialDocument={initialDocument} editable={!deleting && !importing && !history && !openingHistory} onDocumentChange={updateDocument}
             onOpenLink={openLink} linkTargets={linkTargets} backlinks={backlinks} scrollOnWeb={Platform.OS === 'web'}
