@@ -47,6 +47,19 @@ it('accepts a verified backup from before labels existed', async () => {
   await backup.dispose();
 });
 
+it('accepts a verified backup from before reminders existed', async () => {
+  const { store, entries } = await fixture();
+  const envelope = JSON.parse(strFromU8(entries['manifest.json']));
+  envelope.data.tables.tasks.push({ id: 'task', subject_id: null, title: 'Antiga', description: '', due_date: null,
+    due_time: null, color_id: 'blue', completed: 0, updated_at: '2026-12-16', deleted_at: null,
+    series_id: null, recurrence_root_id: null, occurrence_date: null, is_override: 0, missed_policy: 'carry', completed_at: null });
+  envelope.sha256 = createHash('sha256').update(JSON.stringify(envelope.data)).digest('hex');
+  entries['manifest.json'] = strToU8(JSON.stringify(envelope));
+  const backup = await readBackupArchive(store.io, store.source(zipSync(entries)));
+  expect(backup.data.tables.tasks[0].reminder_minutes).toBeNull();
+  await backup.dispose();
+});
+
 it('rejects corrupted metadata before restoring files', async () => {
   const { store, entries } = await fixture();
   const envelope = JSON.parse(strFromU8(entries['manifest.json']));

@@ -23,14 +23,14 @@ export interface Database {
         subject_id: string; weekday: number; start_time: string; end_time: string; room: string | null;
       }>;
       tasks: Table<BaseRow & {
-        subject_id: string | null; title: string; description: string; due_date: string | null; due_time: string | null;
+        subject_id: string | null; title: string; description: string; due_date: string | null; due_time: string | null; reminder_minutes: number | null;
         color_id: 'red' | 'blue' | 'purple' | 'yellow' | 'green' | 'orange'; completed: boolean;
         series_id: string | null; recurrence_root_id: string | null; occurrence_date: string | null;
         is_override: boolean; missed_policy: 'carry' | 'close'; completed_at: string | null;
       }>;
       task_series: Table<BaseRow & {
         root_id: string; subject_id: string | null; title: string; description: string;
-        color_id: 'red' | 'blue' | 'purple' | 'yellow' | 'green' | 'orange'; due_time: string | null;
+        color_id: 'red' | 'blue' | 'purple' | 'yellow' | 'green' | 'orange'; due_time: string | null; reminder_minutes: number | null;
         frequency: 'daily' | 'weekly' | 'monthly'; weekdays_mask: number; start_date: string;
         end_date: string | null; anchor_date: string; missed_policy: 'carry' | 'close';
       }>;

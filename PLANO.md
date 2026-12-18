@@ -148,6 +148,14 @@ A verificação passou em TypeScript, **115 testes** e exportação dos bundles 
 
 ## Próximos passos
 
+**Decisão do usuário:** relatórios de atividades recorrentes ficam para depois. Antes de implementá-los, definir o tratamento de ocorrências pendentes, atrasadas e canceladas na taxa de conclusão.
+
+**Lembretes de atividades:** opções desativado, no horário, ou 5, 10, 15, 30 minutos ou 1 hora antes, para atividades pontuais e recorrentes. A configuração é salva localmente, sincronizada com a conta e incluída nos backups. O agendamento ocorre no aparelho e funciona offline; concluir, cancelar ou editar uma ocorrência atualiza seus avisos. A permissão de notificações é solicitada ao ativar o lembrete e, no Android, é oferecido acesso à configuração de alarmes exatos.
+
+**Limites dos lembretes:** o aplicativo calcula até um ano de ocorrências sem materializá-las e agenda as próximas 400 no Android ou 60 no iOS, renovando a lista ao abrir ou usar o app. Se o aplicativo permanecer fechado até esgotar essa lista, ocorrências posteriores não serão avisadas até uma nova abertura. O Android pode atrasar avisos sem permissão para alarmes exatos; a web salva a preferência, mas não apresenta notificações. Validar entrega, reinício e permissões em dispositivos reais antes do lançamento.
+
+**Segurança antes do lançamento:** a verificação do Supabase apontou proteção contra senhas vazadas desativada. A auditoria npm também apontou vulnerabilidade crítica em `cross-spawn`, usada pela cadeia de ferramentas; avaliar correção compatível com o Expo e o impacto real antes da distribuição, sem aplicar atualizações incompatíveis automaticamente.
+
 **Busca no caderno:** o campo da disciplina pesquisa também nomes de etiquetas, sem diferenciar acentos ou maiúsculas. O botão de filtro ao lado restringe a lista a uma etiqueta usada naquela disciplina, combinando com o texto pesquisado e incluindo subpáginas. Etiquetas excluídas e dados de outras contas não entram no resultado. TypeScript e 140 testes passaram; o APK atualizado foi instalado no aparelho conectado.
 
 **Editor de anotações:** cabeçalho compacto com ações agrupadas; barra fixa acima do título e das etiquetas, que rolam com o conteúdo. A seta ↙ permite escolher outra anotação e acrescentar nela uma referência à página atual, preservando uma versão anterior e evitando repetir uma referência já existente. A operação é local e entra na fila normal de sincronização. Validação: TypeScript, 139 testes, interface e rolagem no navegador isolado, e criação da referência inversa com abertura da página de destino.
@@ -250,4 +258,4 @@ O usuário aprovou e autorizou anotações livres em cards dentro dos detalhes d
 ## Outras definições futuras
 
 - **Agenda inicial:** definir a apresentação conjunta de aulas, atividades do cotidiano e pendências antigas.
-- **Relatórios e notificações:** detalhar em uma etapa posterior.
+- **Relatórios:** detalhar em uma etapa posterior.

@@ -12,6 +12,7 @@
     },
     "android": {
       "package": "com.meucronograma.app",
+      "permissions": ["android.permission.SCHEDULE_EXACT_ALARM"],
       "allowBackup": false,
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW",
@@ -46,7 +47,8 @@
       ],
       "expo-sqlite",
       "expo-secure-store",
-      "expo-sharing"
+      "expo-sharing",
+      "expo-notifications"
     ],
     "experiments": {
       "typedRoutes": true

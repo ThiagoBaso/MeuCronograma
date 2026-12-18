@@ -60,6 +60,20 @@ beforeEach(() => {
 
 afterEach(() => { sqlite.close(); jest.useRealTimers(); });
 
+it('stores and synchronizes reminder settings for individual and recurring activities', async () => {
+  jest.useFakeTimers().setSystemTime(new Date(2026, 11, 20, 8));
+  await migrateDatabase(db);
+  const id = await saveTask(db, ownerId, { title: 'Consulta', description: '', subjectId: null, dueDate: '2026-12-21', dueTime: '10:00', colorId: 'blue', reminderMinutes: 30 });
+  await saveRecurringTask(db, ownerId, { title: 'Treino', description: '', subjectId: null, dueDate: '2026-12-20', dueTime: '09:00', colorId: 'green', reminderMinutes: 15 },
+    { frequency: 'daily', weekdays: [], startDate: '2026-12-20', endDate: '2026-12-22', anchorDate: '2026-12-20', missedPolicy: 'carry' });
+  expect((await listTasks(db, ownerId)).find((task) => task.id === id)?.reminderMinutes).toBe(30);
+  expect((await listTasks(db, ownerId)).filter((task) => task.seriesId).map((task) => task.reminderMinutes)).toEqual([15, 15, 15]);
+  const remote = createRemoteStore();
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  expect(remote.getRows('tasks').find((task) => task.id === id)?.reminder_minutes).toBe(30);
+  expect(remote.getRows('task_series')[0].reminder_minutes).toBe(15);
+});
+
 it('upgrades backup tracking and its queue index atomically, preserving attachments, notes and pending work', async () => {
   const transaction = db.withTransactionAsync.bind(db);
   const migration = jest.spyOn(db, 'withTransactionAsync');
@@ -99,7 +113,7 @@ it('rolls back the backup confirmation migration and can apply it again without 
   expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 11 });
   await migrateDatabase(db); await migrateDatabase(db);
   expect(sqlite.prepare('SELECT * FROM backup_imports').all()).toHaveLength(1);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 14 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 15 });
 });
 
 it('retries an interrupted attachment transfer migration without losing notes, files or queued edits', async () => {
@@ -629,14 +643,14 @@ it('upgrades v1 without losing tasks, completed/deleted state, schedules or pend
   await migrateDatabase(db);
   expect(sqlite.prepare('SELECT * FROM tasks ORDER BY id').all()).toEqual(
     tasksBefore.map((task) => ({ ...task, due_time: null, series_id: null, recurrence_root_id: null,
-      occurrence_date: null, is_override: 0, missed_policy: 'carry', completed_at: null })),
+      occurrence_date: null, is_override: 0, missed_policy: 'carry', completed_at: null, reminder_minutes: null })),
   );
   expect(await listSubjects(db, ownerId)).toEqual([
     expect.objectContaining({ kind: 'academic', archivedAt: null, schedule: [expect.objectContaining({ id: 'slot' })] }),
   ]);
   expect(sqlite.prepare('SELECT * FROM sync_queue').all()).toHaveLength(1);
   expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 14 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 15 });
 });
 
 it('creates, edits and completes tasks without a discipline or date; sorts undated tasks last', async () => {
@@ -669,7 +683,7 @@ it('rolls back an interrupted upgrade so the existing database can be upgraded a
   expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 1 });
   expect(sqlite.prepare('PRAGMA table_info(subjects)').all().some((column) => column.name === 'kind')).toBe(false);
   await migrateDatabase(db);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 14 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 15 });
 });
 
 it('archives/restores without touching activities, schedules or their historical links', async () => {
@@ -1155,7 +1169,7 @@ it('upgrades v3 with all existing tasks and sync entries preserved, without crea
     .mockImplementationOnce(originalTransaction).mockRejectedValueOnce(new Error('before v4'));
   await expect(migrateDatabase(db)).rejects.toThrow('before v4');
   expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 3 });
-  await saveTask(db, ownerId, routineInput);
+  sqlite.prepare("INSERT INTO tasks(id,owner_id,title,description,color_id,updated_at) VALUES(?,?,?,?,?,?)").run('old-task',ownerId,'Antiga','','blue','2026-12-01');
   const tasksBefore = sqlite.prepare('SELECT * FROM tasks').all();
   const queueBefore = sqlite.prepare('SELECT * FROM sync_queue').all();
   const originalExec = db.execAsync.bind(db);
@@ -1168,10 +1182,10 @@ it('upgrades v3 with all existing tasks and sync entries preserved, without crea
   expect(sqlite.prepare("SELECT name FROM sqlite_master WHERE name='task_notes'").all()).toEqual([]);
   await migrateDatabase(db);
   await migrateDatabase(db);
-  expect(sqlite.prepare('SELECT * FROM tasks').all()).toEqual(tasksBefore);
+  expect(sqlite.prepare('SELECT * FROM tasks').all()).toEqual(tasksBefore.map((task) => ({ ...task, reminder_minutes: null })));
   expect(sqlite.prepare('SELECT * FROM sync_queue').all()).toEqual(queueBefore);
   expect(sqlite.prepare('SELECT * FROM task_notes').all()).toEqual([]);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 14 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 15 });
 });
 
 it('stores titled class notes independently for each discipline and preserves text formatting on edit', async () => {
@@ -1543,7 +1557,8 @@ it('migrates v4 to v5 without losing activities, progress notes or pending sync 
     .mockRejectedValueOnce(new Error('before v5'));
   await expect(migrateDatabase(db)).rejects.toThrow('before v5');
   const subjectId = await saveSubject(db, ownerId, { name: 'Existente', colorId: 'blue' });
-  const taskId = await saveTask(db, ownerId, { ...routineInput, subjectId });
+  const taskId = 'old-task';
+  sqlite.prepare("INSERT INTO tasks(id,owner_id,subject_id,title,description,color_id,updated_at) VALUES(?,?,?,?,?,?,?)").run(taskId,ownerId,subjectId,'Antiga','','blue','2026-12-01');
   await saveTaskNote(db, ownerId, { taskId, text: 'Andamento existente' });
   const tasks = sqlite.prepare('SELECT * FROM tasks').all();
   const notes = sqlite.prepare('SELECT * FROM task_notes').all();
@@ -1557,9 +1572,9 @@ it('migrates v4 to v5 without losing activities, progress notes or pending sync 
   expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 });
   await migrateDatabase(db);
   await migrateDatabase(db);
-  expect(sqlite.prepare('SELECT * FROM tasks').all()).toEqual(tasks);
+  expect(sqlite.prepare('SELECT * FROM tasks').all()).toEqual(tasks.map((task) => ({ ...task, reminder_minutes: null })));
   expect(sqlite.prepare('SELECT * FROM task_notes').all()).toEqual(notes);
   expect(sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all()).toEqual(queue);
   expect(await listSubjectNotes(db, ownerId, subjectId)).toEqual([]);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 14 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 15 });
 });

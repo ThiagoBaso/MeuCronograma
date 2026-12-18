@@ -7,10 +7,11 @@ import { localDateKey, nextUpdatedAt } from './time';
 import { occurrenceDates, shiftDateKey, validateRecurrence, weekdaysFromMask, weekdaysMask } from './recurrence';
 import { tombstoneTask, validateTaskInput, writeTask, type TaskInput, type TaskRow } from './taskStorage';
 import { moveTaskNotes } from './taskNotes';
+import type { ReminderOffset } from './reminderTime';
 
 export interface SeriesRow {
   id: string; root_id: string; owner_id: string; subject_id: string | null;
-  title: string; description: string; color_id: ColorId; due_time: string | null;
+  title: string; description: string; color_id: ColorId; due_time: string | null; reminder_minutes: ReminderOffset;
   frequency: RecurrenceFrequency; weekdays_mask: number; start_date: string; end_date: string | null;
   anchor_date: string; missed_policy: MissedPolicy; updated_at: string; deleted_at: string | null; sync_version: number;
 }
@@ -75,14 +76,14 @@ async function materialize(db: SQLiteDatabase, ownerId: string, through: string,
     if (old && !old.deleted_at && old.series_id === row.id && old.title === row.title &&
         old.description === row.description && old.subject_id === row.subject_id &&
         old.due_date === date && old.due_time === row.due_time && old.color_id === row.color_id &&
-        old.missed_policy === row.missed_policy) continue;
+        old.missed_policy === row.missed_policy && old.reminder_minutes === row.reminder_minutes) continue;
     const resumedAt = old?.deleted_at ? pauses.filter((pause) => pause.subject_id === row.subject_id && pause.ended_at &&
       date >= localDateKey(new Date(pause.ended_at))).map((pause) => pause.updated_at).sort().at(-1) : null;
     const generatedAt = resumedAt && resumedAt > row.updated_at ? resumedAt : row.updated_at;
     await writeTask(db, ownerId, {
       id: old?.id ?? await occurrenceId(row.root_id, date), subjectId: row.subject_id,
       title: row.title, description: row.description, dueDate: date, dueTime: row.due_time,
-      colorId: row.color_id, completed: false,
+      colorId: row.color_id, completed: false, reminderMinutes: row.reminder_minutes,
     }, {
       seriesId: row.id, rootId: row.root_id, occurrenceDate: date, isOverride: false,
       missedPolicy: row.missed_policy, updatedAt: generatedAt,
@@ -124,11 +125,11 @@ async function insertSeries(
   const updatedAt = nextUpdatedAt(latest?.updated_at);
   await db.runAsync(
     `INSERT INTO task_series (id, root_id, owner_id, subject_id, title, description, color_id, due_time,
-      frequency, weekdays_mask, start_date, end_date, anchor_date, missed_policy, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      frequency, weekdays_mask, start_date, end_date, anchor_date, missed_policy, updated_at, reminder_minutes)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, rootId ?? id, ownerId, input.subjectId, input.title.trim(), input.description.trim(), input.colorId,
     input.dueTime || null, rule.frequency, weekdaysMask(rule.weekdays), rule.startDate, rule.endDate,
-    rule.anchorDate, rule.missedPolicy, updatedAt,
+    rule.anchorDate, rule.missedPolicy, updatedAt, input.reminderMinutes ?? null,
   );
   await queueSync(db, 'task_series', id, ownerId, 1);
   return id;

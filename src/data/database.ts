@@ -362,6 +362,15 @@ export async function migrateDatabase(db: SQLiteDatabase): Promise<void> {
       `);
     });
   }
+  if (currentVersion < 15) {
+    await db.withTransactionAsync(async () => {
+      await db.execAsync(`
+        ALTER TABLE tasks ADD COLUMN reminder_minutes INTEGER CHECK (reminder_minutes IS NULL OR reminder_minutes IN (0,5,10,15,30,60));
+        ALTER TABLE task_series ADD COLUMN reminder_minutes INTEGER CHECK (reminder_minutes IS NULL OR reminder_minutes IN (0,5,10,15,30,60));
+        PRAGMA user_version = 15;
+      `);
+    });
+  }
 }
 
 export async function getGuestOwnerId(db: SQLiteDatabase): Promise<string> {

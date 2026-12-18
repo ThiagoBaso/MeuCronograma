@@ -10,12 +10,13 @@ const mockSyncNow = jest.fn(async () => undefined);
 const mockTask: TaskWithSubject = {
   id: 'task', title: 'Revisar capítulo', description: 'Revisar o capítulo três.', subjectId: null,
   subjectName: 'Sem disciplina', subjectColorId: null, subjectArchivedAt: null,
-  dueDate: '2026-12-12', dueTime: null, colorId: 'red', completed: false, completedAt: null,
+  dueDate: '2026-12-12', dueTime: null, reminderMinutes: null, colorId: 'red', completed: false, completedAt: null,
   seriesId: null, recurrenceRootId: null, occurrenceDate: null, isOverride: false,
   missedPolicy: 'carry', updatedAt: '2026-12-12T12:00:00.000Z', status: 'pending', recurrence: null,
 };
 
 jest.mock('@react-native-vector-icons/fontawesome', () => ({ FontAwesome: () => null }));
+jest.mock('@/features/reminders', () => ({ requestReminderPermission: jest.fn(async () => 'granted'), requestExactReminderPermission: jest.fn(), reconcileReminders: jest.fn(async () => undefined) }));
 // The palette's native animation runtime is outside these editor interaction tests.
 jest.mock('@/components/ColorOptions', () => ({ ColorOptions: () => null }));
 jest.mock('expo-sqlite', () => ({ useSQLiteContext: () => mockDb }));
@@ -71,6 +72,15 @@ it('preserves changed settings when collapsing and saves them together with the 
   await waitFor(() => expect(saveTask).toHaveBeenCalledWith(mockDb, 'guest', expect.objectContaining({
     id: 'task', title: 'Revisão atualizada', dueDate: '2026-12-15',
   })));
+});
+
+it('saves a reminder with a date and time', async () => {
+  await openTask();
+  await fireEvent.press(screen.getByRole('button', { name: 'Configurações da atividade' }));
+  await fireEvent.changeText(screen.getByPlaceholderText('HH:MM'), '09:30');
+  await fireEvent.press(screen.getByText('15 min antes'));
+  await fireEvent.press(screen.getByRole('button', { name: 'Salvar alterações' }));
+  await waitFor(() => expect(saveTask).toHaveBeenCalledWith(mockDb, 'guest', expect.objectContaining({ dueTime: '09:30', reminderMinutes: 15 })));
 });
 
 it('keeps a note draft when toggling settings and still guards against closing without saving it', async () => {

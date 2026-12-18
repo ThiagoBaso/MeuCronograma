@@ -49,6 +49,7 @@ export interface StudyTask {
   description: string;
   dueDate: string | null;
   dueTime: string | null;
+  reminderMinutes: import('@/data/reminderTime').ReminderOffset;
   colorId: ColorId;
   completed: boolean;
   completedAt: string | null;

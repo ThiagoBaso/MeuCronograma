@@ -16,6 +16,8 @@ import { deleteTask, listSubjects, listTasks, saveTask, setTaskCompleted } from 
 import { formatDateDisplay, localDateKey, parseDateInput, toDateInput } from '@/data/time';
 import { refreshRecurringTasks, saveRecurringTask, stopRecurringTask } from '@/data/recurringTasks';
 import { dateFromKey } from '@/data/recurrence';
+import { REMINDER_OFFSETS, reminderDate, type ReminderOffset } from '@/data/reminderTime';
+import { reconcileReminders, requestExactReminderPermission, requestReminderPermission } from '@/features/reminders';
 import { useTaskRefresh } from '@/features/useTaskRefresh';
 import { useAuth } from '@/features/auth/AuthProvider';
 import { SUBJECT_COLORS, type ColorId, type MissedPolicy, type SubjectWithSchedule, type TaskWithSubject } from '@/types/domain';
@@ -32,6 +34,7 @@ export default function TasksScreen() {
   const [description, setDescription] = useState('');
   const [dueDateInput, setDueDateInput] = useState(toDateInput(new Date()));
   const [dueTimeInput, setDueTimeInput] = useState('');
+  const [reminderMinutes, setReminderMinutes] = useState<ReminderOffset>(null);
   const [subjectId, setSubjectId] = useState('');
   const [colorId, setColorId] = useState<ColorId>('red');
   const [saving, setSaving] = useState(false);
@@ -69,6 +72,7 @@ export default function TasksScreen() {
     setDescription(task?.description ?? '');
     setDueDateInput(task ? (task.dueDate ? formatDateDisplay(task.dueDate) : '') : toDateInput(new Date()));
     setDueTimeInput(task?.dueTime ?? '');
+    setReminderMinutes(task?.reminderMinutes ?? null);
     setSubjectId(task?.subjectId ?? '');
     setColorId(task?.colorId ?? 'red');
     setFrequency(task?.recurrence?.frequency ?? 'none');
@@ -94,11 +98,16 @@ export default function TasksScreen() {
       setSettingsExpanded(true);
       Alert.alert('Horário inválido', 'Para definir um horário, informe uma data e use o formato HH:MM.'); return;
     }
+    if (reminderMinutes !== null && (!dueDate || !dueTime)) {
+      setSettingsExpanded(true); Alert.alert('Falta data ou horário', 'Informe a data e o horário para ativar o lembrete.'); return;
+    }
+    try { reminderDate(dueDate, dueTime, reminderMinutes); }
+    catch (error) { setSettingsExpanded(true); Alert.alert('Horário inválido', error instanceof Error ? error.message : 'Confira o horário.'); return; }
 
     setSaving(true);
     try {
       const input = {
-        id: editing?.id, title, description, dueDate, dueTime, subjectId: subjectId || null, colorId,
+        id: editing?.id, title, description, dueDate, dueTime, reminderMinutes, subjectId: subjectId || null, colorId,
         completed: editing?.completed ?? false,
       };
       if (frequency === 'none') await saveTask(db, ownerId, input);
@@ -113,6 +122,17 @@ export default function TasksScreen() {
           frequency, weekdays, startDate: dueDate, endDate,
           anchorDate: keepAnchor ? editing.recurrence!.anchorDate : dueDate, missedPolicy,
         }, editScope);
+      }
+      if (reminderMinutes !== null) {
+        const permission = await requestReminderPermission(ownerId).catch(() => 'denied' as const);
+        if (permission === 'denied') Alert.alert('Notificações desativadas', 'A atividade foi salva, mas os lembretes só poderão ser exibidos após você permitir as notificações nas configurações do aparelho.');
+        if (permission === 'approximate') Alert.alert('Permitir lembretes no horário', 'Para maior precisão, permita alarmes e lembretes nas configurações do Android. Sem essa permissão, os avisos podem atrasar.', [
+          { text: 'Agora não', style: 'cancel' },
+          { text: 'Abrir configurações', onPress: () => { void requestExactReminderPermission().catch(showError); } },
+        ]);
+        if (permission !== 'denied') await reconcileReminders(db, ownerId).catch(() => {
+          Alert.alert('Não foi possível programar o lembrete', 'A atividade foi salva. Abra novamente o aplicativo e confira as permissões de notificações.');
+        });
       }
       setVisible(false);
       await reload();
@@ -333,6 +353,18 @@ export default function TasksScreen() {
             </Pressable> : null}
             <FormField label="Horário (opcional)" value={dueTimeInput} onChangeText={setDueTimeInput}
               placeholder="HH:MM" keyboardType="numbers-and-punctuation" maxLength={5} />
+            <Text style={styles.label}>Lembrete</Text>
+            <View style={styles.subjectChoices}>
+              {REMINDER_OFFSETS.map((offset) => <Pressable key={offset === null ? 'off' : String(offset)} accessibilityRole="radio"
+                accessibilityState={{ selected: reminderMinutes === offset }} onPress={() => setReminderMinutes(offset)}
+                style={[styles.subjectChoice, reminderMinutes === offset && styles.subjectChoiceSelected]}>
+                <Text style={[styles.subjectChoiceText, reminderMinutes === offset && styles.subjectChoiceTextSelected]}>
+                  {offset === null ? 'Desativado' : offset === 0 ? 'No horário' : offset === 60 ? '1 hora antes' : `${offset} min antes`}
+                </Text>
+              </Pressable>)}
+            </View>
+            {Platform.OS === 'web' && reminderMinutes !== null && <Text style={styles.reminderHint}>Os lembretes são exibidos no aplicativo do celular.</Text>}
+            {Platform.OS !== 'web' && reminderMinutes !== null && frequency !== 'none' && <Text style={styles.reminderHint}>Abra o aplicativo periodicamente para renovar os lembretes das próximas ocorrências.</Text>}
             {(!editing?.seriesId || editScope === 'following') && !editing?.completed && <RecurrenceOptions
               frequency={frequency} onFrequencyChange={(value) => {
                 setFrequency(value);
@@ -408,6 +440,7 @@ const styles = StyleSheet.create({
   subjectChoiceText: { color: '#434750', fontSize: 13 },
   subjectChoiceTextSelected: { color: '#1A4B8C', fontWeight: '700' },
   colorWrap: { marginBottom: 12 },
+  reminderHint: { color: '#69717D', fontSize: 12, marginBottom: 12 },
   clearDate: { alignSelf: 'flex-start', paddingVertical: 8, marginBottom: 10 },
   clearDateText: { color: '#005DB7', fontSize: 13, fontWeight: '600' },
   missed: { color: '#BA1A1A', fontSize: 13 },

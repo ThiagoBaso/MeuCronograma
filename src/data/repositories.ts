@@ -37,7 +37,7 @@ function scheduleFromRow(row: ScheduleRow): ScheduleSlot {
 function taskFromRow(row: TaskRow): StudyTask {
   return {
     id: row.id, subjectId: row.subject_id, title: row.title, description: row.description,
-    dueDate: row.due_date, dueTime: row.due_time, colorId: row.color_id, completed: row.completed === 1,
+    dueDate: row.due_date, dueTime: row.due_time, reminderMinutes: row.reminder_minutes, colorId: row.color_id, completed: row.completed === 1,
     completedAt: row.completed_at, seriesId: row.series_id, recurrenceRootId: row.recurrence_root_id,
     occurrenceDate: row.occurrence_date, isOverride: row.is_override === 1, missedPolicy: row.missed_policy,
     updatedAt: row.updated_at,

@@ -61,7 +61,7 @@ export default function HomeScreen() {
         </Pressable>
       </View>
 
-      <Text style={styles.sectionTitle}>Aulas</Text>
+      <Text style={styles.sectionTitle}>Disciplinas</Text>
       {schedule.length === 0 ? (
         <EmptyState title="Sem aulas neste dia" description="Cadastre suas disciplinas e horários para montar sua rotina." />
       ) : schedule.map((slot) => {
