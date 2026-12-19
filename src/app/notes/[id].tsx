@@ -329,13 +329,13 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
 }
 
 const createStyles = (palette: Palette) => StyleSheet.create({
-  screen: { flex: 1, backgroundColor: palette.surface },
+  screen: { flex: 1, backgroundColor: palette.background },
   loading: { marginTop: 40 },
   feedback: { padding: 20 },
   document: { flex: 1, width: '100%', maxWidth: 760, alignSelf: 'center', paddingTop: 4 },
   title: { color: palette.text, fontSize: 26, fontWeight: '700', padding: 0, minHeight: 48, marginHorizontal: 24, marginBottom: 6 },
   body: { flex: 1, minHeight: 0, overflow: 'hidden' },
-  webView: { flex: 1, backgroundColor: palette.surface },
+  webView: { flex: 1, backgroundColor: palette.background },
   saveFeedback: { gap: 8, paddingHorizontal: 20, paddingTop: 12 },
   saveError: { color: palette.danger, fontSize: 13, lineHeight: 19 },
   headerAction: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },

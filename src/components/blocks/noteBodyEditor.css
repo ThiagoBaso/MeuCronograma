@@ -4,7 +4,7 @@
   width: 100%;
   min-width: 0;
   color: var(--mc-text);
-  background: var(--mc-surface);
+  background: var(--mc-background);
   font: 16px/1.55 system-ui, sans-serif;
   padding: 0 0 28px;
 }
@@ -21,7 +21,7 @@
   position: sticky;
   top: 0;
   z-index: 80;
-  background: var(--mc-surface);
+  background: var(--mc-background);
   margin: 0 24px 14px;
   padding-bottom: 9px;
   border-bottom: 1px solid var(--mc-raised);
@@ -238,7 +238,7 @@
   line-height: 1.55;
   min-height: 180px;
   color: var(--mc-text);
-  background: var(--mc-surface);
+  background: var(--mc-background);
   outline: none;
   overflow-wrap: anywhere;
 }

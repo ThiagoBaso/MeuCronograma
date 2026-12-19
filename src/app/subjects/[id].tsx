@@ -134,7 +134,7 @@ export default function SubjectScreen() {
 }
 
 const createStyles = (palette: Palette) => StyleSheet.create({
-  screen: { flex: 1, backgroundColor: palette.surface },
+  screen: { flex: 1, backgroundColor: palette.background },
   content: { padding: 20, paddingBottom: 32 },
   loading: { marginTop: 40 },
   feedback: { padding: 20 },

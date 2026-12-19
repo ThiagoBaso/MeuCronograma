@@ -86,7 +86,7 @@ export default function NotebooksScreen() {
 }
 
 const createStyles = (palette: Palette) => StyleSheet.create({
-  screen: { flex: 1, backgroundColor: palette.surface },
+  screen: { flex: 1, backgroundColor: palette.background },
   trash: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   controls: { padding: 20, gap: 12 },
   search: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: palette.raised, borderRadius: 10, paddingHorizontal: 12 },

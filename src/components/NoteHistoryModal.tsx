@@ -133,7 +133,7 @@ export function NoteHistoryModal({ ownerId, noteId, onClose, onRestore }: {
 }
 
 const createStyles = (palette: Palette) => StyleSheet.create({
-  screen: { flex: 1, backgroundColor: palette.surface },
+  screen: { flex: 1, backgroundColor: palette.background },
   header: { flexDirection: 'row', alignItems: 'center', backgroundColor: palette.chrome, paddingHorizontal: 8, minHeight: 58, gap: 4 },
   headerAction: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   headerTitle: { color: palette.onChrome, fontSize: 18, fontWeight: '600', flex: 1 },
@@ -149,7 +149,7 @@ const createStyles = (palette: Palette) => StyleSheet.create({
   preview: { flex: 1, minHeight: 0 },
   previewInfo: { padding: 20, gap: 8 },
   title: { color: palette.text, fontSize: 24, fontWeight: '700' },
-  body: { flex: 1, minHeight: 0, backgroundColor: palette.surface },
+  body: { flex: 1, minHeight: 0, backgroundColor: palette.background },
   confirmation: { gap: 4 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   feedback: { padding: 20, gap: 8 },

@@ -160,7 +160,7 @@ function MountedNoteBodyEditor({ palette = DEFAULT_PALETTE, initialDocument, edi
       ...defaults,
       textColor: { ...defaults.textColor, primary: palette.text, menu: palette.text, tooltip: palette.text,
         hovered: palette.text, selected: palette.selectedText, muted: palette.muted, placeholder: palette.placeholder },
-      backgroundColor: { ...defaults.backgroundColor, editor: palette.surface, menu: palette.menu,
+      backgroundColor: { ...defaults.backgroundColor, editor: palette.background, menu: palette.menu,
         tooltip: palette.raised, hovered: palette.selected, selected: palette.selected, muted: palette.raised },
       border: { color: palette.border, colorStrong: palette.inputBorder },
       focusRing: { color: palette.control },

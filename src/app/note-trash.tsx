@@ -71,7 +71,7 @@ export default function NoteTrashScreen() {
 }
 
 const createStyles = (palette: Palette) => StyleSheet.create({
-  screen: { flex: 1, backgroundColor: palette.surface },
+  screen: { flex: 1, backgroundColor: palette.background },
   content: { padding: 20, paddingBottom: 36, gap: 14 },
   description: { color: palette.muted, fontSize: 13, lineHeight: 20 },
   note: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 16,
