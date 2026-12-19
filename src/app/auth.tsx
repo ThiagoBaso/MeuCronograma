@@ -1,3 +1,5 @@
+import { useThemedStyles } from '@/features/appearance/AppearanceProvider';
+import type { Palette } from '@/features/appearance/palette';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -8,6 +10,7 @@ import { useAuth } from '@/features/auth/AuthProvider';
 type Mode = 'signIn' | 'signUp' | 'reset';
 
 export default function AuthScreen() {
+  const styles = useThemedStyles(createStyles);
   const router = useRouter();
   const params = useLocalSearchParams<{ mode?: string }>();
   const { signIn, signUp, requestPasswordReset, finishPasswordReset, isConfigured } = useAuth();
@@ -89,16 +92,16 @@ export default function AuthScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flexGrow: 1, backgroundColor: '#F5F7FA', justifyContent: 'center', padding: 22 },
-  hero: { backgroundColor: '#1A4B8C', marginHorizontal: -22, marginTop: -30, paddingHorizontal: 24, paddingVertical: 42, borderBottomLeftRadius: 26, borderBottomRightRadius: 26 },
-  brand: { color: '#fff', fontSize: 18, fontWeight: '700', marginBottom: 26 },
-  title: { color: '#fff', fontSize: 25, fontWeight: '700' },
-  description: { color: '#EAF1FB', fontSize: 14, lineHeight: 20, marginTop: 9 },
+const createStyles = (palette: Palette) => StyleSheet.create({
+  screen: { flexGrow: 1, backgroundColor: palette.background, justifyContent: 'center', padding: 22 },
+  hero: { backgroundColor: palette.chrome, marginHorizontal: -22, marginTop: -30, paddingHorizontal: 24, paddingVertical: 42, borderBottomLeftRadius: 26, borderBottomRightRadius: 26 },
+  brand: { color: palette.onChrome, fontSize: 18, fontWeight: '700', marginBottom: 26 },
+  title: { color: palette.onChrome, fontSize: 25, fontWeight: '700' },
+  description: { color: palette.selected, fontSize: 14, lineHeight: 20, marginTop: 9 },
   form: { paddingTop: 28, gap: 4 },
   textButton: { alignItems: 'center', padding: 10 },
-  body: { color: '#69717D', fontSize: 14 },
-  link: { color: '#005DB7', fontSize: 14, fontWeight: '700' },
-  warning: { color: '#8C3A00', backgroundColor: '#FFF0E4', padding: 13, borderRadius: 10, marginTop: 10, lineHeight: 19 },
-  notice: { color: '#1A4B8C', textAlign: 'center', lineHeight: 20 },
+  body: { color: palette.muted, fontSize: 14 },
+  link: { color: palette.link, fontSize: 14, fontWeight: '700' },
+  warning: { color: palette.warning, backgroundColor: palette.warningFill, padding: 13, borderRadius: 10, marginTop: 10, lineHeight: 19 },
+  notice: { color: palette.accent, textAlign: 'center', lineHeight: 20 },
 });

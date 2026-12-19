@@ -1,7 +1,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { captureBackup, backupAlreadyImported, commitBackupRestore, confirmBackupSaved, planBackupRestore } from '@/data/backups';
 import { MAX_BACKUP_BYTES, MAX_BACKUP_FILES, type BackupData } from '@/data/backupFormat';
-import { SYNC_TABLES } from '@/data/syncTables';
+import { BACKUP_TABLES } from '@/data/syncTables';
 import { backupIO } from './backupFiles';
 import type { BackupIO } from './backupFiles.types';
 import { readBackupArchive, writeBackupArchive, silentBackupJob, type BackupJob } from './backupArchive';
@@ -75,5 +75,5 @@ export function backupSummary(data: BackupData) {
     notes: data.tables.subject_notes.filter((row) => !row.deleted_at).length,
     trash: data.tables.subject_notes.filter((row) => row.deleted_at).length,
     versions: data.tables.subject_note_versions.length, attachments: data.attachments.length,
-    records: SYNC_TABLES.reduce((sum, table) => sum + data.tables[table].length, 0) };
+    records: BACKUP_TABLES.reduce((sum, table) => sum + data.tables[table].length, 0) };
 }

@@ -11,12 +11,13 @@ import { BlockNoteSchema, defaultBlockSpecs } from '@blocknote/core';
 import { filterSuggestionItems, insertOrUpdateBlockForSlashMenu, SuggestionMenu } from '@blocknote/core/extensions';
 import { pt } from '@blocknote/core/locales';
 import { addRowAfter, addColumnAfter, deleteRow, deleteColumn, toggleHeaderRow } from '@tiptap/pm/tables';
-import { BlockNoteView } from '@blocknote/mantine';
+import { BlockNoteView, darkDefaultTheme, lightDefaultTheme, type Theme } from '@blocknote/mantine';
 import {
-  createReactBlockSpec, DragHandleButton, FormattingToolbar, FormattingToolbarController, SideMenu, SideMenuController,
+  BlockNoteContext, createReactBlockSpec, DragHandleButton, FormattingToolbar, FormattingToolbarController, SideMenu, SideMenuController,
   SuggestionMenuController, useCreateBlockNote, useEditorState, useExtensionState, type SuggestionMenuProps,
 } from '@blocknote/react';
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
+import { DEFAULT_PALETTE, type Palette } from '@/features/appearance/palette';
 import type { DOMProps } from 'expo/dom';
 import { isNoteLink, noteBlockText, noteHeadings, noteLink, type NoteBlock, type NoteDocument } from '@/types/noteDocument';
 import type { NoteLinkTarget } from '@/data/subjectNotes';
@@ -110,6 +111,7 @@ function duplicateBlock({ id: _id, children, ...block }: NoteBlock): typeof sche
 }
 
 export interface NoteBodyEditorProps {
+  palette?: Palette;
   initialDocument: NoteDocument;
   editable: boolean;
   onDocumentChange: (document: NoteDocument) => Promise<void>;
@@ -147,9 +149,32 @@ export default function NoteBodyEditor(props: NoteBodyEditorProps) {
   return mounted ? <MountedNoteBodyEditor {...props} /> : null;
 }
 
-function MountedNoteBodyEditor({ initialDocument, editable, onDocumentChange, onOpenLink, onTitleChange, title, labels = [], onCreateBacklink, scrollOnWeb, linkTargets = [], backlinks = [],
+function MountedNoteBodyEditor({ palette = DEFAULT_PALETTE, initialDocument, editable, onDocumentChange, onOpenLink, onTitleChange, title, labels = [], onCreateBacklink, scrollOnWeb, linkTargets = [], backlinks = [],
   onPickAttachment, onResolveAttachment, onOpenAttachment }: NoteBodyEditorProps) {
   const [openMenu, setOpenMenu] = useState<'actions' | 'convert' | 'links' | 'backlinks' | null>(null);
+  const scheme = palette.isDark ? 'dark' : 'light';
+  const editorContext = useMemo<{ colorSchemePreference: 'light' | 'dark' }>(() => ({ colorSchemePreference: scheme }), [scheme]);
+  const editorTheme = useMemo<Theme>(() => {
+    const defaults = palette.isDark ? darkDefaultTheme : lightDefaultTheme;
+    return {
+      ...defaults,
+      textColor: { ...defaults.textColor, primary: palette.text, menu: palette.text, tooltip: palette.text,
+        hovered: palette.text, selected: palette.selectedText, muted: palette.muted, placeholder: palette.placeholder },
+      backgroundColor: { ...defaults.backgroundColor, editor: palette.surface, menu: palette.menu,
+        tooltip: palette.raised, hovered: palette.selected, selected: palette.selected, muted: palette.raised },
+      border: { color: palette.border, colorStrong: palette.inputBorder },
+      focusRing: { color: palette.control },
+      accent: { color: palette.secondary },
+    };
+  }, [palette]);
+  const colorStyle = {
+    colorScheme: scheme, '--mc-text': palette.text, '--mc-surface': palette.surface, '--mc-raised': palette.raised,
+    '--mc-muted': palette.muted, '--mc-background': palette.background, '--mc-selected': palette.selected,
+    '--mc-accent': palette.accent, '--mc-link': palette.link, '--mc-border': palette.border,
+    '--mc-highlight': palette.noteHighlight, '--mc-quote': palette.noteQuote,
+    '--mc-code': palette.noteCode, '--mc-selection': palette.noteSelection,
+    '--mc-control': palette.control, '--mc-placeholder': palette.placeholder, '--mc-danger': palette.danger,
+  } as CSSProperties;
   const [localTitle, setLocalTitle] = useState(title ?? '');
   const titleInput = useRef<HTMLInputElement>(null);
   useEffect(() => { if (document.activeElement !== titleInput.current) setLocalTitle(title ?? ''); }, [title]);
@@ -311,7 +336,7 @@ function MountedNoteBodyEditor({ initialDocument, editable, onDocumentChange, on
   }
 
   return (
-    <AttachmentContext.Provider value={attachmentBridge}><section ref={scrollArea} className={scrollOnWeb ? 'mc-note-editor mc-note-web-scroll' : 'mc-note-editor'}
+    <AttachmentContext.Provider value={attachmentBridge}><section ref={scrollArea} style={colorStyle} className={scrollOnWeb ? 'mc-note-editor mc-note-web-scroll' : 'mc-note-editor'}
       onClickCapture={handleLink} onAuxClickCapture={handleLink}
       onKeyDown={(event) => {
         if (event.key === 'Escape' && openMenu) {
@@ -407,7 +432,8 @@ function MountedNoteBodyEditor({ initialDocument, editable, onDocumentChange, on
           </button>)}
         </nav>
       </details>}
-      <BlockNoteView editor={editor} editable={editable} theme="light" slashMenu={false} sideMenu={false}
+      <BlockNoteContext.Provider value={editorContext}>
+      <BlockNoteView editor={editor} editable={editable} theme={editorTheme} slashMenu={false} sideMenu={false}
         formattingToolbar={false} emojiPicker={false} tableHandles={false}
         onChange={() => { void onDocumentChange({ version: 1, blocks: editor.document }); }}>
         {editable && <FormattingToolbarController formattingToolbar={NoteFormattingToolbar} />}
@@ -427,6 +453,7 @@ function MountedNoteBodyEditor({ initialDocument, editable, onDocumentChange, on
           ] : [])], query,
         )} />
       </BlockNoteView>
+      </BlockNoteContext.Provider>
     </section></AttachmentContext.Provider>
   );
 }

@@ -1,3 +1,5 @@
+import { usePalette, useThemedStyles } from '@/features/appearance/AppearanceProvider';
+import type { Palette } from '@/features/appearance/palette';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import { useRouter } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
@@ -18,6 +20,8 @@ function localDateKey(date: Date): string {
 }
 
 export default function HomeScreen() {
+  const palette = usePalette();
+  const styles = useThemedStyles(createStyles);
   const router = useRouter();
   const db = useSQLiteContext();
   const { ownerId, isReady, syncStatus } = useAuth();
@@ -53,11 +57,11 @@ export default function HomeScreen() {
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
       <View style={styles.dateCard}>
         <Pressable accessibilityLabel="Dia anterior" onPress={() => shiftDate(-1)} style={styles.dateButton}>
-          <FontAwesome name="angle-left" size={25} color="#434750" />
+          <FontAwesome name="angle-left" size={25} color={palette.text} />
         </Pressable>
         <Text style={styles.dateText}>{dateLabel}</Text>
         <Pressable accessibilityLabel="Próximo dia" onPress={() => shiftDate(1)} style={styles.dateButton}>
-          <FontAwesome name="angle-right" size={25} color="#434750" />
+          <FontAwesome name="angle-right" size={25} color={palette.text} />
         </Pressable>
       </View>
 
@@ -65,7 +69,7 @@ export default function HomeScreen() {
       {schedule.length === 0 ? (
         <EmptyState title="Sem aulas neste dia" description="Cadastre suas disciplinas e horários para montar sua rotina." />
       ) : schedule.map((slot) => {
-        const color = SUBJECT_COLORS.find((item) => item.id === slot.subjectColorId)?.value ?? '#1A4B8C';
+        const color = SUBJECT_COLORS.find((item) => item.id === slot.subjectColorId)?.value ?? palette.accent;
         return (
           <Pressable key={slot.id} accessibilityRole="button" accessibilityLabel={`Abrir disciplina ${slot.subjectName}`}
             onPress={() => router.push({ pathname: '/subjects/[id]', params: { id: slot.subjectId } })} style={styles.classCard}>
@@ -78,7 +82,7 @@ export default function HomeScreen() {
             <View style={styles.classInfo}>
               <Text style={styles.subjectName}>{slot.subjectName}</Text>
               <View style={styles.details}>
-                {slot.room ? <Text style={styles.room}><FontAwesome name="building-o" size={11} color="#99BDFF" /> {slot.room}</Text> : null}
+                {slot.room ? <Text style={styles.room}><FontAwesome name="building-o" size={11} color={palette.onPrimary} /> {slot.room}</Text> : null}
                 {slot.teacher ? <Text style={styles.teacher}>Prof. {slot.teacher}</Text> : null}
               </View>
             </View>
@@ -93,7 +97,7 @@ export default function HomeScreen() {
       {tasks.length === 0 ? (
         <Text style={styles.noTasks}>Nenhuma atividade pendente para esta data.</Text>
       ) : tasks.map((task) => {
-        const color = SUBJECT_COLORS.find((item) => item.id === task.colorId)?.value ?? '#1A4B8C';
+        const color = SUBJECT_COLORS.find((item) => item.id === task.colorId)?.value ?? palette.accent;
         return (
           <View key={task.id} style={styles.taskCard}>
             <View style={[styles.taskDot, { backgroundColor: color }]} />
@@ -101,7 +105,7 @@ export default function HomeScreen() {
               <Text style={styles.taskTitle}>{task.title}</Text>
               <Text style={styles.taskSubject}>{task.subjectName}</Text>
             </View>
-            <FontAwesome name="calendar-check-o" size={17} color="#1A4B8C" />
+            <FontAwesome name="calendar-check-o" size={17} color={palette.accent} />
           </View>
         );
       })}
@@ -109,29 +113,29 @@ export default function HomeScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#F5F7FA' },
+const createStyles = (palette: Palette) => StyleSheet.create({
+  screen: { flex: 1, backgroundColor: palette.background },
   content: { padding: 16, paddingBottom: 26, gap: 12 },
-  dateCard: { minHeight: 58, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#fff', borderRadius: 14, elevation: 1 },
+  dateCard: { minHeight: 58, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: palette.card, borderRadius: 14, elevation: 1 },
   dateButton: { width: 54, height: 54, alignItems: 'center', justifyContent: 'center' },
-  dateText: { color: '#00346D', fontWeight: '700', fontSize: 17, textTransform: 'capitalize' },
-  sectionTitle: { color: '#191C1E', fontSize: 19, fontWeight: '700', marginTop: 6 },
-  classCard: { minHeight: 88, flexDirection: 'row', backgroundColor: '#fff', borderRadius: 13, overflow: 'hidden', elevation: 1 },
+  dateText: { color: palette.accent, fontWeight: '700', fontSize: 17, textTransform: 'capitalize' },
+  sectionTitle: { color: palette.text, fontSize: 19, fontWeight: '700', marginTop: 6 },
+  classCard: { minHeight: 88, flexDirection: 'row', backgroundColor: palette.card, borderRadius: 13, overflow: 'hidden', elevation: 1 },
   classAccent: { width: 6 },
   timeColumn: { width: 76, justifyContent: 'center', alignItems: 'center', gap: 6 },
-  time: { color: '#434750', fontSize: 15, fontWeight: '600' },
-  timeEnd: { color: '#747A83', fontSize: 12 },
-  separator: { width: 1, backgroundColor: '#E3E5E9', marginVertical: 15 },
+  time: { color: palette.text, fontSize: 15, fontWeight: '600' },
+  timeEnd: { color: palette.muted, fontSize: 12 },
+  separator: { width: 1, backgroundColor: palette.border, marginVertical: 15 },
   classInfo: { flex: 1, justifyContent: 'center', paddingHorizontal: 14, paddingVertical: 12, gap: 8 },
-  subjectName: { color: '#191C1E', fontSize: 17, fontWeight: '700' },
+  subjectName: { color: palette.text, fontSize: 17, fontWeight: '700' },
   details: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 10 },
-  room: { color: '#99BDFF', backgroundColor: '#1A4B8C', overflow: 'hidden', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3, fontSize: 12 },
-  teacher: { color: '#737982', fontSize: 12 },
+  room: { color: palette.onPrimary, backgroundColor: palette.primary, overflow: 'hidden', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3, fontSize: 12 },
+  teacher: { color: palette.muted, fontSize: 12 },
   taskHeading: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  taskCount: { color: '#fff', backgroundColor: '#0061B7', overflow: 'hidden', borderRadius: 12, paddingHorizontal: 8, paddingVertical: 2, fontWeight: '700' },
-  noTasks: { color: '#69717D', backgroundColor: '#fff', padding: 15, borderRadius: 12 },
-  taskCard: { flexDirection: 'row', alignItems: 'center', gap: 11, backgroundColor: '#fff', padding: 15, borderRadius: 12, elevation: 1 },
+  taskCount: { color: palette.onPrimary, backgroundColor: palette.primary, overflow: 'hidden', borderRadius: 12, paddingHorizontal: 8, paddingVertical: 2, fontWeight: '700' },
+  noTasks: { color: palette.muted, backgroundColor: palette.surface, padding: 15, borderRadius: 12 },
+  taskCard: { flexDirection: 'row', alignItems: 'center', gap: 11, backgroundColor: palette.card, padding: 15, borderRadius: 12, elevation: 1 },
   taskDot: { width: 9, height: 35, borderRadius: 5 },
-  taskTitle: { color: '#191C1E', fontWeight: '600', fontSize: 15 },
-  taskSubject: { color: '#69717D', fontSize: 12, marginTop: 3 },
+  taskTitle: { color: palette.text, fontWeight: '600', fontSize: 15 },
+  taskSubject: { color: palette.muted, fontSize: 12, marginTop: 3 },
 });

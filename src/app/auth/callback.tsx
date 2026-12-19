@@ -1,9 +1,13 @@
+import { usePalette, useThemedStyles } from '@/features/appearance/AppearanceProvider';
+import type { Palette } from '@/features/appearance/palette';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { supabase } from '@/data/supabase';
 
 export default function AuthCallbackScreen() {
+  const palette = usePalette();
+  const styles = useThemedStyles(createStyles);
   const router = useRouter();
   const { code, error_description, type } = useLocalSearchParams<{
     code?: string; error_description?: string; type?: string;
@@ -34,10 +38,10 @@ export default function AuthCallbackScreen() {
 
   return (
     <View style={styles.screen}>
-      <ActivityIndicator color="#1A4B8C" />
+      <ActivityIndicator color={palette.accent} />
       <Text style={styles.message}>{message}</Text>
     </View>
   );
 }
 
-const styles = StyleSheet.create({ screen: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 16, backgroundColor: '#F5F7FA' }, message: { color: '#434750', textAlign: 'center' } });
+const createStyles = (palette: Palette) => StyleSheet.create({ screen: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 16, backgroundColor: palette.background }, message: { color: palette.text, textAlign: 'center' } });

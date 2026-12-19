@@ -1,3 +1,5 @@
+import { useThemedStyles } from '@/features/appearance/AppearanceProvider';
+import type { Palette } from '@/features/appearance/palette';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { DateField } from './DateField';
 import { SelectField } from './SelectField';
@@ -16,6 +18,7 @@ export function RecurrenceOptions({ frequency, weekdays, onWeekdaysChange,
   endDate: string; onEndDateChange: (value: string) => void;
   missedPolicy: MissedPolicy; onMissedPolicyChange: (value: MissedPolicy) => void;
 }) {
+  const styles = useThemedStyles(createStyles);
   return (
     <View style={styles.section}>
       {frequency === 'weekly' && <View style={styles.choices}>
@@ -36,11 +39,11 @@ export function RecurrenceOptions({ frequency, weekdays, onWeekdaysChange,
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (palette: Palette) => StyleSheet.create({
   section: { marginBottom: 2 },
   choices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 6 },
-  choice: { borderWidth: 1, borderColor: '#C3C6D2', borderRadius: 18, paddingHorizontal: 12, paddingVertical: 9, backgroundColor: '#fff' },
-  selected: { borderColor: '#1A4B8C', backgroundColor: '#EAF1FB' },
-  text: { fontSize: 13, color: '#434750' },
-  selectedText: { color: '#1A4B8C', fontWeight: '700' },
+  choice: { borderWidth: 1, borderColor: palette.inputBorder, borderRadius: 18, paddingHorizontal: 12, paddingVertical: 9, backgroundColor: palette.surface },
+  selected: { borderColor: palette.control, backgroundColor: palette.selected },
+  text: { fontSize: 13, color: palette.text },
+  selectedText: { color: palette.selectedText, fontWeight: '700' },
 });

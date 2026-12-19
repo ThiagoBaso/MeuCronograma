@@ -1,3 +1,5 @@
+import { usePalette, useThemedStyles } from '@/features/appearance/AppearanceProvider';
+import type { Palette } from '@/features/appearance/palette';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import { useState } from 'react';
 import { Keyboard, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -14,6 +16,8 @@ function dateFromInput(value: string): Date | null {
 }
 
 export function DateField({ label, value, onChangeText }: { label: string; value: string; onChangeText: (value: string) => void }) {
+  const palette = usePalette();
+  const styles = useThemedStyles(createStyles);
   const [visible, setVisible] = useState(false);
   const [month, setMonth] = useState(() => new Date());
   const year = month.getFullYear();
@@ -33,9 +37,9 @@ export function DateField({ label, value, onChangeText }: { label: string; value
     <Text style={styles.label}>{label}</Text>
     <View style={styles.inputRow}>
       <TextInput accessibilityLabel={label} value={value} onChangeText={onChangeText} placeholder="DD/MM/AAAA"
-        placeholderTextColor="#858B94" keyboardType="numbers-and-punctuation" maxLength={10} style={styles.input} />
+        placeholderTextColor={palette.placeholder} keyboardType="numbers-and-punctuation" maxLength={10} style={styles.input} />
       <Pressable accessibilityRole="button" accessibilityLabel={`Abrir calendário: ${label}`} onPress={openCalendar} style={styles.calendarButton}>
-        <FontAwesome name="calendar-o" size={18} color="#1A4B8C" />
+        <FontAwesome name="calendar-o" size={18} color={palette.accent} />
       </Pressable>
     </View>
     <Modal visible={visible} transparent animationType="fade" onRequestClose={() => setVisible(false)}>
@@ -45,18 +49,18 @@ export function DateField({ label, value, onChangeText }: { label: string; value
           <View style={styles.heading}>
             <Text style={styles.headingTitle}>Selecionar data</Text>
             <Pressable accessibilityRole="button" accessibilityLabel="Fechar calendário" onPress={() => setVisible(false)} style={styles.close}>
-              <FontAwesome name="times" size={18} color="#69717D" />
+              <FontAwesome name="times" size={18} color={palette.muted} />
             </Pressable>
           </View>
           <View style={styles.monthRow}>
             <Pressable accessibilityRole="button" accessibilityLabel="Mês anterior" style={styles.arrow}
               onPress={() => setMonth(new Date(year, monthIndex - 1, 1, 12))}>
-              <FontAwesome name="angle-left" size={22} color="#1A4B8C" />
+              <FontAwesome name="angle-left" size={22} color={palette.accent} />
             </Pressable>
             <Text style={styles.monthTitle}>{MONTHS[monthIndex]} {year}</Text>
             <Pressable accessibilityRole="button" accessibilityLabel="Próximo mês" style={styles.arrow}
               onPress={() => setMonth(new Date(year, monthIndex + 1, 1, 12))}>
-              <FontAwesome name="angle-right" size={22} color="#1A4B8C" />
+              <FontAwesome name="angle-right" size={22} color={palette.accent} />
             </Pressable>
           </View>
           <View style={styles.grid}>
@@ -84,29 +88,29 @@ export function DateField({ label, value, onChangeText }: { label: string; value
   </View>;
 }
 
-const styles = StyleSheet.create({
+const createStyles = (palette: Palette) => StyleSheet.create({
   wrap: { gap: 6, marginBottom: 14 },
-  label: { color: '#434750', fontSize: 14, fontWeight: '600' },
-  inputRow: { minHeight: 48, borderWidth: 1, borderColor: '#C3C6D2', borderRadius: 12, backgroundColor: '#fff', flexDirection: 'row', alignItems: 'center' },
-  input: { flex: 1, minWidth: 0, color: '#191C1E', fontSize: 16, paddingLeft: 12, paddingVertical: 11 },
+  label: { color: palette.text, fontSize: 14, fontWeight: '600' },
+  inputRow: { minHeight: 48, borderWidth: 1, borderColor: palette.inputBorder, borderRadius: 12, backgroundColor: palette.input, flexDirection: 'row', alignItems: 'center' },
+  input: { flex: 1, minWidth: 0, color: palette.text, fontSize: 16, paddingLeft: 12, paddingVertical: 11 },
   calendarButton: { width: 42, minHeight: 46, alignItems: 'center', justifyContent: 'center' },
   overlay: { flex: 1, backgroundColor: '#0008', justifyContent: 'center', padding: 20 },
-  calendar: { width: '100%', maxWidth: 380, alignSelf: 'center', backgroundColor: '#fff', borderRadius: 18, padding: 16 },
+  calendar: { width: '100%', maxWidth: 380, alignSelf: 'center', backgroundColor: palette.menu, borderRadius: 18, padding: 16 },
   heading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  headingTitle: { color: '#191C1E', fontSize: 18, fontWeight: '700' },
+  headingTitle: { color: palette.text, fontSize: 18, fontWeight: '700' },
   close: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   monthRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginVertical: 8 },
   arrow: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  monthTitle: { color: '#1A4B8C', fontSize: 16, fontWeight: '700' },
+  monthTitle: { color: palette.accent, fontSize: 16, fontWeight: '700' },
   grid: { flexDirection: 'row', flexWrap: 'wrap' },
   weekdayCell: { width: '14.2857%', height: 34, alignItems: 'center', justifyContent: 'center' },
-  weekday: { color: '#69717D', fontSize: 12, fontWeight: '600' },
+  weekday: { color: palette.muted, fontSize: 12, fontWeight: '600' },
   dayCell: { width: '14.2857%', height: 42, alignItems: 'center', justifyContent: 'center' },
   day: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
-  daySelected: { backgroundColor: '#1A4B8C' },
-  dayToday: { borderWidth: 1, borderColor: '#1A4B8C' },
-  dayText: { color: '#191C1E', fontSize: 14 },
-  dayTextSelected: { color: '#fff', fontWeight: '700' },
+  daySelected: { backgroundColor: palette.primary },
+  dayToday: { borderWidth: 1, borderColor: palette.control },
+  dayText: { color: palette.text, fontSize: 14 },
+  dayTextSelected: { color: palette.onPrimary, fontWeight: '700' },
   todayButton: { alignSelf: 'flex-end', paddingHorizontal: 12, paddingVertical: 10, marginTop: 8 },
-  todayText: { color: '#005DB7', fontWeight: '600', fontSize: 14 },
+  todayText: { color: palette.secondary, fontWeight: '600', fontSize: 14 },
 });

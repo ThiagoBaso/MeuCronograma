@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { readBackupArchive, writeBackupArchive } from './backupArchive';
 import { memoryBackupIO } from './testing/memoryBackupIO';
-import { SYNC_TABLES } from '@/data/syncTables';
+import { BACKUP_TABLES } from '@/data/syncTables';
 import { BACKUP_COLUMNS, validateBackupData, type BackupData } from '@/data/backupFormat';
 
 jest.mock('expo-crypto', () => ({ CryptoDigestAlgorithm: { SHA256: 'sha256' },
@@ -12,7 +12,7 @@ jest.mock('expo-crypto', () => ({ CryptoDigestAlgorithm: { SHA256: 'sha256' },
 async function fixture(size = 3) {
   const store = memoryBackupIO();
   const tables = {} as BackupData['tables'];
-  for (const table of SYNC_TABLES) tables[table] = [];
+  for (const table of BACKUP_TABLES) tables[table] = [];
   const make = (table: keyof typeof tables, values: Record<string, string | number | null>) => Object.fromEntries(BACKUP_COLUMNS[table].map((column) => [column, column in values ? values[column] : null]));
   tables.subjects.push(make('subjects', { id: 'subject', name: 'Biologia', kind: 'academic', color_id: 'green', updated_at: '2026-12-16' }));
   tables.subject_notes.push(make('subject_notes', { id: 'note', subject_id: 'subject', title: 'Aula', content: '', created_at: '2026-12-16', updated_at: '2026-12-16' }));

@@ -1,15 +1,15 @@
-import { SYNC_TABLES, type SyncTable } from './syncTables';
+import { BACKUP_TABLES, type BackupTable } from './syncTables';
 import { noteAttachmentIds, readNoteDocument } from '@/types/noteDocument';
 import { MAX_FILE_BYTES, validateAttachment } from '@/types/noteAttachments';
 
 export type BackupRow = Record<string, string | number | null>;
 export type BackupAttachment = { id: string; note_id: string; name: string; mime_type: string; byte_size: number; created_at: string; sha256: string };
-export type BackupData = { id: string; createdAt: string; tables: Record<SyncTable, BackupRow[]>; attachments: BackupAttachment[] };
+export type BackupData = { id: string; createdAt: string; tables: Record<BackupTable, BackupRow[]>; attachments: BackupAttachment[] };
 export type BackupEnvelope = { format: 'meucronograma.backup'; version: 1; data: BackupData; sha256: string };
 export const MAX_BACKUP_BYTES = 512 * 1024 * 1024;
 export const MAX_MANIFEST_BYTES = 32 * 1024 * 1024;
 export const MAX_BACKUP_FILES = 5000;
-export const BACKUP_COLUMNS: Record<SyncTable, string[]> = {
+export const BACKUP_COLUMNS: Record<BackupTable, string[]> = {
   subjects: ['id','name','teacher','color_id','updated_at','deleted_at','kind','archived_at'],
   subject_pauses: ['id','subject_id','started_at','ended_at','updated_at','deleted_at'],
   schedule_slots: ['id','subject_id','weekday','start_time','end_time','room','updated_at','deleted_at'],
@@ -32,12 +32,12 @@ export function validateBackupData(value: unknown): BackupData {
   if (!record(value) || !backupId(value.id) || typeof value.createdAt !== 'string' || !Number.isFinite(Date.parse(value.createdAt))
     || !record(value.tables) || !Array.isArray(value.attachments) || value.attachments.length > MAX_BACKUP_FILES) invalid();
   const legacy = !('note_labels' in value.tables) && !('note_label_links' in value.tables);
-  const expected = legacy ? SYNC_TABLES.filter((table) => table !== 'note_labels' && table !== 'note_label_links') : SYNC_TABLES;
+  const expected = legacy ? BACKUP_TABLES.filter((table) => table !== 'note_labels' && table !== 'note_label_links') : BACKUP_TABLES;
   if (Object.keys(value.tables).sort().join(',') !== [...expected].sort().join(',')) invalid();
   if (legacy) { value.tables.note_labels = []; value.tables.note_label_links = []; }
-  const ids = new Map<SyncTable, Set<string>>();
+  const ids = new Map<BackupTable, Set<string>>();
   let count = 0;
-  for (const table of SYNC_TABLES) {
+  for (const table of BACKUP_TABLES) {
     const rows = value.tables[table];
     if (!Array.isArray(rows) || (count += rows.length) > 100000) invalid();
     const found = new Set<string>();
@@ -71,13 +71,13 @@ export function validateBackupData(value: unknown): BackupData {
     }
   }
   const data = value as unknown as BackupData;
-  const linked: Partial<Record<SyncTable, Record<string, SyncTable>>> = {
+  const linked: Partial<Record<BackupTable, Record<string, BackupTable>>> = {
     subject_pauses: { subject_id: 'subjects' }, schedule_slots: { subject_id: 'subjects' }, task_series: { subject_id: 'subjects' },
     tasks: { subject_id: 'subjects', series_id: 'task_series' }, task_notes: { task_id: 'tasks' },
     subject_notes: { subject_id: 'subjects' }, subject_note_versions: { note_id: 'subject_notes' },
     note_label_links: { note_id: 'subject_notes', label_id: 'note_labels' },
   };
-  for (const table of SYNC_TABLES) for (const row of data.tables[table]) {
+  for (const table of BACKUP_TABLES) for (const row of data.tables[table]) {
     for (const [column, target] of Object.entries(linked[table] ?? {})) {
       if (row[column] === null && table !== 'tasks' && table !== 'task_series') invalid();
       if (row[column] !== null && !ids.get(target)?.has(String(row[column]))) invalid();

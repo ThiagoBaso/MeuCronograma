@@ -1,3 +1,5 @@
+import { useAppearance, useThemedStyles } from '@/features/appearance/AppearanceProvider';
+import type { Palette } from '@/features/appearance/palette';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
@@ -16,6 +18,8 @@ const STATUS: Record<string, string> = {
 };
 
 export default function ConfigScreen() {
+  const { palette, selection, themes } = useAppearance();
+  const styles = useThemedStyles(createStyles);
   const db = useSQLiteContext();
   const router = useRouter();
   const { email, ownerId, isGuest, isConfigured, syncStatus, syncMessage, syncNow, signOut } = useAuth();
@@ -49,9 +53,18 @@ export default function ConfigScreen() {
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
+      <Pressable accessibilityRole="button" style={styles.card} onPress={() => router.push('/appearance')}>
+        <View style={styles.icon}><FontAwesome name="adjust" size={20} color={palette.selectedText} /></View>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.cardTitle}>Aparência</Text>
+          <Text style={styles.muted}>{selection.mode === 'custom' ? themes.find((theme) => theme.id === selection.id)?.name
+            : { system: 'Sistema', light: 'Claro', dark: 'Escuro' }[selection.mode]}</Text>
+        </View>
+        <FontAwesome name="angle-right" size={20} color={palette.muted} />
+      </Pressable>
       <Text style={styles.heading}>Conta e sincronização</Text>
       <View style={styles.card}>
-        <View style={styles.icon}><FontAwesome name={isGuest ? 'user-o' : 'user'} size={20} color="#1A4B8C" /></View>
+        <View style={styles.icon}><FontAwesome name={isGuest ? 'user-o' : 'user'} size={20} color={palette.accent} /></View>
         <View style={{ flex: 1 }}>
           <Text style={styles.cardTitle}>{isGuest ? 'Modo visitante' : email ?? 'Conta conectada'}</Text>
           <Text style={styles.muted}>{isGuest ? 'Seus dados ficam neste aparelho até você entrar numa conta.' : 'Sua conta está pronta para sincronizar.'}</Text>
@@ -59,7 +72,7 @@ export default function ConfigScreen() {
       </View>
 
       <View style={styles.card}>
-        <View style={styles.icon}><FontAwesome name={syncStatus === 'error' ? 'exclamation-triangle' : 'refresh'} size={19} color={syncStatus === 'error' ? '#BA1A1A' : '#1A4B8C'} /></View>
+        <View style={styles.icon}><FontAwesome name={syncStatus === 'error' ? 'exclamation-triangle' : 'refresh'} size={19} color={syncStatus === 'error' ? palette.danger : palette.accent} /></View>
         <View style={{ flex: 1 }}>
           <Text style={styles.cardTitle}>{STATUS[syncStatus]}</Text>
           <Text style={styles.muted}>{syncMessage ?? (isGuest ? 'Entre ou crie uma conta para ativar a nuvem.' : 'A sincronização acontece automaticamente quando há conexão.')}</Text>
@@ -85,25 +98,25 @@ export default function ConfigScreen() {
 
       <Text style={styles.privacy}>As alterações feitas offline permanecem no aparelho e entram na fila de sincronização quando a conexão voltar.</Text>
       <Pressable accessibilityRole="button" accessibilityLabel="Abrir backup e restauração" style={styles.card} onPress={() => router.push('/backups')}>
-        <View style={styles.icon}><FontAwesome name="download" size={20} color="#1A4B8C" /></View>
+        <View style={styles.icon}><FontAwesome name="download" size={20} color={palette.accent} /></View>
         <View style={{ flex: 1 }}><Text style={styles.cardTitle}>Backup e restauração</Text>
           <Text style={styles.muted}>Guarde e recupere seus dados, incluindo os anexos.</Text></View>
-        <FontAwesome name="angle-right" size={20} color="#69717D" />
+        <FontAwesome name="angle-right" size={20} color={palette.muted} />
       </Pressable>
     </ScrollView>
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#F5F7FA' },
+const createStyles = (palette: Palette) => StyleSheet.create({
+  screen: { flex: 1, backgroundColor: palette.background },
   content: { padding: 18, gap: 14, paddingBottom: 30 },
-  heading: { color: '#191C1E', fontSize: 21, fontWeight: '700', marginBottom: 3 },
-  card: { flexDirection: 'row', alignItems: 'center', gap: 13, backgroundColor: '#fff', borderWidth: 1, borderColor: '#E0E3E6', borderRadius: 14, padding: 15, minHeight: 78 },
-  icon: { width: 42, height: 42, borderRadius: 21, backgroundColor: '#EAF1FB', alignItems: 'center', justifyContent: 'center' },
-  cardTitle: { color: '#191C1E', fontSize: 15, fontWeight: '700' },
-  muted: { color: '#69717D', fontSize: 13, lineHeight: 18, marginTop: 4 },
-  warning: { color: '#8C3A00', backgroundColor: '#FFF0E4', padding: 13, borderRadius: 10, lineHeight: 19 },
-  logout: { minHeight: 48, borderRadius: 12, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#BA1A1A' },
-  logoutText: { color: '#BA1A1A', fontSize: 15, fontWeight: '700' },
-  privacy: { color: '#69717D', fontSize: 13, lineHeight: 19, marginTop: 5 },
+  heading: { color: palette.text, fontSize: 21, fontWeight: '700', marginBottom: 3 },
+  card: { flexDirection: 'row', alignItems: 'center', gap: 13, backgroundColor: palette.card, borderWidth: 1, borderColor: palette.border, borderRadius: 14, padding: 15, minHeight: 78 },
+  icon: { width: 42, height: 42, borderRadius: 21, backgroundColor: palette.selected, alignItems: 'center', justifyContent: 'center' },
+  cardTitle: { color: palette.text, fontSize: 15, fontWeight: '700' },
+  muted: { color: palette.muted, fontSize: 13, lineHeight: 18, marginTop: 4 },
+  warning: { color: palette.warning, backgroundColor: palette.warningFill, padding: 13, borderRadius: 10, lineHeight: 19 },
+  logout: { minHeight: 48, borderRadius: 12, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: palette.danger },
+  logoutText: { color: palette.danger, fontSize: 15, fontWeight: '700' },
+  privacy: { color: palette.muted, fontSize: 13, lineHeight: 19, marginTop: 5 },
 });

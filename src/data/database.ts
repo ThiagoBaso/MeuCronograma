@@ -1,5 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { randomUUID } from 'expo-crypto';
+import type { SyncTable } from './syncTables';
 
 export const DATABASE_NAME = 'meucronograma.db';
 
@@ -371,6 +372,37 @@ export async function migrateDatabase(db: SQLiteDatabase): Promise<void> {
       `);
     });
   }
+  if (currentVersion < 16) {
+    await db.withTransactionAsync(async () => {
+      await db.execAsync(`
+        CREATE TABLE custom_themes (
+          id TEXT PRIMARY KEY NOT NULL, owner_id TEXT NOT NULL,
+          name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 80),
+          base TEXT NOT NULL CHECK (base IN ('light','dark')),
+          primary_color TEXT NOT NULL, secondary_color TEXT NOT NULL,
+          background_color TEXT NOT NULL, surface_color TEXT NOT NULL, text_color TEXT NOT NULL,
+          updated_at TEXT NOT NULL, deleted_at TEXT, sync_version INTEGER NOT NULL DEFAULT 1
+        );
+        CREATE INDEX idx_custom_themes_owner ON custom_themes(owner_id,id);
+        CREATE TABLE sync_queue_v16 (
+          entity_type TEXT NOT NULL CHECK (entity_type IN ('subjects','schedule_slots','tasks','task_series','subject_pauses','task_notes','subject_notes','subject_note_versions','note_labels','note_label_links','custom_themes')),
+          entity_id TEXT NOT NULL, owner_id TEXT NOT NULL, version INTEGER NOT NULL, queued_at TEXT NOT NULL,
+          PRIMARY KEY(entity_type,entity_id,owner_id)
+        );
+        INSERT INTO sync_queue_v16 SELECT * FROM sync_queue;
+        DROP TABLE sync_queue;
+        ALTER TABLE sync_queue_v16 RENAME TO sync_queue;
+        CREATE INDEX idx_sync_queue_owner ON sync_queue(owner_id);
+        CREATE INDEX idx_queue_owner_entity ON sync_queue(owner_id,entity_type,entity_id);
+        PRAGMA user_version = 16;
+      `);
+    });
+  }
+  if (currentVersion < 17) {
+    await db.withTransactionAsync(async () => {
+      await db.execAsync(`ALTER TABLE custom_themes ADD COLUMN advanced_colors TEXT NOT NULL DEFAULT '{}'; PRAGMA user_version = 17;`);
+    });
+  }
 }
 
 export async function getGuestOwnerId(db: SQLiteDatabase): Promise<string> {
@@ -386,7 +418,7 @@ export async function getGuestOwnerId(db: SQLiteDatabase): Promise<string> {
 
 export async function queueSync(
   db: SQLiteDatabase,
-  entityType: 'subjects' | 'schedule_slots' | 'tasks' | 'task_series' | 'subject_pauses' | 'task_notes' | 'subject_notes' | 'subject_note_versions' | 'note_labels' | 'note_label_links',
+  entityType: SyncTable,
   entityId: string,
   ownerId: string,
   version: number,

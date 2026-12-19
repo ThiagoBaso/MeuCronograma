@@ -1,3 +1,5 @@
+import { usePalette, useThemedStyles } from '@/features/appearance/AppearanceProvider';
+import type { Palette } from '@/features/appearance/palette';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import { useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
@@ -13,6 +15,8 @@ import { SUBJECT_COLORS, type SubjectWithSchedule } from '@/types/domain';
 const WEEKDAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
 export default function SubjectsScreen() {
+  const palette = usePalette();
+  const styles = useThemedStyles(createStyles);
   const db = useSQLiteContext();
   const router = useRouter();
   const { ownerId, isReady, syncStatus } = useAuth();
@@ -38,14 +42,14 @@ export default function SubjectsScreen() {
         </Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel="Buscar todas as anotações" style={styles.notesAction}
           onPress={() => router.push('/notebooks')}>
-          <FontAwesome name="search" size={14} color="#005DB7" /><Text style={styles.link}>Anotações</Text>
+          <FontAwesome name="search" size={14} color={palette.secondary} /><Text style={styles.link}>Anotações</Text>
         </Pressable>
         </View>
         {subjects.length === 0 ? (
           <EmptyState title={showArchived ? 'Nenhuma disciplina arquivada' : 'Sua rotina começa aqui'}
             description={showArchived ? 'As disciplinas arquivadas ficam disponíveis aqui para consulta e restauração.' : 'Cadastre uma disciplina de matéria ou do cotidiano.'} />
         ) : subjects.map((subject) => {
-          const color = SUBJECT_COLORS.find((item) => item.id === subject.colorId)?.value ?? '#1A4B8C';
+          const color = SUBJECT_COLORS.find((item) => item.id === subject.colorId)?.value ?? palette.accent;
           return (
             <Pressable key={subject.id} accessibilityRole="button" accessibilityLabel={`Abrir disciplina ${subject.name}`}
               onPress={() => router.push({ pathname: '/subjects/[id]', params: { id: subject.id } })} style={styles.card}>
@@ -66,7 +70,7 @@ export default function SubjectsScreen() {
         })}
         {!showArchived && <Pressable accessibilityRole="button" accessibilityLabel="Adicionar disciplina" disabled={!isReady}
           onPress={() => setCreating(true)} style={[styles.addButton, !isReady && { opacity: 0.55 }]}>
-          <FontAwesome name="plus" size={20} color="#fff" />
+          <FontAwesome name="plus" size={20} color={palette.onPrimary} />
         </Pressable>}
       </ScrollView>
       {creating && <SubjectEditor onClose={() => setCreating(false)} onSaved={reload} />}
@@ -74,23 +78,23 @@ export default function SubjectsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#F5F7FA' },
+const createStyles = (palette: Palette) => StyleSheet.create({
+  screen: { flex: 1, backgroundColor: palette.background },
   content: { padding: 16, paddingBottom: 28, gap: 13 },
   sectionHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 3 },
-  heading: { flexShrink: 1, color: '#191C1E', fontSize: 20, fontWeight: '700' },
-  count: { color: '#fff', backgroundColor: '#0061B7', overflow: 'hidden', borderRadius: 14, paddingHorizontal: 9, paddingVertical: 3, fontWeight: '700' },
-  card: { minHeight: 108, flexDirection: 'row', backgroundColor: '#fff', borderRadius: 16, overflow: 'hidden', elevation: 2 },
+  heading: { flexShrink: 1, color: palette.text, fontSize: 20, fontWeight: '700' },
+  count: { color: palette.onPrimary, backgroundColor: palette.primary, overflow: 'hidden', borderRadius: 14, paddingHorizontal: 9, paddingVertical: 3, fontWeight: '700' },
+  card: { minHeight: 108, flexDirection: 'row', backgroundColor: palette.card, borderRadius: 16, overflow: 'hidden', elevation: 2 },
   accent: { width: 7 },
   cardBody: { flex: 1, padding: 16, gap: 10 },
-  subjectName: { color: '#191C1E', fontSize: 17, fontWeight: '700' },
-  teacher: { color: '#5D626B' },
+  subjectName: { color: palette.text, fontSize: 17, fontWeight: '700' },
+  teacher: { color: palette.muted },
   pills: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
-  pill: { color: '#505761', backgroundColor: '#F0F2F5', borderRadius: 18, paddingHorizontal: 10, paddingVertical: 5, fontSize: 12 },
-  noSchedule: { color: '#7A8089', fontSize: 12 },
-  addButton: { alignSelf: 'flex-end', width: 54, height: 54, borderRadius: 16, backgroundColor: '#0061B7', alignItems: 'center', justifyContent: 'center', elevation: 3, marginTop: 4 },
+  pill: { color: palette.muted, backgroundColor: palette.raised, borderRadius: 18, paddingHorizontal: 10, paddingVertical: 5, fontSize: 12 },
+  noSchedule: { color: palette.muted, fontSize: 12 },
+  addButton: { alignSelf: 'flex-end', width: 54, height: 54, borderRadius: 16, backgroundColor: palette.primary, alignItems: 'center', justifyContent: 'center', elevation: 3, marginTop: 4 },
   archiveFilter: { alignSelf: 'flex-start', paddingVertical: 8 },
   notebookActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   notesAction: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 },
-  link: { color: '#005DB7', fontWeight: '600' },
+  link: { color: palette.link, fontWeight: '600' },
 });

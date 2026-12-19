@@ -1,3 +1,5 @@
+import { usePalette, useThemedStyles } from '@/features/appearance/AppearanceProvider';
+import type { Palette } from '@/features/appearance/palette';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import { Stack, useLocalSearchParams, usePreventRemove, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -24,6 +26,8 @@ import { internalNoteId, isNoteLink, textNoteDocument, type NoteDocument } from 
 type LoadedDocument = { key: string; savedKey?: string; note: SubjectNote | null; subject: SubjectWithSchedule };
 
 export default function SubjectNoteScreen() {
+  const palette = usePalette();
+  const styles = useThemedStyles(createStyles);
   const params = useLocalSearchParams<{ id: string; subjectId?: string; parentId?: string }>();
   const id = typeof params.id === 'string' ? params.id : '';
   const subjectId = typeof params.subjectId === 'string' ? params.subjectId : '';
@@ -82,7 +86,7 @@ export default function SubjectNoteScreen() {
     </Pressable>
   </View>;
   if (!isReady || loading || !loaded || (loaded.key !== loadKey && loaded.savedKey !== loadKey)) return <View style={styles.screen}>
-    <ActivityIndicator accessibilityLabel="Carregando anotação" color="#1A4B8C" style={styles.loading} />
+    <ActivityIndicator accessibilityLabel="Carregando anotação" color={palette.accent} style={styles.loading} />
   </View>;
 
   return <SubjectNoteEditor key={loaded.key} db={db} ownerId={ownerId} subject={loaded.subject}
@@ -95,6 +99,8 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
   onCreated: (noteId: string) => void;
   parentId?: string;
 }) {
+  const palette = usePalette();
+  const styles = useThemedStyles(createStyles);
   const router = useRouter();
   const { syncStatus } = useAuth();
   const insets = useSafeAreaInsets();
@@ -269,13 +275,13 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
   return (
     <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <Stack.Screen options={{ title: subject.name,
-        header: () => <View style={{ paddingTop: insets.top, backgroundColor: '#1A4B8C' }}><View style={styles.compactHeader}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Voltar" onPress={() => { if (router.canGoBack()) router.back(); else router.replace({ pathname: '/subjects/[id]', params: { id: subject.id } }); }} style={styles.headerAction}><FontAwesome name="arrow-left" size={18} color="#fff" /></Pressable>
+        header: () => <View style={{ paddingTop: insets.top, backgroundColor: palette.chrome }}><View style={styles.compactHeader}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Voltar" onPress={() => { if (router.canGoBack()) router.back(); else router.replace({ pathname: '/subjects/[id]', params: { id: subject.id } }); }} style={styles.headerAction}><FontAwesome name="arrow-left" size={18} color={palette.onChrome} /></Pressable>
           <Text numberOfLines={1} style={styles.compactTitle}>{subject.name}</Text>
           <View style={styles.headerActions}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Nova subpágina" onPress={() => void createChild()} style={styles.headerAction}><FontAwesome name="file-o" size={18} color="#fff" /></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Nova subpágina" onPress={() => void createChild()} style={styles.headerAction}><FontAwesome name="file-o" size={18} color={palette.onChrome} /></Pressable>
           <NoteLabels db={db} ownerId={ownerId} ensureNoteId={ensureNoteId} syncNow={syncNow} onChanged={() => void refreshLabels()} />
-          <Pressable accessibilityRole="button" accessibilityLabel="Mais opções da anotação" onPress={() => setHeaderMenu(true)} style={styles.headerAction}><FontAwesome name="ellipsis-v" size={19} color="#fff" /></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Mais opções da anotação" onPress={() => setHeaderMenu(true)} style={styles.headerAction}><FontAwesome name="ellipsis-v" size={19} color={palette.onChrome} /></Pressable>
           </View></View></View>,
       }} />
       <Modal transparent visible={headerMenu} animationType="fade" onRequestClose={() => setHeaderMenu(false)}>
@@ -310,7 +316,7 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
           <Pressable accessibilityRole="button" onPress={() => void reloadNavigation()}><Text style={styles.link}>Atualizar páginas</Text></Pressable>
         </View>}
         <View style={styles.body}>
-          <NoteBodyEditor key={editorGeneration} initialDocument={initialDocument} editable={!deleting && !importing && !history && !openingHistory} onDocumentChange={updateDocument}
+          <NoteBodyEditor key={editorGeneration} palette={palette} initialDocument={initialDocument} editable={!deleting && !importing && !history && !openingHistory} onDocumentChange={updateDocument}
             onOpenLink={openLink} linkTargets={linkTargets} backlinks={backlinks} scrollOnWeb={Platform.OS === 'web'}
             title={draft.title} labels={selectedLabels.map((label) => label.name)} onTitleChange={async (title) => updateDraft({ title })} onCreateBacklink={createBacklink}
             onPickAttachment={onPickAttachment} onResolveAttachment={onResolveAttachment} onOpenAttachment={onOpenAttachment}
@@ -322,25 +328,25 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#fff' },
+const createStyles = (palette: Palette) => StyleSheet.create({
+  screen: { flex: 1, backgroundColor: palette.surface },
   loading: { marginTop: 40 },
   feedback: { padding: 20 },
   document: { flex: 1, width: '100%', maxWidth: 760, alignSelf: 'center', paddingTop: 4 },
-  title: { color: '#191C1E', fontSize: 26, fontWeight: '700', padding: 0, minHeight: 48, marginHorizontal: 24, marginBottom: 6 },
+  title: { color: palette.text, fontSize: 26, fontWeight: '700', padding: 0, minHeight: 48, marginHorizontal: 24, marginBottom: 6 },
   body: { flex: 1, minHeight: 0, overflow: 'hidden' },
-  webView: { flex: 1, backgroundColor: '#fff' },
+  webView: { flex: 1, backgroundColor: palette.surface },
   saveFeedback: { gap: 8, paddingHorizontal: 20, paddingTop: 12 },
-  saveError: { color: '#BA1A1A', fontSize: 13, lineHeight: 19 },
+  saveError: { color: palette.danger, fontSize: 13, lineHeight: 19 },
   headerAction: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   headerActions: { flexDirection: 'row', alignItems: 'center' },
   compactHeader: { height: 44, flexDirection: 'row', alignItems: 'center' },
-  compactTitle: { flex: 1, color: '#fff', fontWeight: '600', fontSize: 16 },
+  compactTitle: { flex: 1, color: palette.onChrome, fontWeight: '600', fontSize: 16 },
   labelRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginHorizontal: 24, marginBottom: 2 },
-  labelChip: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#EFF3F8', borderRadius: 5, paddingHorizontal: 7, paddingVertical: 2 },
-  labelText: { fontSize: 11, color: '#526885' },
+  labelChip: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: palette.selected, borderRadius: 5, paddingHorizontal: 7, paddingVertical: 2 },
+  labelText: { fontSize: 11, color: palette.muted },
   menuBackdrop: { flex: 1, backgroundColor: '#0004', alignItems: 'flex-end', paddingTop: 52, paddingRight: 12 },
-  menu: { backgroundColor: '#fff', borderRadius: 10, minWidth: 210, padding: 6, elevation: 5 },
+  menu: { backgroundColor: palette.menu, borderRadius: 10, minWidth: 210, padding: 6, elevation: 5 },
   menuAction: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 },
-  link: { color: '#005DB7', fontWeight: '600' },
+  link: { color: palette.link, fontWeight: '600' },
 });

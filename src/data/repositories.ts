@@ -299,6 +299,7 @@ export async function clearOwnerData(db: SQLiteDatabase, ownerId: string): Promi
     await assertNoUnsyncedAttachments(db, ownerId);
     await db.runAsync('DELETE FROM local_note_attachments WHERE owner_id=?', ownerId);
     await db.runAsync('DELETE FROM sync_queue WHERE owner_id=?', ownerId);
+    await db.runAsync('DELETE FROM custom_themes WHERE owner_id=?', ownerId);
       await db.runAsync('DELETE FROM note_label_links WHERE owner_id=?', ownerId);
       await db.runAsync('DELETE FROM note_labels WHERE owner_id=?', ownerId);
     await db.runAsync('DELETE FROM subject_note_versions WHERE owner_id=?', ownerId);

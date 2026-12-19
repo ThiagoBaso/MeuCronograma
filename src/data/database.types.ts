@@ -50,6 +50,10 @@ export interface Database {
       }>;
       note_labels: Table<BaseRow & { name: string; created_at: string }>;
       note_label_links: Table<BaseRow & { note_id: string; label_id: string; created_at: string }>;
+      custom_themes: Table<BaseRow & {
+        name: string; base: 'light' | 'dark'; primary_color: string; secondary_color: string;
+        background_color: string; surface_color: string; text_color: string; advanced_colors: string;
+      }>;
       note_attachments: Table<{
         id: string; user_id: string; note_id: string; name: string; mime_type: string;
         byte_size: number; sha256: string; created_at: string;

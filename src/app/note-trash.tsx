@@ -1,3 +1,5 @@
+import { usePalette, useThemedStyles } from '@/features/appearance/AppearanceProvider';
+import type { Palette } from '@/features/appearance/palette';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import { Stack, useRouter } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
@@ -9,6 +11,8 @@ import { useAuth } from '@/features/auth/AuthProvider';
 import { useTaskRefresh } from '@/features/useTaskRefresh';
 
 export default function NoteTrashScreen() {
+  const palette = usePalette();
+  const styles = useThemedStyles(createStyles);
   const db = useSQLiteContext();
   const router = useRouter();
   const { ownerId, isReady, syncStatus, syncNow } = useAuth();
@@ -48,10 +52,10 @@ export default function NoteTrashScreen() {
         <Text accessibilityRole="alert" style={styles.error}>{error}</Text>
         <Pressable accessibilityRole="button" onPress={() => void reload()}><Text style={styles.link}>Tentar novamente</Text></Pressable>
       </View>}
-      {loading ? <ActivityIndicator accessibilityLabel="Carregando lixeira" color="#1A4B8C" />
+      {loading ? <ActivityIndicator accessibilityLabel="Carregando lixeira" color={palette.accent} />
         : notes.length === 0 ? <EmptyState title="Sua lixeira está vazia" description="As anotações excluídas aparecem aqui para recuperação." />
         : notes.map((note) => <View key={note.id} style={styles.note}>
-          <FontAwesome name="file-text-o" size={18} color="#69717D" />
+          <FontAwesome name="file-text-o" size={18} color={palette.muted} />
           <View style={styles.body}>
             <Text style={styles.title}>{note.title}</Text>
             <Text style={styles.description}>{note.subjectName}{note.subjectArchivedAt ? ' · Arquivada' : ''}</Text>
@@ -66,17 +70,17 @@ export default function NoteTrashScreen() {
   </View>;
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#fff' },
+const createStyles = (palette: Palette) => StyleSheet.create({
+  screen: { flex: 1, backgroundColor: palette.surface },
   content: { padding: 20, paddingBottom: 36, gap: 14 },
-  description: { color: '#69717D', fontSize: 13, lineHeight: 20 },
+  description: { color: palette.muted, fontSize: 13, lineHeight: 20 },
   note: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 16,
-    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#E0E3E6' },
+    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.border },
   body: { flex: 1, gap: 5 },
-  title: { color: '#191C1E', fontSize: 16, fontWeight: '600' },
-  date: { color: '#69717D', fontSize: 11 },
+  title: { color: palette.text, fontSize: 16, fontWeight: '600' },
+  date: { color: palette.muted, fontSize: 11 },
   restore: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 },
-  link: { color: '#005DB7', fontSize: 13, paddingVertical: 8 },
+  link: { color: palette.link, fontSize: 13, paddingVertical: 8 },
   feedback: { gap: 6 },
-  error: { color: '#BA1A1A', fontSize: 13 },
+  error: { color: palette.danger, fontSize: 13 },
 });

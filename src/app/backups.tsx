@@ -1,3 +1,5 @@
+import { useThemedStyles, usePalette } from '@/features/appearance/AppearanceProvider';
+import type { Palette } from '@/features/appearance/palette';
 import { Stack, usePreventRemove } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -11,6 +13,7 @@ import type { BackupJob } from '@/features/backupArchive';
 import type { BackupData } from '@/data/backupFormat';
 
 function Summary({ data }: { data: BackupData }) {
+  const styles = useThemedStyles(createStyles);
   const summary = backupSummary(data);
   const count = (value: number, singular: string, plural: string) => `${value} ${value === 1 ? singular : plural}`;
   return <Text style={styles.description}>
@@ -20,6 +23,8 @@ function Summary({ data }: { data: BackupData }) {
 }
 
 export default function BackupsScreen() {
+  const palette = usePalette();
+  const styles = useThemedStyles(createStyles);
   const db = useSQLiteContext();
   const { ownerId, isReady, syncNow } = useAuth();
   const [busy, setBusy] = useState(false);
@@ -104,7 +109,7 @@ export default function BackupsScreen() {
     <PrimaryButton label="Criar backup completo" disabled={busy || !isReady} onPress={() => void run(create)} />
     <PrimaryButton label="Escolher backup para restaurar" disabled={busy || !isReady} onPress={() => void run(choose)} />
     {busy && <View style={styles.feedback}>
-      <ActivityIndicator color="#1A4B8C" />
+      <ActivityIndicator color={palette.accent} />
       <Text accessibilityRole="alert" style={styles.description}>{progress}</Text>
       {!progress.startsWith('Gravando') && !progress.startsWith('Salvando') && <Pressable accessibilityRole="button"
         onPress={() => { canceled.current = true; }} style={styles.action}><Text style={styles.link}>Cancelar operação</Text></Pressable>}
@@ -136,16 +141,16 @@ export default function BackupsScreen() {
   </ScrollView>;
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#fff' },
+const createStyles = (palette: Palette) => StyleSheet.create({
+  screen: { flex: 1, backgroundColor: palette.surface },
   content: { padding: 20, gap: 16, paddingBottom: 36 },
-  heading: { fontSize: 22, fontWeight: '700', color: '#191C1E' },
-  title: { fontSize: 17, fontWeight: '600', color: '#191C1E' },
-  description: { fontSize: 14, lineHeight: 21, color: '#69717D' },
-  section: { gap: 12, paddingTop: 20, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#E0E3E6' },
+  heading: { fontSize: 22, fontWeight: '700', color: palette.text },
+  title: { fontSize: 17, fontWeight: '600', color: palette.text },
+  description: { fontSize: 14, lineHeight: 21, color: palette.muted },
+  section: { gap: 12, paddingTop: 20, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.border },
   feedback: { alignItems: 'center', gap: 10, paddingVertical: 12 },
-  error: { color: '#BA1A1A', fontSize: 14, lineHeight: 21 },
+  error: { color: palette.danger, fontSize: 14, lineHeight: 21 },
   action: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 },
-  link: { color: '#005DB7', fontSize: 14 },
-  footer: { color: '#69717D', fontSize: 12, lineHeight: 18, marginTop: 12 },
+  link: { color: palette.link, fontSize: 14 },
+  footer: { color: palette.muted, fontSize: 12, lineHeight: 18, marginTop: 12 },
 });

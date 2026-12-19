@@ -1,7 +1,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { randomUUID } from 'expo-crypto';
 import { BACKUP_COLUMNS, validateBackupData, type BackupAttachment, type BackupData, type BackupRow } from './backupFormat';
-import { SYNC_TABLES } from './syncTables';
+import { BACKUP_TABLES } from './syncTables';
 import { localTransaction } from './localTransaction';
 import { occurrenceId } from './recurringTasks';
 import { internalNoteId, noteLink, noteInlineContents, readNoteDocument, type NoteBlock } from '@/types/noteDocument';
@@ -11,7 +11,7 @@ export async function captureBackup(db: SQLiteDatabase, ownerId: string) {
   return localTransaction(db, async () => {
     const tables = {} as BackupData['tables'];
     let count = 0;
-    for (const table of SYNC_TABLES) {
+    for (const table of BACKUP_TABLES) {
       tables[table] = await db.getAllAsync<BackupRow>(`SELECT ${BACKUP_COLUMNS[table].join(',')} FROM ${table} WHERE owner_id=? ORDER BY id LIMIT 100001`, ownerId);
       count += tables[table].length;
       if (count > 100000) throw new Error('Este formato permite até 100.000 registros por backup.');
@@ -38,7 +38,7 @@ export async function planBackupRestore(data: BackupData) {
     if (!ids.has(original)) ids.set(original, randomUUID());
     return ids.get(original)!;
   }
-  for (const table of SYNC_TABLES) for (const row of data.tables[table]) map(table, String(row.id));
+  for (const table of BACKUP_TABLES) for (const row of data.tables[table]) map(table, String(row.id));
   for (const row of data.tables.task_series) map('roots', String(row.root_id));
   for (const row of data.tables.tasks) {
     if (row.recurrence_root_id && row.occurrence_date) maps.get('tasks')!.set(String(row.id), await occurrenceId(map('roots', String(row.recurrence_root_id)), String(row.occurrence_date)));
@@ -59,7 +59,7 @@ export async function planBackupRestore(data: BackupData) {
     return JSON.stringify(document);
   }
   const tables = {} as BackupData['tables'];
-  for (const table of SYNC_TABLES) tables[table] = data.tables[table].map((source) => {
+  for (const table of BACKUP_TABLES) tables[table] = data.tables[table].map((source) => {
     const row: BackupRow = { ...source, id: map(table, String(source.id)) };
     const refs: Record<string, string> = { subject_id: 'subjects', task_id: 'tasks', series_id: 'task_series', note_id: 'subject_notes', label_id: 'note_labels', parent_note_id: 'subject_notes', root_id: 'roots', recurrence_root_id: 'roots' };
     for (const [column, target] of Object.entries(refs)) if (typeof source[column] === 'string') row[column] = map(target, source[column]);
@@ -76,7 +76,7 @@ export async function commitBackupRestore(db: SQLiteDatabase, ownerId: string, d
   await localTransaction(db, async () => {
     if (await backupAlreadyImported(db, ownerId, data.id, fingerprint)) throw new Error('Este backup já foi restaurado neste perfil.');
     const restoredAt = new Date().toISOString();
-    for (const table of SYNC_TABLES) {
+    for (const table of BACKUP_TABLES) {
       const columns = BACKUP_COLUMNS[table];
       // Keep parameter counts below SQLite's conservative 999-variable limit,
       // while avoiding one native round trip for every restored row.

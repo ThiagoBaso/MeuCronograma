@@ -7,6 +7,7 @@ import { localTransaction } from './localTransaction';
 import { refreshRecurringTasks } from './recurringTasks';
 import { recordNoteVersion, type NoteSnapshot } from './noteVersions';
 import { SYNC_TABLES as TABLES, SYNC_PAGE_SIZE } from './syncTables';
+import { appearanceKey, colorChoicesKey, readThemeColorChoices } from './customThemes';
 
 type Table = keyof Database['public']['Tables'];
 
@@ -99,6 +100,17 @@ async function moveGuestRecords(db: SQLiteDatabase, guestOwnerId: string, userId
     for (const table of TABLES) {
       await db.runAsync(`UPDATE ${table} SET owner_id=? WHERE owner_id=?`, userId, guestOwnerId);
     }
+    await db.runAsync(`INSERT INTO app_meta(key,value) SELECT ?,value FROM app_meta WHERE key=?
+      ON CONFLICT(key) DO NOTHING`, appearanceKey(userId), appearanceKey(guestOwnerId));
+    await db.runAsync('DELETE FROM app_meta WHERE key=?', appearanceKey(guestOwnerId));
+    const guestColors = await readThemeColorChoices(db, guestOwnerId);
+    if (guestColors.length) {
+      const accountColors = await readThemeColorChoices(db, userId);
+      const mergedColors = [...new Set([...guestColors, ...accountColors])].slice(0, 12);
+      await db.runAsync('INSERT INTO app_meta(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+        colorChoicesKey(userId), JSON.stringify(mergedColors));
+    }
+    await db.runAsync('DELETE FROM app_meta WHERE key=?', colorChoicesKey(guestOwnerId));
     // File keys remain local when a visitor becomes an account. Storage uses
     // owner/id paths, independent from device paths and backup locations.
     await db.runAsync('UPDATE local_note_attachments SET owner_id=? WHERE owner_id=?', userId, guestOwnerId);

@@ -1,3 +1,6 @@
+import { usePalette, useThemedStyles } from '@/features/appearance/AppearanceProvider';
+import { mixColor, readableColor } from '@/data/themeContrast';
+import type { Palette } from '@/features/appearance/palette';
 import Checkbox from 'expo-checkbox';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import { useCallback, useState } from 'react';
@@ -27,6 +30,8 @@ import { useAuth } from '@/features/auth/AuthProvider';
 import { SUBJECT_COLORS, type ColorId, type MissedPolicy, type SubjectWithSchedule, type TaskWithSubject } from '@/types/domain';
 
 export default function TasksScreen() {
+  const palette = usePalette();
+  const styles = useThemedStyles(createStyles);
   const db = useSQLiteContext();
   const { ownerId, isReady, syncNow, syncStatus } = useAuth();
   const [tasks, setTasks] = useState<TaskWithSubject[]>([]);
@@ -230,7 +235,7 @@ export default function TasksScreen() {
           <Text style={styles.summaryTitle}>Status geral</Text>
           <Text style={styles.summaryText}>{tasks.length} atividades {showCompleted ? 'no histórico' : 'pendentes'}</Text>
         </View>
-        <View style={styles.summaryIcon}><FontAwesome name="list-alt" size={22} color="#9C000F" /></View>
+        <View style={styles.summaryIcon}><FontAwesome name="list-alt" size={22} color={palette.danger} /></View>
       </View>
 
       <ScrollView contentContainerStyle={styles.list}>
@@ -240,18 +245,19 @@ export default function TasksScreen() {
             description={showCompleted ? 'Conclusões, ocorrências não concluídas e atividades canceladas com anotações ficam aqui.' : 'Adicione uma atividade para acompanhar seus prazos.'}
           />
         ) : tasks.map((task) => {
-          const subjectColor = SUBJECT_COLORS.find((color) => color.id === task.subjectColorId)?.value ?? '#1A4B8C';
-          const taskColor = SUBJECT_COLORS.find((color) => color.id === task.colorId)?.value ?? '#1A4B8C';
+          const subjectColor = SUBJECT_COLORS.find((color) => color.id === task.subjectColorId)?.value ?? palette.accent;
+          const tagColor = mixColor(palette.surface, subjectColor, 0.14);
+          const taskColor = SUBJECT_COLORS.find((color) => color.id === task.colorId)?.value ?? palette.accent;
           return (
             <View key={task.id} style={styles.card}>
               <View style={[styles.accent, { backgroundColor: taskColor }]} />
               <Pressable style={styles.cardBody} onPress={() => openForm(task)}>
-                <View style={[styles.subjectTag, { backgroundColor: `${subjectColor}24` }]}>
-                  <Text style={[styles.subjectText, { color: subjectColor }]} numberOfLines={1}>{task.subjectName}{task.subjectArchivedAt ? ' · Arquivada' : ''}</Text>
+                <View style={[styles.subjectTag, { backgroundColor: tagColor }]}>
+                  <Text style={[styles.subjectText, { color: readableColor(subjectColor, tagColor) }]} numberOfLines={1}>{task.subjectName}{task.subjectArchivedAt ? ' · Arquivada' : ''}</Text>
                 </View>
                 <Text style={[styles.taskTitle, task.completed && styles.completedTitle]}>{task.title}</Text>
                 {task.description ? <Text style={styles.description} numberOfLines={2}>{task.description}</Text> : null}
-                <Text style={styles.date}><FontAwesome name="calendar-o" size={13} color="#505761" />  {task.dueDate ? formatDateDisplay(task.dueDate) : 'Sem data'}{task.dueTime ? ` · ${task.dueTime}` : ''}</Text>
+                <Text style={styles.date}><FontAwesome name="calendar-o" size={13} color={palette.muted} />  {task.dueDate ? formatDateDisplay(task.dueDate) : 'Sem data'}{task.dueTime ? ` · ${task.dueTime}` : ''}</Text>
                 {task.recurrence && <Text style={styles.description}><FontAwesome name="repeat" size={11} /> {FREQUENCY_LABELS[task.recurrence.frequency]}</Text>}
                 {task.status === 'missed' && <Text style={styles.missed}>Não concluída</Text>}
                 {task.status === 'cancelled' && <Text style={styles.description}>Cancelada · anotações preservadas</Text>}
@@ -260,7 +266,7 @@ export default function TasksScreen() {
                 accessibilityLabel={`${task.completed ? 'Reabrir' : 'Concluir'} ${task.title}`}
                 value={task.completed}
                 onValueChange={(value) => void toggle(task, value)}
-                color={task.completed ? '#1A4B8C' : undefined}
+                color={task.completed ? palette.success : undefined}
                 style={styles.checkbox}
               />}
             </View>
@@ -273,7 +279,7 @@ export default function TasksScreen() {
           <Text style={styles.secondaryText}>{showCompleted ? 'Ver pendentes' : 'Ver histórico'}</Text>
         </Pressable>
         <Pressable accessibilityLabel="Adicionar atividade" disabled={!isReady} style={[styles.addButton, !isReady && { opacity: 0.55 }]} onPress={() => openForm()}>
-          <FontAwesome name="plus" size={18} color="#fff" />
+          <FontAwesome name="plus" size={18} color={palette.onPrimary} />
         </Pressable>
       </View>
 
@@ -282,7 +288,7 @@ export default function TasksScreen() {
           <SafeAreaView edges={['top']} style={styles.headerSafe}><View style={styles.modalHeader}>
             <Pressable disabled={formLocked} onPress={closeForm} style={styles.headerAction}><Text style={styles.cancel}>Voltar</Text></Pressable>
             <Text numberOfLines={1} style={styles.modalTitle}>{routineHistory ? 'Histórico da rotina' : editing?.status === 'cancelled' ? 'Histórico da atividade' : editing ? 'Editar atividade' : 'Adicionar atividade'}</Text>
-            {editing && editing.status !== 'cancelled' && !routineHistory ? <Pressable disabled={formLocked} style={styles.headerAction} accessibilityLabel={editing.seriesId ? 'Cancelar ocorrência' : 'Excluir atividade'} onPress={() => remove(editing)}><FontAwesome name="trash-o" size={21} color="#fff" /></Pressable> : <View style={{ width: 44 }} />}
+            {editing && editing.status !== 'cancelled' && !routineHistory ? <Pressable disabled={formLocked} style={styles.headerAction} accessibilityLabel={editing.seriesId ? 'Cancelar ocorrência' : 'Excluir atividade'} onPress={() => remove(editing)}><FontAwesome name="trash-o" size={21} color={palette.onChrome} /></Pressable> : <View style={{ width: 44 }} />}
           </View></SafeAreaView>
           <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
             {routineHistory ? <>
@@ -312,12 +318,12 @@ export default function TasksScreen() {
               accessibilityHint="Disciplina, data, horário, repetição e tema"
               accessibilityState={{ expanded: settingsExpanded, disabled: formLocked }}
               disabled={formLocked} onPress={() => setSettingsExpanded((value) => !value)} style={styles.settingsBar}>
-              <FontAwesome name="sliders" size={17} color="#1A4B8C" />
+              <FontAwesome name="sliders" size={17} color={palette.accent} />
               <View style={styles.settingsLabel}>
                 <Text style={styles.settingsTitle}>Configurações</Text>
                 <Text style={styles.settingsSummary} numberOfLines={1}>{settingsSummary}</Text>
               </View>
-              <FontAwesome name={settingsExpanded ? 'angle-up' : 'angle-down'} size={20} color="#69717D" />
+              <FontAwesome name={settingsExpanded ? 'angle-up' : 'angle-down'} size={20} color={palette.muted} />
             </Pressable>
             {settingsExpanded && <View style={styles.settingsContent}>
             {editing?.seriesId && <>
@@ -359,7 +365,7 @@ export default function TasksScreen() {
                 <Pressable accessibilityRole="button" accessibilityLabel="Lembrete" accessibilityState={{ expanded: openChoice === 'reminder' }}
                   onPress={() => { Keyboard.dismiss(); setOpenChoice(openChoice === 'reminder' ? null : 'reminder'); }} style={styles.compactControl}>
                   <Text numberOfLines={2} style={styles.compactValue}>{reminderMinutes === null ? 'Desativado' : reminderMinutes === 0 ? 'No horário' : reminderMinutes === 60 ? '1 hora antes' : `${reminderMinutes} min antes`}</Text>
-                  <FontAwesome name={openChoice === 'reminder' ? 'angle-up' : 'angle-down'} size={16} color="#69717D" />
+                  <FontAwesome name={openChoice === 'reminder' ? 'angle-up' : 'angle-down'} size={16} color={palette.muted} />
                 </Pressable>
               </View>
               <View style={styles.compactField}>
@@ -369,7 +375,7 @@ export default function TasksScreen() {
                   disabled={Boolean((editing?.seriesId && editScope === 'only') || editing?.completed)}
                   onPress={() => { Keyboard.dismiss(); setOpenChoice(openChoice === 'frequency' ? null : 'frequency'); }} style={styles.compactControl}>
                   <Text numberOfLines={2} style={styles.compactValue}>{FREQUENCY_LABELS[frequency]}</Text>
-                  <FontAwesome name={openChoice === 'frequency' ? 'angle-up' : 'angle-down'} size={16} color="#69717D" />
+                  <FontAwesome name={openChoice === 'frequency' ? 'angle-up' : 'angle-down'} size={16} color={palette.muted} />
                 </Pressable>
               </View>
               <View style={styles.compactField}>
@@ -377,7 +383,7 @@ export default function TasksScreen() {
                 <Pressable accessibilityRole="button" accessibilityLabel="Escolher cor da atividade"
                   accessibilityState={{ expanded: openChoice === 'color' }} onPress={() => { Keyboard.dismiss(); setOpenChoice(openChoice === 'color' ? null : 'color'); }} style={styles.compactControl}>
                   <View style={[styles.colorDot, { backgroundColor: SUBJECT_COLORS.find((color) => color.id === colorId)?.value }]} />
-                  <FontAwesome name={openChoice === 'color' ? 'angle-up' : 'angle-down'} size={16} color="#69717D" />
+                  <FontAwesome name={openChoice === 'color' ? 'angle-up' : 'angle-down'} size={16} color={palette.muted} />
                 </Pressable>
               </View>
             </View>
@@ -408,7 +414,7 @@ export default function TasksScreen() {
             {visible && <TaskNotes key={editing?.id ?? 'new'} taskId={editing?.id} disabled={saving}
               onBusyChange={setNoteBusy} onDraftChange={setNoteHasDraft} />}
             {editing?.seriesId && <Pressable disabled={formLocked} style={styles.historyLink} onPress={() => void openHistory()}>
-              <FontAwesome name="history" size={15} color="#005DB7" /><Text style={styles.clearDateText}>Ver histórico da rotina</Text>
+              <FontAwesome name="history" size={15} color={palette.secondary} /><Text style={styles.clearDateText}>Ver histórico da rotina</Text>
             </Pressable>}
             </>}
           </ScrollView>
@@ -421,62 +427,62 @@ export default function TasksScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, padding: 16, backgroundColor: '#F5F7FA', gap: 12 },
-  summary: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#E0E3E6', borderRadius: 14, paddingHorizontal: 18, paddingVertical: 11, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', elevation: 1 },
-  summaryTitle: { color: '#434750', fontSize: 15 },
-  summaryText: { color: '#1A4B8C', fontSize: 16, marginTop: 3 },
-  summaryIcon: { width: 46, height: 46, borderRadius: 23, backgroundColor: '#FFDAD6', alignItems: 'center', justifyContent: 'center' },
+const createStyles = (palette: Palette) => StyleSheet.create({
+  screen: { flex: 1, padding: 16, backgroundColor: palette.background, gap: 12 },
+  summary: { backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.border, borderRadius: 14, paddingHorizontal: 18, paddingVertical: 11, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', elevation: 1 },
+  summaryTitle: { color: palette.text, fontSize: 15 },
+  summaryText: { color: palette.accent, fontSize: 16, marginTop: 3 },
+  summaryIcon: { width: 46, height: 46, borderRadius: 23, backgroundColor: palette.dangerFill, alignItems: 'center', justifyContent: 'center' },
   list: { gap: 12, paddingBottom: 8 },
-  card: { minHeight: 112, flexDirection: 'row', backgroundColor: '#fff', borderRadius: 13, borderWidth: 1, borderColor: '#E0E3E6', overflow: 'hidden', elevation: 1 },
+  card: { minHeight: 112, flexDirection: 'row', backgroundColor: palette.card, borderRadius: 13, borderWidth: 1, borderColor: palette.border, overflow: 'hidden', elevation: 1 },
   accent: { width: 7 },
   cardBody: { flex: 1, padding: 14, paddingRight: 58, gap: 5 },
   subjectTag: { alignSelf: 'flex-start', maxWidth: '100%', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3 },
   subjectText: { fontWeight: '600', fontSize: 14 },
-  taskTitle: { color: '#191C1E', fontSize: 16, fontWeight: '600' },
-  completedTitle: { textDecorationLine: 'line-through', color: '#737982' },
-  description: { color: '#5D626B', fontSize: 13 },
-  date: { color: '#505761', fontSize: 14, marginTop: 3 },
+  taskTitle: { color: palette.text, fontSize: 16, fontWeight: '600' },
+  completedTitle: { textDecorationLine: 'line-through', color: palette.completed },
+  description: { color: palette.muted, fontSize: 13 },
+  date: { color: palette.muted, fontSize: 14, marginTop: 3 },
   checkbox: { position: 'absolute', top: 17, right: 16 },
   footer: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingTop: 7, paddingBottom: 4 },
-  secondaryButton: { flex: 1, minHeight: 48, borderWidth: 1, borderColor: '#C3C6D2', borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  secondaryText: { color: '#005DB7', fontSize: 15, fontWeight: '600' },
-  addButton: { width: 52, height: 52, borderRadius: 16, backgroundColor: '#0061B7', alignItems: 'center', justifyContent: 'center', elevation: 2 },
-  modal: { flex: 1, backgroundColor: '#F5F7FA' },
-  headerSafe: { backgroundColor: '#1A4B8C' },
-  modalHeader: { minHeight: 58, backgroundColor: '#1A4B8C', paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  modalTitle: { flex: 1, textAlign: 'center', color: '#fff', fontSize: 17, fontWeight: '700' },
+  secondaryButton: { flex: 1, minHeight: 48, borderWidth: 1, borderColor: palette.inputBorder, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  secondaryText: { color: palette.secondary, fontSize: 15, fontWeight: '600' },
+  addButton: { width: 52, height: 52, borderRadius: 16, backgroundColor: palette.primary, alignItems: 'center', justifyContent: 'center', elevation: 2 },
+  modal: { flex: 1, backgroundColor: palette.background },
+  headerSafe: { backgroundColor: palette.chrome },
+  modalHeader: { minHeight: 58, backgroundColor: palette.chrome, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  modalTitle: { flex: 1, textAlign: 'center', color: palette.onChrome, fontSize: 17, fontWeight: '700' },
   headerAction: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  cancel: { color: '#fff', fontSize: 14 },
+  cancel: { color: palette.onChrome, fontSize: 14 },
   form: { padding: 16, paddingBottom: 24 },
   titleInput: { fontSize: 17, fontWeight: '600', minHeight: 46 },
   descriptionInput: { fontSize: 15, lineHeight: 21, minHeight: 76 },
-  settingsBar: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 58, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, backgroundColor: '#EDF1F6' },
+  settingsBar: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 58, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, backgroundColor: palette.raised },
   settingsLabel: { flex: 1, gap: 3 },
-  settingsTitle: { color: '#434750', fontSize: 14, fontWeight: '600' },
-  settingsSummary: { color: '#69717D', fontSize: 12 },
-  settingsContent: { paddingTop: 16, paddingBottom: 4, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#DBDFE4' },
-  saveFooter: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 10, backgroundColor: '#fff', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#DBDFE4' },
-  label: { color: '#434750', fontSize: 14, fontWeight: '600', marginBottom: 8 },
+  settingsTitle: { color: palette.text, fontSize: 14, fontWeight: '600' },
+  settingsSummary: { color: palette.muted, fontSize: 12 },
+  settingsContent: { paddingTop: 16, paddingBottom: 4, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.border },
+  saveFooter: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 10, backgroundColor: palette.surface, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.border },
+  label: { color: palette.text, fontSize: 14, fontWeight: '600', marginBottom: 8 },
   subjectChoices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 },
-  subjectChoice: { maxWidth: '100%', borderWidth: 1, borderColor: '#C3C6D2', borderRadius: 18, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: '#fff' },
-  subjectChoiceSelected: { borderColor: '#1A4B8C', backgroundColor: '#EAF1FB' },
-  subjectChoiceText: { color: '#434750', fontSize: 13 },
-  subjectChoiceTextSelected: { color: '#1A4B8C', fontWeight: '700' },
+  subjectChoice: { maxWidth: '100%', borderWidth: 1, borderColor: palette.inputBorder, borderRadius: 18, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: palette.surface },
+  subjectChoiceSelected: { borderColor: palette.control, backgroundColor: palette.selected },
+  subjectChoiceText: { color: palette.text, fontSize: 13 },
+  subjectChoiceTextSelected: { color: palette.selectedText, fontWeight: '700' },
   dateTimeRow: { flexDirection: 'row', gap: 12 },
   dateColumn: { flex: 1.25, minWidth: 0 },
   timeColumn: { flex: 1, minWidth: 0 },
   compactRow: { flexDirection: 'row', gap: 8, marginBottom: 14 },
   compactField: { flex: 1, minWidth: 0, gap: 6 },
-  compactLabel: { color: '#434750', fontSize: 13, fontWeight: '600' },
-  compactControl: { minHeight: 48, paddingHorizontal: 9, borderWidth: 1, borderColor: '#C3C6D2', borderRadius: 12,
-    backgroundColor: '#fff', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 },
-  compactValue: { color: '#191C1E', fontSize: 12, flex: 1 },
+  compactLabel: { color: palette.text, fontSize: 13, fontWeight: '600' },
+  compactControl: { minHeight: 48, paddingHorizontal: 9, borderWidth: 1, borderColor: palette.inputBorder, borderRadius: 12,
+    backgroundColor: palette.surface, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 },
+  compactValue: { color: palette.text, fontSize: 12, flex: 1 },
   colorDot: { width: 26, height: 26, borderRadius: 13 },
-  reminderHint: { color: '#69717D', fontSize: 12, marginBottom: 12 },
+  reminderHint: { color: palette.muted, fontSize: 12, marginBottom: 12 },
   clearDate: { alignSelf: 'flex-start', paddingVertical: 8, marginBottom: 10 },
-  clearDateText: { color: '#005DB7', fontSize: 13, fontWeight: '600' },
-  missed: { color: '#BA1A1A', fontSize: 13 },
+  clearDateText: { color: palette.secondary, fontSize: 13, fontWeight: '600' },
+  missed: { color: palette.danger, fontSize: 13 },
   historyLink: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, alignSelf: 'flex-start', marginTop: 6 },
-  historyCard: { padding: 14, borderRadius: 12, backgroundColor: '#fff', gap: 6, marginBottom: 10 },
+  historyCard: { padding: 14, borderRadius: 12, backgroundColor: palette.card, gap: 6, marginBottom: 10 },
 });

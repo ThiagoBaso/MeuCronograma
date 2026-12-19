@@ -1,3 +1,5 @@
+import { usePalette, useThemedStyles } from '@/features/appearance/AppearanceProvider';
+import type { Palette } from '@/features/appearance/palette';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSQLiteContext } from 'expo-sqlite';
@@ -13,6 +15,8 @@ export function TaskNotes({ taskId, rootId, readOnly: readOnlyProp = false, disa
   taskId?: string; rootId?: string; readOnly?: boolean; disabled?: boolean;
   onBusyChange?: (busy: boolean) => void; onDraftChange?: (hasDraft: boolean) => void;
 }) {
+  const palette = usePalette();
+  const styles = useThemedStyles(createStyles);
   const db = useSQLiteContext();
   const { ownerId, syncNow, syncStatus } = useAuth();
   const [notes, setNotes] = useState<Array<TaskNote | RoutineTaskNote>>([]);
@@ -94,7 +98,7 @@ export function TaskNotes({ taskId, rootId, readOnly: readOnlyProp = false, disa
         <Text style={styles.heading}>{rootId ? 'Anotações da rotina' : 'Andamento'}</Text>
         {taskId && !readOnly && !composerExpanded && !editingId && <Pressable accessibilityRole="button" accessibilityLabel="Nova anotação"
           disabled={locked} onPress={() => setComposerExpanded(true)} style={styles.addAction}>
-          <FontAwesome name="plus" size={12} color="#005DB7" /><Text style={styles.link}>Adicionar</Text>
+          <FontAwesome name="plus" size={12} color={palette.secondary} /><Text style={styles.link}>Adicionar</Text>
         </Pressable>}
       </View>
       {!taskId && !rootId ? <Text style={styles.muted}>Salve a atividade para começar a registrar o andamento.</Text> : <>
@@ -122,9 +126,9 @@ export function TaskNotes({ taskId, rootId, readOnly: readOnlyProp = false, disa
               </View>
               {!readOnly && editingId !== note.id && <View style={styles.actions}>
                 <Pressable accessibilityRole="button" accessibilityLabel="Editar anotação" disabled={locked || Boolean(editingId)} style={styles.iconAction}
-                  onPress={() => { setEditingId(note.id); setEditText(note.text); }}><FontAwesome name="pencil" size={14} color="#69717D" /></Pressable>
+                  onPress={() => { setEditingId(note.id); setEditText(note.text); }}><FontAwesome name="pencil" size={14} color={palette.muted} /></Pressable>
                 <Pressable accessibilityRole="button" accessibilityLabel="Remover anotação" disabled={locked || Boolean(editingId)} style={styles.iconAction}
-                  onPress={() => remove(note)}><FontAwesome name="trash-o" size={15} color="#69717D" /></Pressable>
+                  onPress={() => remove(note)}><FontAwesome name="trash-o" size={15} color={palette.muted} /></Pressable>
               </View>}
             </View>
             {editingId === note.id ? <>
@@ -146,24 +150,24 @@ function toMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Não foi possível atualizar as anotações. Tente novamente.';
 }
 
-const styles = StyleSheet.create({
+const createStyles = (palette: Palette) => StyleSheet.create({
   section: { gap: 10, marginTop: 16, marginBottom: 8 },
   sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, minHeight: 40 },
-  heading: { flex: 1, fontSize: 17, fontWeight: '700', color: '#191C1E' },
+  heading: { flex: 1, fontSize: 17, fontWeight: '700', color: palette.text },
   addAction: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 6, minHeight: 40 },
   composer: { paddingBottom: 4 },
-  card: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#E0E3E6', borderRadius: 12, padding: 14, gap: 8 },
-  text: { fontSize: 15, lineHeight: 22, color: '#191C1E' },
-  date: { fontSize: 12, lineHeight: 17, color: '#69717D' },
+  card: { backgroundColor: palette.card, borderWidth: 1, borderColor: palette.border, borderRadius: 12, padding: 14, gap: 8 },
+  text: { fontSize: 15, lineHeight: 22, color: palette.text },
+  date: { fontSize: 12, lineHeight: 17, color: palette.muted },
   cardHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   timestamps: { flex: 1, gap: 2 },
-  editInput: { borderWidth: 0, borderRadius: 8, backgroundColor: '#F1F3F6', fontSize: 15, minHeight: 80 },
-  muted: { color: '#69717D', fontSize: 13, lineHeight: 19 },
+  editInput: { borderWidth: 0, borderRadius: 8, backgroundColor: palette.raised, fontSize: 15, minHeight: 80 },
+  muted: { color: palette.muted, fontSize: 13, lineHeight: 19 },
   context: { gap: 3, marginBottom: 4 },
-  contextTitle: { color: '#1A4B8C', fontSize: 14, fontWeight: '600' },
+  contextTitle: { color: palette.accent, fontSize: 14, fontWeight: '600' },
   actions: { flexDirection: 'row' },
   iconAction: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   action: { paddingVertical: 9, paddingHorizontal: 4, minHeight: 40, justifyContent: 'center', alignSelf: 'flex-start' },
-  link: { color: '#005DB7', fontSize: 13, fontWeight: '600' },
-  error: { color: '#BA1A1A', fontSize: 13, lineHeight: 19 },
+  link: { color: palette.link, fontSize: 13, fontWeight: '600' },
+  error: { color: palette.danger, fontSize: 13, lineHeight: 19 },
 });

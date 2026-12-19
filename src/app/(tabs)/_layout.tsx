@@ -1,15 +1,18 @@
+import { usePalette } from '@/features/appearance/AppearanceProvider';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import { Tabs } from 'expo-router';
 
 export default function Layout() {
+  const palette = usePalette();
   return (
     <Tabs screenOptions={{
-      headerStyle: { backgroundColor: '#1A4B8C' },
-      headerTintColor: '#fff',
+      headerStyle: { backgroundColor: palette.chrome },
+      headerTintColor: palette.onChrome,
       headerTitleStyle: { fontWeight: '700' },
-      tabBarActiveTintColor: '#1A4B8C',
-      tabBarStyle: { height: 68, paddingBottom: 8, paddingTop: 5 },
-      sceneStyle: { backgroundColor: '#F5F7FA' },
+      tabBarActiveTintColor: palette.tabActive,
+      tabBarInactiveTintColor: palette.tabInactive,
+      tabBarStyle: { height: 68, paddingBottom: 8, paddingTop: 5, backgroundColor: palette.tabBar, borderTopColor: palette.border },
+      sceneStyle: { backgroundColor: palette.background },
     }}>
       <Tabs.Screen name="index" options={{
         title: 'Meu Cronograma',

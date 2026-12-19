@@ -1,3 +1,5 @@
+import { usePalette, useThemedStyles } from '@/features/appearance/AppearanceProvider';
+import type { Palette } from '@/features/appearance/palette';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import { useState } from 'react';
 import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -15,6 +17,8 @@ type SlotDraft = { id?: string; weekday: number; startTime: string; endTime: str
 export function SubjectEditor({ subject, onClose, onSaved }: {
   subject?: SubjectWithSchedule; onClose: () => void; onSaved: () => Promise<void> | void;
 }) {
+  const palette = usePalette();
+  const styles = useThemedStyles(createStyles);
   const db = useSQLiteContext();
   const { ownerId, syncNow } = useAuth();
   // The parent mounts a fresh editor for each opening. Incoming sync refreshes
@@ -91,7 +95,7 @@ export function SubjectEditor({ subject, onClose, onSaved }: {
             <Text style={styles.modalTitle}>{editing ? 'Editar disciplina' : 'Adicionar disciplina'}</Text>
             {editing ? <Pressable disabled={saving} accessibilityLabel={editing.archivedAt ? 'Restaurar disciplina' : 'Arquivar disciplina'}
               onPress={() => changeArchive(editing)} style={styles.archiveAction}>
-              <FontAwesome name={editing.archivedAt ? 'undo' : 'archive'} size={21} color="#fff" />
+              <FontAwesome name={editing.archivedAt ? 'undo' : 'archive'} size={21} color={palette.onChrome} />
             </Pressable> : <View style={{ width: 50 }} />}
           </View>
           <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
@@ -111,7 +115,7 @@ export function SubjectEditor({ subject, onClose, onSaved }: {
               <Pressable style={styles.addTime} onPress={() => setSlots((current) => [...current, {
                 weekday: 1, startTime: '19:00', endTime: '20:00', room: '',
               }])}>
-                <FontAwesome name="plus" size={14} color="#005DB7" />
+                <FontAwesome name="plus" size={14} color={palette.secondary} />
                 <Text style={styles.link}>Adicionar</Text>
               </Pressable>
             </View>
@@ -131,7 +135,7 @@ export function SubjectEditor({ subject, onClose, onSaved }: {
                   <TextInput accessibilityLabel="Fim" value={slot.endTime} onChangeText={(endTime) => patchSlot(index, { endTime })} style={styles.smallInput} placeholder="20:00" keyboardType="numbers-and-punctuation" />
                   <TextInput accessibilityLabel="Sala" value={slot.room} onChangeText={(room) => patchSlot(index, { room })} style={[styles.smallInput, styles.roomInput]} placeholder="Sala" />
                   <Pressable accessibilityLabel="Remover horário" onPress={() => setSlots((current) => current.filter((_, itemIndex) => itemIndex !== index))}>
-                    <FontAwesome name="times-circle" size={19} color="#BA1A1A" />
+                    <FontAwesome name="times-circle" size={19} color={palette.danger} />
                   </Pressable>
                 </View>
               </View>
@@ -143,31 +147,31 @@ export function SubjectEditor({ subject, onClose, onSaved }: {
   );
 }
 
-const styles = StyleSheet.create({
-  heading: { color: '#191C1E', fontSize: 20, fontWeight: '700' },
-  modal: { flex: 1, backgroundColor: '#F5F7FA' },
-  modalHeader: { minHeight: 58, backgroundColor: '#1A4B8C', paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  modalTitle: { color: '#fff', fontSize: 17, fontWeight: '700' },
-  cancel: { color: '#fff', width: 58 },
+const createStyles = (palette: Palette) => StyleSheet.create({
+  heading: { color: palette.text, fontSize: 20, fontWeight: '700' },
+  modal: { flex: 1, backgroundColor: palette.background },
+  modalHeader: { minHeight: 58, backgroundColor: palette.chrome, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  modalTitle: { color: palette.onChrome, fontSize: 17, fontWeight: '700' },
+  cancel: { color: palette.onChrome, width: 58 },
   form: { padding: 18, gap: 13 },
-  label: { color: '#434750', fontSize: 14, fontWeight: '600' },
+  label: { color: palette.text, fontSize: 14, fontWeight: '600' },
   archiveAction: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  kindSelector: { flexDirection: 'row', borderRadius: 12, padding: 4, backgroundColor: '#E9EDF3', gap: 4 },
+  kindSelector: { flexDirection: 'row', borderRadius: 12, padding: 4, backgroundColor: palette.raised, gap: 4 },
   kindOption: { flex: 1, alignItems: 'center', paddingVertical: 10, borderRadius: 9 },
-  kindSelected: { backgroundColor: '#1A4B8C' },
-  kindText: { color: '#434750', fontWeight: '600', fontSize: 14 },
-  kindTextSelected: { color: '#fff' },
+  kindSelected: { backgroundColor: palette.primary },
+  kindText: { color: palette.text, fontWeight: '600', fontSize: 14 },
+  kindTextSelected: { color: palette.onPrimary },
   scheduleTitle: { marginTop: 10, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   addTime: { flexDirection: 'row', alignItems: 'center', gap: 6, padding: 6 },
-  link: { color: '#005DB7', fontWeight: '600' },
-  slotCard: { backgroundColor: '#fff', borderRadius: 14, padding: 12, gap: 12, borderWidth: 1, borderColor: '#E0E3E6' },
+  link: { color: palette.link, fontWeight: '600' },
+  slotCard: { backgroundColor: palette.card, borderRadius: 14, padding: 12, gap: 12, borderWidth: 1, borderColor: palette.border },
   weekdays: { flexDirection: 'row', justifyContent: 'space-between', gap: 4 },
-  dayButton: { minWidth: 37, paddingVertical: 8, paddingHorizontal: 5, alignItems: 'center', borderRadius: 20, backgroundColor: '#F0F2F5' },
-  dayButtonSelected: { backgroundColor: '#1A4B8C' },
-  dayText: { fontSize: 11, color: '#505761', fontWeight: '600' },
-  dayTextSelected: { color: '#fff' },
+  dayButton: { minWidth: 37, paddingVertical: 8, paddingHorizontal: 5, alignItems: 'center', borderRadius: 20, backgroundColor: palette.raised },
+  dayButtonSelected: { backgroundColor: palette.primary },
+  dayText: { fontSize: 11, color: palette.muted, fontWeight: '600' },
+  dayTextSelected: { color: palette.onPrimary },
   timeFields: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  smallInput: { minWidth: 65, height: 40, borderWidth: 1, borderColor: '#C3C6D2', borderRadius: 8, backgroundColor: '#fff', paddingHorizontal: 8, color: '#191C1E', textAlign: 'center' },
+  smallInput: { minWidth: 65, height: 40, borderWidth: 1, borderColor: palette.inputBorder, borderRadius: 8, backgroundColor: palette.input, paddingHorizontal: 8, color: palette.text, textAlign: 'center' },
   roomInput: { flex: 1, minWidth: 0 },
-  dash: { color: '#5D626B' },
+  dash: { color: palette.muted },
 });

@@ -1,8 +1,12 @@
+import { usePalette, useThemedStyles } from '@/features/appearance/AppearanceProvider';
+import type { Palette } from '@/features/appearance/palette';
 import { ActivityIndicator, Pressable, StyleSheet, Text } from 'react-native';
 
 export function PrimaryButton({
   label, onPress, disabled = false, loading = false,
 }: { label: string; onPress: () => void; disabled?: boolean; loading?: boolean }) {
+  const palette = usePalette();
+  const styles = useThemedStyles(createStyles);
   return (
     <Pressable
       accessibilityRole="button"
@@ -11,13 +15,13 @@ export function PrimaryButton({
       disabled={disabled || loading}
       style={({ pressed }) => [styles.button, (pressed || disabled || loading) && styles.dim]}
     >
-      {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.text}>{label}</Text>}
+      {loading ? <ActivityIndicator color={palette.onPrimary} /> : <Text style={styles.text}>{label}</Text>}
     </Pressable>
   );
 }
 
-const styles = StyleSheet.create({
-  button: { minHeight: 50, borderRadius: 12, backgroundColor: '#1A4B8C', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18 },
+const createStyles = (palette: Palette) => StyleSheet.create({
+  button: { minHeight: 50, borderRadius: 12, backgroundColor: palette.primary, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18 },
   dim: { opacity: 0.65 },
-  text: { color: '#fff', fontSize: 16, fontWeight: '700' },
+  text: { color: palette.onPrimary, fontSize: 16, fontWeight: '700' },
 });

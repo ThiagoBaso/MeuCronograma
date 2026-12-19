@@ -168,6 +168,8 @@ A verificação passou em TypeScript, **115 testes** e exportação dos bundles 
 
 **Comunicação:** ao concluir uma implementação, indicar também o próximo passo recomendado.
 
+**Aparência:** Configurações → Aparência oferece Sistema, Claro, Escuro e temas personalizados. Cada tema tem base clara ou escura, prévia, cores primária e secundária e opções avançadas recolhidas para navegação, conteúdo, campos e superfícies, editor e estados. Cada grupo pode ser restaurado e as cores adicionais podem seguir o valor automático. A prévia avisa sobre combinações avançadas com pouco contraste e as combinações essenciais passam por validação. A escolha ativa fica no perfil deste aparelho. Os temas personalizados funcionam offline, acompanham a conta via sincronização e são incorporados ao entrar com dados de visitante. As migrações 16 e 17 do SQLite e as migrações `20261219012204_custom_themes.sql` e `20261219123824_advanced_theme_colors.sql` do Supabase adicionam a biblioteca e suas cores avançadas. O formato dos backups ZIP permanece na versão atual.
+
 **Formulário de atividade:** disciplina, lembrete e repetição usam seletores compactos; data e horário ficam lado a lado, assim como lembrete, repetição e cor. As opções dos seletores e a paleta de cores abrem em pop-ups. O calendário permite selecionar a data da atividade e a data final da repetição; o horário insere os dois pontos automaticamente. Na edição, as configurações continuam recolhidas inicialmente e os cards de andamento permanecem disponíveis.
 
 ### Pendências obrigatórias antes do lançamento público
