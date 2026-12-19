@@ -5,7 +5,7 @@ import { MAX_FILE_BYTES, validateAttachment } from '@/types/noteAttachments';
 export type BackupRow = Record<string, string | number | null>;
 export type BackupAttachment = { id: string; note_id: string; name: string; mime_type: string; byte_size: number; created_at: string; sha256: string };
 export type BackupData = { id: string; createdAt: string; tables: Record<BackupTable, BackupRow[]>; attachments: BackupAttachment[] };
-export type BackupEnvelope = { format: 'meucronograma.backup'; version: 1; data: BackupData; sha256: string };
+export type BackupEnvelope = { format: 'meucronograma.backup' | 'meucronograma.note'; version: 1; data: BackupData; sha256: string };
 export const MAX_BACKUP_BYTES = 512 * 1024 * 1024;
 export const MAX_MANIFEST_BYTES = 32 * 1024 * 1024;
 export const MAX_BACKUP_FILES = 5000;

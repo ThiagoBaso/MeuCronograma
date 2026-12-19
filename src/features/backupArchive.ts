@@ -8,10 +8,10 @@ export const hashBackupText = (text: string) => digestStringAsync(CryptoDigestAl
 export type BackupJob = { check: () => void; progress: (message: string) => void };
 export const silentBackupJob: BackupJob = { check() {}, progress() {} };
 
-export async function writeBackupArchive(io: BackupIO, data: BackupData, sources: Map<string, string>, job = silentBackupJob) {
+export async function writeBackupArchive(io: BackupIO, data: BackupData, sources: Map<string, string>, job = silentBackupJob, format: BackupEnvelope['format'] = 'meucronograma.backup') {
   validateBackupData(data);
   const sha256 = await hashBackupText(JSON.stringify(data));
-  const envelope: BackupEnvelope = { format: 'meucronograma.backup', version: 1, data, sha256 };
+  const envelope: BackupEnvelope = { format, version: 1, data, sha256 };
   const manifest = strToU8(JSON.stringify(envelope));
   if (manifest.length > MAX_MANIFEST_BYTES) throw new Error('O conteúdo das anotações ultrapassa o limite de 32 MB deste formato de backup.');
   const output = await io.create('backup.zip');
@@ -56,7 +56,7 @@ function verifyZipEnd(tail: Uint8Array, size: number, entries: number) {
   throw new Error('O arquivo ZIP está incompleto ou corrompido.');
 }
 
-export async function readBackupArchive(io: BackupIO, source: string, job = silentBackupJob) {
+export async function readBackupArchive(io: BackupIO, source: string, job = silentBackupJob, format: BackupEnvelope['format'] = 'meucronograma.backup') {
   const sourceSize = await io.size(source);
   if (sourceSize > MAX_BACKUP_BYTES || sourceSize < 22) throw new Error('Escolha um backup completo de até 512 MB.');
   let data: BackupData | undefined;
@@ -89,7 +89,7 @@ export async function readBackupArchive(io: BackupIO, source: string, job = sile
           const bytes = new Uint8Array(length); let offset = 0;
           for (const part of chunks) { bytes.set(part, offset); offset += part.length; }
           const envelope: unknown = JSON.parse(strFromU8(bytes));
-          if (!record(envelope) || envelope.format !== 'meucronograma.backup' || envelope.version !== 1 || !backupHash(envelope.sha256)) throw new Error('Este arquivo não é um backup compatível do MeuCronograma.');
+          if (!record(envelope) || envelope.format !== format || envelope.version !== 1 || !backupHash(envelope.sha256)) throw new Error('Este arquivo não é compatível com esta importação do MeuCronograma.');
           fingerprint = await hashBackupText(JSON.stringify(envelope.data));
           if (fingerprint !== envelope.sha256) throw new Error('O conteúdo do backup está corrompido.');
           data = validateBackupData(envelope.data);
