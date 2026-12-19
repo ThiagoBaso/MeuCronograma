@@ -168,6 +168,8 @@ A verificação passou em TypeScript, **115 testes** e exportação dos bundles 
 
 **Comunicação:** ao concluir uma implementação, indicar também o próximo passo recomendado.
 
+**Formulário de atividade:** disciplina, lembrete e repetição usam seletores compactos; data e horário ficam lado a lado, assim como lembrete, repetição e cor. As opções dos seletores e a paleta de cores abrem em pop-ups. O calendário permite selecionar a data da atividade e a data final da repetição; o horário insere os dois pontos automaticamente. Na edição, as configurações continuam recolhidas inicialmente e os cards de andamento permanecem disponíveis.
+
 ### Pendências obrigatórias antes do lançamento público
 
 Registro solicitado pelo usuário em 17/12. Revisar esta lista antes de liberar o app ao público; os itens abaixo continuam abertos.

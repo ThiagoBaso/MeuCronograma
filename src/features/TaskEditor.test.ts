@@ -3,6 +3,7 @@ import { Alert } from 'react-native';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import TasksScreen from '@/app/(tabs)/tasks';
 import { saveTask } from '@/data/repositories';
+import { saveRecurringTask } from '@/data/recurringTasks';
 import type { TaskWithSubject } from '@/types/domain';
 
 const mockDb = {};
@@ -17,8 +18,9 @@ const mockTask: TaskWithSubject = {
 
 jest.mock('@react-native-vector-icons/fontawesome', () => ({ FontAwesome: () => null }));
 jest.mock('@/features/reminders', () => ({ requestReminderPermission: jest.fn(async () => 'granted'), requestExactReminderPermission: jest.fn(), reconcileReminders: jest.fn(async () => undefined) }));
-// The palette's native animation runtime is outside these editor interaction tests.
-jest.mock('@/components/ColorOptions', () => ({ ColorOptions: () => null }));
+// A renderização da paleta usa animações nativas; este teste verifica o fluxo do seletor.
+jest.mock('@/components/ColorOptions', () => ({ ColorOptions: ({ onChange }: { onChange: (value: string) => void }) =>
+  require('react').createElement(require('react-native').Pressable, { accessibilityLabel: 'Cor blue', onPress: () => onChange('blue') }) }));
 jest.mock('expo-sqlite', () => ({ useSQLiteContext: () => mockDb }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: require('react-native').View }));
 jest.mock('@/features/auth/AuthProvider', () => ({
@@ -78,9 +80,60 @@ it('saves a reminder with a date and time', async () => {
   await openTask();
   await fireEvent.press(screen.getByRole('button', { name: 'Configurações da atividade' }));
   await fireEvent.changeText(screen.getByPlaceholderText('HH:MM'), '09:30');
+  await fireEvent.press(screen.getByRole('button', { name: 'Lembrete' }));
   await fireEvent.press(screen.getByText('15 min antes'));
   await fireEvent.press(screen.getByRole('button', { name: 'Salvar alterações' }));
   await waitFor(() => expect(saveTask).toHaveBeenCalledWith(mockDb, 'guest', expect.objectContaining({ dueTime: '09:30', reminderMinutes: 15 })));
+});
+
+it('selects a date from another month and formats the time as digits are typed', async () => {
+  await openTask();
+  await fireEvent.press(screen.getByRole('button', { name: 'Configurações da atividade' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Abrir calendário: Data' }));
+  expect(screen.getByText('Dezembro 2026')).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Próximo mês' }));
+  await fireEvent.press(screen.getByRole('button', { name: '9 de Janeiro de 2027' }));
+  expect(screen.getByPlaceholderText('DD/MM/AAAA').props.value).toBe('09/01/2027');
+  await fireEvent.changeText(screen.getByPlaceholderText('HH:MM'), '123');
+  expect(screen.getByPlaceholderText('HH:MM').props.value).toBe('12:3');
+  await fireEvent.changeText(screen.getByPlaceholderText('HH:MM'), '12:34');
+  expect(screen.getByPlaceholderText('HH:MM').props.value).toBe('12:34');
+  await fireEvent.changeText(screen.getByPlaceholderText('HH:MM'), '12:');
+  expect(screen.getByPlaceholderText('HH:MM').props.value).toBe('12');
+});
+
+it('dismisses one selector before opening another', async () => {
+  await openTask();
+  await fireEvent.press(screen.getByRole('button', { name: 'Configurações da atividade' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Lembrete' }));
+  expect(screen.getByRole('radio', { name: '15 min antes' })).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Fechar seleção' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Repetição' }));
+  expect(screen.queryByRole('radio', { name: '15 min antes' })).toBeNull();
+  expect(screen.getByRole('radio', { name: 'Diária' })).toBeTruthy();
+});
+
+it('keeps the color palette closed until requested and saves the chosen color', async () => {
+  await openTask();
+  await fireEvent.press(screen.getByRole('button', { name: 'Configurações da atividade' }));
+  expect(screen.queryByLabelText('Cor blue')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Escolher cor da atividade' }));
+  await fireEvent.press(screen.getByLabelText('Cor blue'));
+  expect(screen.queryByLabelText('Cor blue')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Salvar alterações' }));
+  await waitFor(() => expect(saveTask).toHaveBeenCalledWith(mockDb, 'guest', expect.objectContaining({ colorId: 'blue' })));
+});
+
+it('saves the selected recurrence and missed-occurrence behavior', async () => {
+  await openTask();
+  await fireEvent.press(screen.getByRole('button', { name: 'Configurações da atividade' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Repetição' }));
+  await fireEvent.press(screen.getByRole('radio', { name: 'Diária' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Se não concluir até o fim do dia' }));
+  await fireEvent.press(screen.getByRole('radio', { name: 'Marcar não concluída' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Salvar alterações' }));
+  await waitFor(() => expect(saveRecurringTask).toHaveBeenCalledWith(mockDb, 'guest', expect.any(Object),
+    expect.objectContaining({ frequency: 'daily', missedPolicy: 'close' }), 'only'));
 });
 
 it('keeps a note draft when toggling settings and still guards against closing without saving it', async () => {

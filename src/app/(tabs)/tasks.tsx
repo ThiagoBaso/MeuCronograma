@@ -2,13 +2,16 @@ import Checkbox from 'expo-checkbox';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import { useCallback, useState } from 'react';
 import {
-  Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View,
+  Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ColorOptions } from '@/components/ColorOptions';
+import { ChoicePopup } from '@/components/ChoicePopup';
+import { DateField } from '@/components/DateField';
 import { EmptyState } from '@/components/EmptyState';
 import { FormField } from '@/components/FormField';
 import { PrimaryButton } from '@/components/PrimaryButton';
+import { SelectField, SelectOptionList } from '@/components/SelectField';
 import { TaskNotes } from '@/components/TaskNotes';
 import { FREQUENCY_LABELS, RecurrenceOptions, type FrequencyChoice } from '@/components/RecurrenceOptions';
 import { useSQLiteContext } from 'expo-sqlite';
@@ -17,6 +20,7 @@ import { formatDateDisplay, localDateKey, parseDateInput, toDateInput } from '@/
 import { refreshRecurringTasks, saveRecurringTask, stopRecurringTask } from '@/data/recurringTasks';
 import { dateFromKey } from '@/data/recurrence';
 import { REMINDER_OFFSETS, reminderDate, type ReminderOffset } from '@/data/reminderTime';
+import { formatTimeInput } from '@/data/timeInput';
 import { reconcileReminders, requestExactReminderPermission, requestReminderPermission } from '@/features/reminders';
 import { useTaskRefresh } from '@/features/useTaskRefresh';
 import { useAuth } from '@/features/auth/AuthProvider';
@@ -47,6 +51,7 @@ export default function TasksScreen() {
   const [noteBusy, setNoteBusy] = useState(false);
   const [noteHasDraft, setNoteHasDraft] = useState(false);
   const [settingsExpanded, setSettingsExpanded] = useState(false);
+  const [openChoice, setOpenChoice] = useState<'reminder' | 'frequency' | 'color' | null>(null);
   const formLocked = saving || noteBusy;
   const settingsSummary = [
     subjects.find((subject) => subject.id === subjectId)?.name ?? (subjectId ? editing?.subjectName : null) ?? 'Sem disciplina',
@@ -84,6 +89,7 @@ export default function TasksScreen() {
     setNoteBusy(false);
     setNoteHasDraft(false);
     setSettingsExpanded(!task);
+    setOpenChoice(null);
     setVisible(true);
   }
 
@@ -273,11 +279,11 @@ export default function TasksScreen() {
 
       <Modal visible={visible} animationType="slide" onRequestClose={closeForm}>
         <KeyboardAvoidingView style={styles.modal} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <View style={styles.modalHeader}>
+          <SafeAreaView edges={['top']} style={styles.headerSafe}><View style={styles.modalHeader}>
             <Pressable disabled={formLocked} onPress={closeForm} style={styles.headerAction}><Text style={styles.cancel}>Voltar</Text></Pressable>
             <Text numberOfLines={1} style={styles.modalTitle}>{routineHistory ? 'Histórico da rotina' : editing?.status === 'cancelled' ? 'Histórico da atividade' : editing ? 'Editar atividade' : 'Adicionar atividade'}</Text>
             {editing && editing.status !== 'cancelled' && !routineHistory ? <Pressable disabled={formLocked} style={styles.headerAction} accessibilityLabel={editing.seriesId ? 'Cancelar ocorrência' : 'Excluir atividade'} onPress={() => remove(editing)}><FontAwesome name="trash-o" size={21} color="#fff" /></Pressable> : <View style={{ width: 44 }} />}
-          </View>
+          </View></SafeAreaView>
           <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
             {routineHistory ? <>
               {routineHistory.length === 0 && <EmptyState title="Sem ocorrências anteriores" description="O andamento desta rotina ficará disponível aqui." />}
@@ -320,64 +326,81 @@ export default function TasksScreen() {
                 {(['only', 'following'] as const).filter((scope) => scope === 'only' || (!editing.completed &&
                   (editing.occurrenceDate ?? '') >= localDateKey() && (editing.dueDate ?? '') >= localDateKey())).map((scope) => (
                   <Pressable key={scope} accessibilityRole="radio" accessibilityState={{ selected: editScope === scope }}
-                    onPress={() => setEditScope(scope)} style={[styles.subjectChoice, editScope === scope && styles.subjectChoiceSelected]}>
+                    onPress={() => { setEditScope(scope); setOpenChoice(null); }} style={[styles.subjectChoice, editScope === scope && styles.subjectChoiceSelected]}>
                     <Text style={[styles.subjectChoiceText, editScope === scope && styles.subjectChoiceTextSelected]}>{scope === 'only' ? 'Somente esta' : 'Esta e as próximas'}</Text>
                   </Pressable>
                 ))}
               </View>
             </>}
-            <Text style={styles.label}>Disciplina (opcional)</Text>
-            <View style={styles.subjectChoices}>
-              <Pressable accessibilityRole="radio" accessibilityState={{ selected: !subjectId }} onPress={() => setSubjectId('')}
-                style={[styles.subjectChoice, !subjectId && styles.subjectChoiceSelected]}>
-                <Text style={[styles.subjectChoiceText, !subjectId && styles.subjectChoiceTextSelected]}>Sem disciplina</Text>
-              </Pressable>
-              {subjects.filter((subject) => !subject.archivedAt || subject.id === editing?.subjectId).map((subject) => (
-                <Pressable key={subject.id} onPress={() => setSubjectId(subject.id)}
-                  accessibilityRole="radio" accessibilityState={{ selected: subjectId === subject.id }}
-                  style={[styles.subjectChoice, subjectId === subject.id && styles.subjectChoiceSelected]}>
-                  <Text numberOfLines={1} style={[styles.subjectChoiceText, subjectId === subject.id && styles.subjectChoiceTextSelected]}>{subject.name}{subject.archivedAt ? ' · Arquivada' : ''}</Text>
-                </Pressable>
-              ))}
-            </View>
-            <FormField
-              label={frequency === 'none' ? 'Data de entrega (opcional)' : editing?.seriesId && editScope === 'only' ? 'Data desta ocorrência' : 'Data inicial da repetição'}
+            <SelectField label="Disciplina (opcional)" value={subjectId} onChange={setSubjectId} options={[
+              { value: '', label: 'Sem disciplina' },
+              ...subjects.filter((subject) => !subject.archivedAt || subject.id === editing?.subjectId)
+                .map((subject) => ({ value: subject.id, label: `${subject.name}${subject.archivedAt ? ' · Arquivada' : ''}` })),
+            ]} />
+            <View style={styles.dateTimeRow}>
+            <View style={styles.dateColumn}>
+            <DateField
+              label={frequency === 'none' ? 'Data' : editing?.seriesId && editScope === 'only' ? 'Data da ocorrência' : 'Data inicial'}
               value={dueDateInput}
               onChangeText={setDueDateInput}
-              placeholder="DD/MM/AAAA"
-              keyboardType="numbers-and-punctuation"
-              maxLength={10}
             />
+            </View>
+            <View style={styles.timeColumn}>
+            <FormField label="Horário" value={dueTimeInput} onChangeText={(value) => setDueTimeInput(formatTimeInput(value))}
+              placeholder="HH:MM" keyboardType="number-pad" maxLength={5} />
+            </View>
+            </View>
             {dueDateInput && frequency === 'none' ? <Pressable accessibilityRole="button" onPress={() => { setDueDateInput(''); setDueTimeInput(''); }} style={styles.clearDate}>
               <Text style={styles.clearDateText}>Deixar sem data</Text>
             </Pressable> : null}
-            <FormField label="Horário (opcional)" value={dueTimeInput} onChangeText={setDueTimeInput}
-              placeholder="HH:MM" keyboardType="numbers-and-punctuation" maxLength={5} />
-            <Text style={styles.label}>Lembrete</Text>
-            <View style={styles.subjectChoices}>
-              {REMINDER_OFFSETS.map((offset) => <Pressable key={offset === null ? 'off' : String(offset)} accessibilityRole="radio"
-                accessibilityState={{ selected: reminderMinutes === offset }} onPress={() => setReminderMinutes(offset)}
-                style={[styles.subjectChoice, reminderMinutes === offset && styles.subjectChoiceSelected]}>
-                <Text style={[styles.subjectChoiceText, reminderMinutes === offset && styles.subjectChoiceTextSelected]}>
-                  {offset === null ? 'Desativado' : offset === 0 ? 'No horário' : offset === 60 ? '1 hora antes' : `${offset} min antes`}
-                </Text>
-              </Pressable>)}
+            <View style={styles.compactRow}>
+              <View style={styles.compactField}>
+                <Text style={styles.compactLabel}>Lembrete</Text>
+                <Pressable accessibilityRole="button" accessibilityLabel="Lembrete" accessibilityState={{ expanded: openChoice === 'reminder' }}
+                  onPress={() => { Keyboard.dismiss(); setOpenChoice(openChoice === 'reminder' ? null : 'reminder'); }} style={styles.compactControl}>
+                  <Text numberOfLines={2} style={styles.compactValue}>{reminderMinutes === null ? 'Desativado' : reminderMinutes === 0 ? 'No horário' : reminderMinutes === 60 ? '1 hora antes' : `${reminderMinutes} min antes`}</Text>
+                  <FontAwesome name={openChoice === 'reminder' ? 'angle-up' : 'angle-down'} size={16} color="#69717D" />
+                </Pressable>
+              </View>
+              <View style={styles.compactField}>
+                <Text style={styles.compactLabel}>Repetição</Text>
+                <Pressable accessibilityRole="button" accessibilityLabel="Repetição"
+                  accessibilityState={{ expanded: openChoice === 'frequency', disabled: Boolean((editing?.seriesId && editScope === 'only') || editing?.completed) }}
+                  disabled={Boolean((editing?.seriesId && editScope === 'only') || editing?.completed)}
+                  onPress={() => { Keyboard.dismiss(); setOpenChoice(openChoice === 'frequency' ? null : 'frequency'); }} style={styles.compactControl}>
+                  <Text numberOfLines={2} style={styles.compactValue}>{FREQUENCY_LABELS[frequency]}</Text>
+                  <FontAwesome name={openChoice === 'frequency' ? 'angle-up' : 'angle-down'} size={16} color="#69717D" />
+                </Pressable>
+              </View>
+              <View style={styles.compactField}>
+                <Text style={styles.compactLabel}>Cor</Text>
+                <Pressable accessibilityRole="button" accessibilityLabel="Escolher cor da atividade"
+                  accessibilityState={{ expanded: openChoice === 'color' }} onPress={() => { Keyboard.dismiss(); setOpenChoice(openChoice === 'color' ? null : 'color'); }} style={styles.compactControl}>
+                  <View style={[styles.colorDot, { backgroundColor: SUBJECT_COLORS.find((color) => color.id === colorId)?.value }]} />
+                  <FontAwesome name={openChoice === 'color' ? 'angle-up' : 'angle-down'} size={16} color="#69717D" />
+                </Pressable>
+              </View>
             </View>
-            {Platform.OS === 'web' && reminderMinutes !== null && <Text style={styles.reminderHint}>Os lembretes são exibidos no aplicativo do celular.</Text>}
-            {Platform.OS !== 'web' && reminderMinutes !== null && frequency !== 'none' && <Text style={styles.reminderHint}>Abra o aplicativo periodicamente para renovar os lembretes das próximas ocorrências.</Text>}
-            {(!editing?.seriesId || editScope === 'following') && !editing?.completed && <RecurrenceOptions
-              frequency={frequency} onFrequencyChange={(value) => {
-                setFrequency(value);
+            {openChoice === 'reminder' && <ChoicePopup title="Lembrete" onClose={() => setOpenChoice(null)}><SelectOptionList
+              value={reminderMinutes === null ? 'off' : String(reminderMinutes)}
+              onChange={(value) => { setReminderMinutes(value === 'off' ? null : Number(value) as ReminderOffset); setOpenChoice(null); }}
+              options={REMINDER_OFFSETS.map((offset) => ({ value: offset === null ? 'off' : String(offset),
+                label: offset === null ? 'Desativado' : offset === 0 ? 'No horário' : offset === 60 ? '1 hora antes' : `${offset} min antes` }))} /></ChoicePopup>}
+            {openChoice === 'frequency' && <ChoicePopup title="Repetição" onClose={() => setOpenChoice(null)}><SelectOptionList value={frequency}
+              options={(Object.keys(FREQUENCY_LABELS) as FrequencyChoice[]).filter((value) => !editing?.seriesId || value !== 'none')
+                .map((value) => ({ value, label: FREQUENCY_LABELS[value] }))}
+              onChange={(value) => { setFrequency(value); setOpenChoice(null);
                 if (value === 'weekly' && weekdays.length === 0) {
                   const date = parseDateInput(dueDateInput);
                   setWeekdays([date ? dateFromKey(date).getDay() : new Date().getDay()]);
                 }
-              }} weekdays={weekdays} onWeekdaysChange={setWeekdays} endDate={endDateInput}
-              onEndDateChange={setEndDateInput} missedPolicy={missedPolicy} onMissedPolicyChange={setMissedPolicy}
-              allowNone={!editing?.seriesId} />}
-            <View style={styles.colorWrap}>
-              <ColorOptions value={colorId} onChange={setColorId} />
-            </View>
+              }} /></ChoicePopup>}
+            {openChoice === 'color' && <ChoicePopup title="Cor da atividade" onClose={() => setOpenChoice(null)}><ColorOptions value={colorId} onChange={(value) => { setColorId(value); setOpenChoice(null); }} /></ChoicePopup>}
+            {Platform.OS === 'web' && reminderMinutes !== null && <Text style={styles.reminderHint}>Os lembretes são exibidos no aplicativo do celular.</Text>}
+            {Platform.OS !== 'web' && reminderMinutes !== null && frequency !== 'none' && <Text style={styles.reminderHint}>Abra o aplicativo periodicamente para renovar os lembretes das próximas ocorrências.</Text>}
+            {(!editing?.seriesId || editScope === 'following') && !editing?.completed && <RecurrenceOptions
+              frequency={frequency} weekdays={weekdays} onWeekdaysChange={setWeekdays} endDate={endDateInput}
+              onEndDateChange={setEndDateInput} missedPolicy={missedPolicy} onMissedPolicyChange={setMissedPolicy} />}
             {editing?.seriesId && <Pressable disabled={formLocked} style={styles.clearDate} onPress={() => stopFollowing(editing)}>
               <Text style={styles.missed}>Encerrar próximas repetições</Text>
             </Pressable>}
@@ -420,6 +443,7 @@ const styles = StyleSheet.create({
   secondaryText: { color: '#005DB7', fontSize: 15, fontWeight: '600' },
   addButton: { width: 52, height: 52, borderRadius: 16, backgroundColor: '#0061B7', alignItems: 'center', justifyContent: 'center', elevation: 2 },
   modal: { flex: 1, backgroundColor: '#F5F7FA' },
+  headerSafe: { backgroundColor: '#1A4B8C' },
   modalHeader: { minHeight: 58, backgroundColor: '#1A4B8C', paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   modalTitle: { flex: 1, textAlign: 'center', color: '#fff', fontSize: 17, fontWeight: '700' },
   headerAction: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
@@ -439,7 +463,16 @@ const styles = StyleSheet.create({
   subjectChoiceSelected: { borderColor: '#1A4B8C', backgroundColor: '#EAF1FB' },
   subjectChoiceText: { color: '#434750', fontSize: 13 },
   subjectChoiceTextSelected: { color: '#1A4B8C', fontWeight: '700' },
-  colorWrap: { marginBottom: 12 },
+  dateTimeRow: { flexDirection: 'row', gap: 12 },
+  dateColumn: { flex: 1.25, minWidth: 0 },
+  timeColumn: { flex: 1, minWidth: 0 },
+  compactRow: { flexDirection: 'row', gap: 8, marginBottom: 14 },
+  compactField: { flex: 1, minWidth: 0, gap: 6 },
+  compactLabel: { color: '#434750', fontSize: 13, fontWeight: '600' },
+  compactControl: { minHeight: 48, paddingHorizontal: 9, borderWidth: 1, borderColor: '#C3C6D2', borderRadius: 12,
+    backgroundColor: '#fff', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 },
+  compactValue: { color: '#191C1E', fontSize: 12, flex: 1 },
+  colorDot: { width: 26, height: 26, borderRadius: 13 },
   reminderHint: { color: '#69717D', fontSize: 12, marginBottom: 12 },
   clearDate: { alignSelf: 'flex-start', paddingVertical: 8, marginBottom: 10 },
   clearDateText: { color: '#005DB7', fontSize: 13, fontWeight: '600' },
