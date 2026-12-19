@@ -2,10 +2,17 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SQLiteProvider } from 'expo-sqlite';
 import { DATABASE_NAME, migrateDatabase } from '@/data/database';
-import { AuthProvider } from '@/features/auth/AuthProvider';
+import { AuthProvider, useAuth } from '@/features/auth/AuthProvider';
 import { ReminderProvider } from '@/features/ReminderProvider';
-import { AppearanceProvider, usePalette } from '@/features/appearance/AppearanceProvider';
+import { AppearanceProvider, useAppearance, usePalette } from '@/features/appearance/AppearanceProvider';
 import { textOnColor } from '@/data/themeContrast';
+import { StartupScreen } from '@/components/StartupScreen';
+import * as SplashScreen from 'expo-splash-screen';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
+
+// Keep the native launch screen visible until the first React view is laid out.
+void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
 function ThemedNavigation() {
   const palette = usePalette();
@@ -30,13 +37,39 @@ function ThemedNavigation() {
   );
 }
 
+function StartupGate({ onStarted, minimumElapsed }: { onStarted: () => void; minimumElapsed: boolean }) {
+  const { isReady, ownerId } = useAuth();
+  const { ready } = useAppearance();
+  const [opened, setOpened] = useState(false);
+  useEffect(() => {
+    if (minimumElapsed && isReady && (!ownerId || ready)) { setOpened(true); onStarted(); }
+  }, [minimumElapsed, isReady, ownerId, ready, onStarted]);
+  return opened ? <View style={StyleSheet.absoluteFill} onLayout={() => { void SplashScreen.hideAsync().catch(() => undefined); }}>
+    <ThemedNavigation />
+  </View> : null;
+}
+
 export default function Layout() {
+  const [started, setStarted] = useState(false);
+  const [minimumElapsed, setMinimumElapsed] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onStarted = useCallback(() => setStarted(true), []);
+  const onStartupLayout = useCallback(() => {
+    void SplashScreen.hideAsync().catch(() => undefined);
+    if (!timer.current) timer.current = setTimeout(() => setMinimumElapsed(true), 1200);
+  }, []);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   return (
+    <View style={styles.root}>
+      {!started && <StartupScreen onReady={onStartupLayout} />}
     <SQLiteProvider databaseName={DATABASE_NAME} onInit={migrateDatabase}>
       <AuthProvider>
         <ReminderProvider />
-        <AppearanceProvider><ThemedNavigation /></AppearanceProvider>
+        <AppearanceProvider><StartupGate onStarted={onStarted} minimumElapsed={minimumElapsed} /></AppearanceProvider>
       </AuthProvider>
     </SQLiteProvider>
+    </View>
   );
 }
+
+const styles = StyleSheet.create({ root: { flex: 1, backgroundColor: '#123A70' } });
