@@ -5,7 +5,7 @@ import Checkbox from 'expo-checkbox';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import { useCallback, useState } from 'react';
 import {
-  Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View,
+  ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ColorOptions } from '@/components/ColorOptions';
@@ -64,17 +64,18 @@ export default function TasksScreen() {
     frequency !== 'none' ? FREQUENCY_LABELS[frequency] : null,
   ].filter(Boolean).join(' · ');
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (isCurrent: () => boolean) => {
     if (!isReady || !ownerId) return;
     await refreshRecurringTasks(db, ownerId);
     const [nextTasks, nextSubjects] = await Promise.all([
       listTasks(db, ownerId, showCompleted ? 'history' : 'pending'), listSubjects(db, ownerId, 'all'),
     ]);
+    if (!isCurrent()) return;
     setTasks(nextTasks);
     setSubjects(nextSubjects);
   }, [db, isReady, ownerId, showCompleted, syncStatus]);
 
-  useTaskRefresh(reload);
+  const refresh = useTaskRefresh(reload, { inline: true, ready: isReady && Boolean(ownerId), scope: `${ownerId}:${showCompleted}` });
 
   function openForm(task?: TaskWithSubject) {
     setEditing(task ?? null);
@@ -146,7 +147,7 @@ export default function TasksScreen() {
         });
       }
       setVisible(false);
-      await reload();
+      await refresh.retry();
       void syncNow();
     } catch (error) {
       setSettingsExpanded(true);
@@ -163,8 +164,9 @@ export default function TasksScreen() {
         { text: 'Voltar', style: 'cancel' },
         { text: 'Cancelar ocorrência', style: 'destructive', onPress: () => {
           setSaving(true);
-          void stopRecurringTask(db, ownerId, task.id, 'only').then(() => { setVisible(false); return reload(); })
-            .then(syncNow).catch(showError).finally(() => setSaving(false));
+          void stopRecurringTask(db, ownerId, task.id, 'only').then(async () => {
+            setVisible(false); void syncNow(); await refresh.retry();
+          }).catch(showError).finally(() => setSaving(false));
         } },
       ]);
       return;
@@ -175,8 +177,9 @@ export default function TasksScreen() {
         setSaving(true);
         void deleteTask(db, ownerId, task.id).then(() => {
           setVisible(false);
-          return reload();
-        }).then(syncNow).catch((error) =>
+          void syncNow();
+          return refresh.retry();
+        }).catch((error) =>
           Alert.alert('Não foi possível excluir', error instanceof Error ? error.message : 'Tente novamente.'),
         ).finally(() => setSaving(false));
       } },
@@ -186,8 +189,8 @@ export default function TasksScreen() {
   async function toggle(task: TaskWithSubject, completed: boolean) {
     try {
       await setTaskCompleted(db, ownerId, task.id, completed);
-      await reload();
       void syncNow();
+      await refresh.retry();
     } catch (error) { showError(error); }
   }
 
@@ -201,8 +204,9 @@ export default function TasksScreen() {
       { text: 'Voltar', style: 'cancel' },
       { text: 'Encerrar', onPress: () => {
         setSaving(true);
-        void stopRecurringTask(db, ownerId, task.id, 'following').then(() => { setVisible(false); return reload(); })
-          .then(syncNow).catch(showError).finally(() => setSaving(false));
+        void stopRecurringTask(db, ownerId, task.id, 'following').then(async () => {
+          setVisible(false); void syncNow(); await refresh.retry();
+        }).catch(showError).finally(() => setSaving(false));
       } },
     ]);
   }
@@ -233,13 +237,15 @@ export default function TasksScreen() {
       <View style={styles.summary}>
         <View>
           <Text style={styles.summaryTitle}>Status geral</Text>
-          <Text style={styles.summaryText}>{tasks.length} atividades {showCompleted ? 'no histórico' : 'pendentes'}</Text>
+          <Text style={styles.summaryText}>{refresh.loaded ? `${tasks.length} atividades ${showCompleted ? 'no histórico' : 'pendentes'}` : 'Carregando atividades'}</Text>
         </View>
         <View style={styles.summaryIcon}><FontAwesome name="list-alt" size={22} color={palette.danger} /></View>
       </View>
 
       <ScrollView contentContainerStyle={styles.list}>
-        {tasks.length === 0 ? (
+        {refresh.error && <Pressable accessibilityRole="button" onPress={() => void refresh.retry()}><Text style={styles.secondaryText}>Não foi possível atualizar. Tentar novamente</Text></Pressable>}
+        {!refresh.loaded && !refresh.error ? <ActivityIndicator accessibilityLabel="Carregando atividades" color={palette.accent} /> :
+        !refresh.loaded ? null : tasks.length === 0 ? (
           <EmptyState
             title={showCompleted ? 'Nenhuma atividade no histórico' : 'Nenhuma atividade por enquanto'}
             description={showCompleted ? 'Conclusões, ocorrências não concluídas e atividades canceladas com anotações ficam aqui.' : 'Adicione uma atividade para acompanhar seus prazos.'}
@@ -275,7 +281,7 @@ export default function TasksScreen() {
       </ScrollView>
 
       <View style={styles.footer}>
-        <Pressable style={styles.secondaryButton} onPress={() => setShowCompleted((value) => !value)}>
+        <Pressable style={styles.secondaryButton} onPress={() => { refresh.reset(); setShowCompleted((value) => !value); }}>
           <Text style={styles.secondaryText}>{showCompleted ? 'Ver pendentes' : 'Ver histórico'}</Text>
         </Pressable>
         <Pressable accessibilityLabel="Adicionar atividade" disabled={!isReady} style={[styles.addButton, !isReady && { opacity: 0.55 }]} onPress={() => openForm()}>

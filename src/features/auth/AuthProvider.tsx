@@ -102,8 +102,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       const files = await attachmentTransferStatus(db, userId);
       if (files.pending > 0) throw new Error('Há anexos aguardando transferência. Tente sincronizar novamente.');
-      setSyncStatus('synced');
-      setSyncMessage(files.total > 0 ? 'Anotações e anexos sincronizados. Cópias disponíveis neste aparelho.' : 'Tudo sincronizado.');
+      const pending = await getPendingCount(db, userId);
+      if (pending > 0) {
+        setSyncStatus('syncing');
+        setSyncMessage('Enviando alterações recentes…');
+      } else {
+        setSyncStatus('synced');
+        setSyncMessage(files.total > 0 ? 'Anotações e anexos sincronizados. Cópias disponíveis neste aparelho.' : 'Tudo sincronizado.');
+      }
       finishedWithoutError = true;
     } catch (error) {
       setSyncStatus('error');
@@ -111,11 +117,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       syncInProgress.current = false;
       if (finishedWithoutError) {
-        const remaining = await getPendingCount(db, userId).catch(() => 0);
-        if (remaining > 0) {
-          setSyncStatus('syncing');
-          setSyncMessage('Enviando alterações recentes…');
-          setTimeout(() => void syncNow(), 250);
+        try {
+          const remaining = await getPendingCount(db, userId);
+          if (accountRef.current !== userId) return;
+          if (remaining > 0) {
+            setSyncStatus('syncing');
+            setSyncMessage('Enviando alterações recentes…');
+            setTimeout(() => void syncNow(), 250);
+          } else {
+            setSyncStatus('synced');
+            setSyncMessage('Tudo sincronizado.');
+          }
+        } catch {
+          if (accountRef.current === userId) {
+            setSyncStatus('error');
+            setSyncMessage('Não foi possível verificar as alterações pendentes. Tente sincronizar novamente.');
+          }
         }
       }
     }

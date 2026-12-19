@@ -53,6 +53,7 @@ export default function NoteTrashScreen() {
         <Pressable accessibilityRole="button" onPress={() => void reload()}><Text style={styles.link}>Tentar novamente</Text></Pressable>
       </View>}
       {loading ? <ActivityIndicator accessibilityLabel="Carregando lixeira" color={palette.accent} />
+        : error && notes.length === 0 ? null
         : notes.length === 0 ? <EmptyState title="Sua lixeira está vazia" description="As anotações excluídas aparecem aqui para recuperação." />
         : notes.map((note) => <View key={note.id} style={styles.note}>
           <FontAwesome name="file-text-o" size={18} color={palette.muted} />

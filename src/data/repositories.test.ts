@@ -23,7 +23,7 @@ import { createLocalBackup, inspectLocalBackup, restoreLocalBackup, saveLocalBac
 import { memoryBackupIO } from '@/features/testing/memoryBackupIO';
 import { unzipSync } from 'fflate';
 import {
-  clearOwnerData, getSubject, listDaySchedule, listSubjects, listTasks, saveScheduleSlot, saveSubject, saveTask,
+  clearOwnerData, getSubject, listDaySchedule, listSubjects, listTasks, saveScheduleSlot, saveSubject, saveSubjectWithSchedule, saveTask,
   setSubjectArchived, setTaskCompleted,
 } from './repositories';
 
@@ -62,6 +62,48 @@ function connection(sqlite: DatabaseSync): SQLiteDatabase {
 beforeEach(() => {
   sqlite = new DatabaseSync(':memory:');
   db = connection(sqlite);
+});
+
+it('rolls back the subject and its schedule when a schedule write fails', async () => {
+  await migrateDatabase(db);
+  await expect(saveSubjectWithSchedule(db, ownerId, { name: 'Teste', colorId: 'blue', kind: 'academic' }, [
+    { weekday: 1, startTime: '09:00', endTime: '10:00' },
+    { weekday: 9, startTime: '11:00', endTime: '12:00' },
+  ], [])).rejects.toThrow();
+  expect(await listSubjects(db, ownerId)).toEqual([]);
+  expect(sqlite.prepare('SELECT * FROM sync_queue').all()).toEqual([]);
+});
+
+it('rolls back edits and the sync queue if an updated schedule is invalid', async () => {
+  await migrateDatabase(db);
+  const id = await saveSubjectWithSchedule(db, ownerId, { name: 'Original', colorId: 'blue', kind: 'academic' }, [
+    { weekday: 1, startTime: '09:00', endTime: '10:00' },
+  ], []);
+  const before = await getSubject(db, ownerId, id);
+  const queue = sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all();
+  await expect(saveSubjectWithSchedule(db, ownerId, { id, name: 'Alterada', colorId: 'red', kind: 'academic' }, [
+    { id: before!.schedule[0].id, weekday: 9, startTime: '09:00', endTime: '10:00' },
+  ], [])).rejects.toThrow();
+  expect(await getSubject(db, ownerId, id)).toEqual(before);
+  expect(sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all()).toEqual(queue);
+});
+
+it('rejects schedule IDs belonging to another subject or owner without changing data', async () => {
+  await migrateDatabase(db);
+  const first = await saveSubjectWithSchedule(db, ownerId, { name: 'Primeira', colorId: 'blue', kind: 'academic' }, [], []);
+  const second = await saveSubjectWithSchedule(db, ownerId, { name: 'Segunda', colorId: 'red', kind: 'academic' }, [
+    { weekday: 1, startTime: '09:00', endTime: '10:00' },
+  ], []);
+  const before = await getSubject(db, ownerId, second);
+  const slotId = before!.schedule[0].id;
+  const queue = sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all();
+  await expect(saveSubjectWithSchedule(db, ownerId, { id: first, name: 'Mudança', colorId: 'blue', kind: 'academic' }, [
+    { id: slotId, weekday: 1, startTime: '09:00', endTime: '10:00' },
+  ], [])).rejects.toThrow();
+  await expect(saveSubjectWithSchedule(db, 'outro', { id: second, name: 'Mudança', colorId: 'blue', kind: 'academic' }, [], [])).rejects.toThrow();
+  expect(await getSubject(db, ownerId, second)).toEqual(before);
+  expect((await getSubject(db, ownerId, first))!.name).toBe('Primeira');
+  expect(sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all()).toEqual(queue);
 });
 
 afterEach(() => { sqlite.close(); jest.useRealTimers(); });

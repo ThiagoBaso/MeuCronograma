@@ -3,7 +3,7 @@ import type { Palette } from '@/features/appearance/palette';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import { useRouter } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { EmptyState } from '@/components/EmptyState';
 import { useSQLiteContext } from 'expo-sqlite';
 import { listDaySchedule, listTasks } from '@/data/repositories';
@@ -33,19 +33,21 @@ export default function HomeScreen() {
     `${DAY_NAMES[selectedDate.getDay()]}, ${selectedDate.getDate()} ${MONTH_NAMES[selectedDate.getMonth()]}`,
   [selectedDate]);
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (isCurrent: () => boolean) => {
     if (!isReady || !ownerId) return;
     await refreshRecurringTasks(db, ownerId, localDateKey(selectedDate));
     const [nextSchedule, allTasks] = await Promise.all([
       listDaySchedule(db, ownerId, selectedDate.getDay()), listTasks(db, ownerId),
     ]);
+    if (!isCurrent()) return;
     setSchedule(nextSchedule);
     setTasks(allTasks.filter((task) => task.status === 'pending' && task.dueDate === localDateKey(selectedDate)));
   }, [db, isReady, ownerId, selectedDate, syncStatus]);
 
-  useTaskRefresh(reload);
+  const refresh = useTaskRefresh(reload, { inline: true, ready: isReady && Boolean(ownerId), scope: `${ownerId}:${localDateKey(selectedDate)}` });
 
   function shiftDate(days: number) {
+    refresh.reset();
     setSelectedDate((current) => {
       const next = new Date(current);
       next.setDate(next.getDate() + days);
@@ -65,9 +67,12 @@ export default function HomeScreen() {
         </Pressable>
       </View>
 
+      {refresh.error && <Pressable accessibilityRole="button" onPress={() => void refresh.retry()}><Text style={styles.dateText}>Não foi possível atualizar. Tentar novamente</Text></Pressable>}
+      {!refresh.loaded && !refresh.error && <ActivityIndicator accessibilityLabel="Carregando rotina" color={palette.accent} />}
+      {refresh.loaded && <>
       <Text style={styles.sectionTitle}>Disciplinas</Text>
       {schedule.length === 0 ? (
-        <EmptyState title="Sem aulas neste dia" description="Cadastre suas disciplinas e horários para montar sua rotina." />
+        <EmptyState title="Sem aulas neste dia" description="Não há aulas programadas para esta data." />
       ) : schedule.map((slot) => {
         const color = SUBJECT_COLORS.find((item) => item.id === slot.subjectColorId)?.value ?? palette.accent;
         return (
@@ -91,7 +96,7 @@ export default function HomeScreen() {
       })}
 
       <View style={styles.taskHeading}>
-        <Text style={styles.sectionTitle}>Atividades para hoje</Text>
+        <Text style={styles.sectionTitle}>{localDateKey(selectedDate) === localDateKey(new Date()) ? 'Atividades para hoje' : 'Atividades do dia'}</Text>
         <Text style={styles.taskCount}>{tasks.length}</Text>
       </View>
       {tasks.length === 0 ? (
@@ -109,6 +114,7 @@ export default function HomeScreen() {
           </View>
         );
       })}
+      </>}
     </ScrollView>
   );
 }

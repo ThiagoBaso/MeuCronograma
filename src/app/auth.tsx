@@ -1,5 +1,7 @@
 import { useThemedStyles } from '@/features/appearance/AppearanceProvider';
+import { usePalette } from '@/features/appearance/AppearanceProvider';
 import type { Palette } from '@/features/appearance/palette';
+import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -10,6 +12,7 @@ import { useAuth } from '@/features/auth/AuthProvider';
 type Mode = 'signIn' | 'signUp' | 'reset';
 
 export default function AuthScreen() {
+  const palette = usePalette();
   const styles = useThemedStyles(createStyles);
   const router = useRouter();
   const params = useLocalSearchParams<{ mode?: string }>();
@@ -58,50 +61,77 @@ export default function AuthScreen() {
   }
 
   async function sendReset() {
+    if (!email.trim()) {
+      Alert.alert('Informe seu e-mail', 'Digite o e-mail da sua conta para solicitar a recuperação.');
+      return;
+    }
+    if (busy) return;
+    setBusy(true);
     try {
       await requestPasswordReset(email);
-      setResetNotice('Enviamos um link para redefinir sua senha. Abra o link para cadastrar uma nova senha.');
+      setResetNotice('Se houver uma conta para este e-mail, você receberá um link para redefinir sua senha. Confira também a pasta de spam.');
     } catch (error) {
       Alert.alert('Não foi possível enviar', error instanceof Error ? error.message : 'Tente novamente.');
-    }
+    } finally { setBusy(false); }
   }
 
   return (
-    <ScrollView contentContainerStyle={styles.screen} keyboardShouldPersistTaps="handled">
-      <View style={styles.hero}>
-        <Text style={styles.brand}>Meu Cronograma</Text>
-        <Text style={styles.title}>{titles[mode]}</Text>
-        <Text style={styles.description}>Acesse seus horários e atividades em todos os seus aparelhos.</Text>
-      </View>
-      <View style={styles.form}>
-        {mode !== 'reset' ? <FormField label="E-mail" value={email} onChangeText={setEmail} placeholder="voce@email.com" keyboardType="email-address" autoCapitalize="none" autoComplete="email" /> : null}
-        {mode === 'signUp' || mode === 'signIn' || params.mode === 'reset' ? <FormField label={mode === 'reset' ? 'Nova senha' : 'Senha'} value={password} onChangeText={setPassword} placeholder="Pelo menos 8 caracteres" secureTextEntry autoCapitalize="none" /> : null}
-        <PrimaryButton label={mode === 'signIn' ? 'Entrar' : mode === 'signUp' ? 'Criar conta' : 'Salvar nova senha'} onPress={() => void submit()} loading={busy} disabled={!isConfigured || (mode === 'reset' ? !password : !email.trim())} />
-        {mode === 'signIn' ? (
-          <>
-            <Pressable onPress={() => void sendReset()} style={styles.textButton}><Text style={styles.link}>Esqueci minha senha</Text></Pressable>
-            {resetNotice ? <Text style={styles.notice}>{resetNotice}</Text> : null}
-            <Pressable onPress={() => setMode('signUp')} style={styles.textButton}><Text style={styles.body}>Ainda não tem conta? <Text style={styles.link}>Criar conta</Text></Text></Pressable>
-          </>
-        ) : mode === 'signUp' ? (
-          <Pressable onPress={() => setMode('signIn')} style={styles.textButton}><Text style={styles.body}>Já tem conta? <Text style={styles.link}>Entrar</Text></Text></Pressable>
-        ) : null}
-        {!isConfigured ? <Text style={styles.warning}>Configure URL e chave pública do Supabase para habilitar autenticação.</Text> : null}
+    <ScrollView style={styles.viewport} contentContainerStyle={styles.screen} keyboardShouldPersistTaps="handled">
+      <View style={styles.content}>
+        <View style={styles.brandRow}>
+          <View style={styles.brandIcon}><FontAwesome name="calendar-check-o" size={20} color={palette.accent} /></View>
+          <Text style={styles.brand}>Meu Cronograma</Text>
+        </View>
+        <View style={styles.intro}>
+          <Text style={styles.title}>{titles[mode]}</Text>
+          <Text style={styles.description}>{mode === 'reset'
+            ? 'Escolha uma nova senha para sua conta.'
+            : 'Acesse seus horários, atividades e anotações nos seus aparelhos.'}</Text>
+        </View>
+        {mode !== 'reset' && <View style={styles.tabs}>
+          {(['signIn', 'signUp'] as const).map((item) => <Pressable key={item} accessibilityRole="tab"
+            accessibilityState={{ selected: mode === item, disabled: busy }} disabled={busy}
+            onPress={() => { setMode(item); setResetNotice(''); }} style={[styles.tab, mode === item && styles.activeTab]}>
+            <Text style={[styles.tabText, mode === item && styles.activeTabText]}>{item === 'signIn' ? 'Entrar' : 'Criar conta'}</Text>
+          </Pressable>)}
+        </View>}
+        <View style={styles.form}>
+          {mode !== 'reset' && <FormField label="E-mail" accessibilityLabel="E-mail" value={email} onChangeText={setEmail}
+            placeholder="voce@email.com" keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email" />}
+          <FormField label={mode === 'reset' ? 'Nova senha' : 'Senha'} accessibilityLabel={mode === 'reset' ? 'Nova senha' : 'Senha'}
+            value={password} onChangeText={setPassword} placeholder={mode === 'signIn' ? 'Digite sua senha' : 'Pelo menos 8 caracteres'}
+            secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete={mode === 'signIn' ? 'current-password' : 'new-password'} />
+          {mode === 'signIn' && <Pressable accessibilityRole="button" disabled={busy} onPress={() => void sendReset()} style={styles.forgot}>
+            <Text style={styles.link}>Esqueci minha senha</Text>
+          </Pressable>}
+          {resetNotice ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{resetNotice}</Text> : null}
+          <PrimaryButton label={mode === 'signIn' ? 'Entrar' : mode === 'signUp' ? 'Criar conta' : 'Salvar nova senha'}
+            onPress={() => void submit()} loading={busy} disabled={!isConfigured || (mode === 'reset' ? !password : !email.trim())} />
+          {!isConfigured ? <Text style={styles.warning}>Configure URL e chave pública do Supabase para habilitar autenticação.</Text> : null}
+        </View>
       </View>
     </ScrollView>
   );
 }
 
 const createStyles = (palette: Palette) => StyleSheet.create({
-  screen: { flexGrow: 1, backgroundColor: palette.background, justifyContent: 'center', padding: 22 },
-  hero: { backgroundColor: palette.chrome, marginHorizontal: -22, marginTop: -30, paddingHorizontal: 24, paddingVertical: 42, borderBottomLeftRadius: 26, borderBottomRightRadius: 26 },
-  brand: { color: palette.onChrome, fontSize: 18, fontWeight: '700', marginBottom: 26 },
-  title: { color: palette.onChrome, fontSize: 25, fontWeight: '700' },
-  description: { color: palette.selected, fontSize: 14, lineHeight: 20, marginTop: 9 },
-  form: { paddingTop: 28, gap: 4 },
-  textButton: { alignItems: 'center', padding: 10 },
-  body: { color: palette.muted, fontSize: 14 },
-  link: { color: palette.link, fontSize: 14, fontWeight: '700' },
-  warning: { color: palette.warning, backgroundColor: palette.warningFill, padding: 13, borderRadius: 10, marginTop: 10, lineHeight: 19 },
-  notice: { color: palette.accent, textAlign: 'center', lineHeight: 20 },
+  viewport: { flex: 1, backgroundColor: palette.background },
+  screen: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: 24, paddingVertical: 32 },
+  content: { width: '100%', maxWidth: 420, alignSelf: 'center' },
+  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 11, marginBottom: 32 },
+  brandIcon: { width: 42, height: 42, borderRadius: 12, backgroundColor: palette.selected, alignItems: 'center', justifyContent: 'center' },
+  brand: { color: palette.text, fontSize: 16, fontWeight: '700' },
+  intro: { gap: 8, marginBottom: 24 },
+  title: { color: palette.text, fontSize: 26, lineHeight: 33, fontWeight: '700' },
+  description: { color: palette.muted, fontSize: 15, lineHeight: 22 },
+  tabs: { flexDirection: 'row', backgroundColor: palette.raised, borderRadius: 11, padding: 4, marginBottom: 24 },
+  tab: { flex: 1, minHeight: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 8 },
+  activeTab: { backgroundColor: palette.surface, borderColor: palette.border, borderWidth: 1 },
+  tabText: { color: palette.muted, fontSize: 14, fontWeight: '600' },
+  activeTabText: { color: palette.text },
+  form: { gap: 2 },
+  forgot: { alignSelf: 'flex-end', minHeight: 38, justifyContent: 'center', marginTop: -8, marginBottom: 8 },
+  link: { color: palette.link, fontSize: 14, fontWeight: '600' },
+  warning: { color: palette.warning, backgroundColor: palette.warningFill, padding: 13, borderRadius: 10, marginTop: 14, lineHeight: 19 },
+  notice: { color: palette.text, backgroundColor: palette.selected, padding: 12, borderRadius: 10, lineHeight: 20, marginBottom: 12 },
 });

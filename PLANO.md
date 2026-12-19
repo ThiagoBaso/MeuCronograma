@@ -1,5 +1,8 @@
 # Plano do MeuCronograma
 
+**Correções iniciais da revisão:** Home, atividades e disciplinas distinguem primeira carga, erro com nova tentativa e atualização com dados anteriores; respostas antigas não substituem a seleção atual. Atividades e disciplinas distinguem o resultado da gravação de falha posterior de leitura. Disciplina, horários e fila local são gravados em uma transação, com rollback em falhas e validação de pertencimento. Os demais pontos da revisão continuam pendentes.
+
+
 **Atualizado em:** 18/12/2026
 **Status:** editor por blocos, organização, recuperação, anexos, backup completo e sincronização paginada implementados. O APK Android abre e edita offline. Login, sessão persistente e envio/recuperação de anexos no Supabase real foram conferidos no Motorola via ADB; as políticas de isolamento foram verificadas no Postgres. A transferência completa entre dois clientes reais e a recuperação por e-mail continuam adiadas pelo usuário. O Auth ainda requer resolver a proteção contra senhas vazadas antes do lançamento público.
 
@@ -167,6 +170,8 @@ A verificação passou em TypeScript, **115 testes** e exportação dos bundles 
 **Preferência do usuário:** ao concluir uma entrega Android, se o celular estiver conectado via ADB, atualizar o aplicativo instalado preservando os dados. Testes no celular ficam a critério do pedido e das preferências já combinadas.
 
 **Comunicação:** ao concluir uma implementação, indicar também o próximo passo recomendado.
+
+**Revisão de estados e mensagens:** pontos identificados para correção conjunta estão em `REVISAO_ESTADOS_MENSAGENS.md`. A revisão foi baseada no código e não alterou o comportamento do aplicativo.
 
 **Aparência:** Configurações → Aparência oferece Sistema, Claro, Escuro e temas personalizados. Cada tema tem base clara ou escura, prévia, cores primária e secundária e opções avançadas recolhidas para navegação, conteúdo, campos e superfícies, editor e estados. Cada grupo pode ser restaurado e as cores adicionais podem seguir o valor automático. A prévia avisa sobre combinações avançadas com pouco contraste e as combinações essenciais passam por validação. A escolha ativa fica no perfil deste aparelho. Os temas personalizados funcionam offline, acompanham a conta via sincronização e são incorporados ao entrar com dados de visitante. As migrações 16 e 17 do SQLite e as migrações `20261219012204_custom_themes.sql` e `20261219123824_advanced_theme_colors.sql` do Supabase adicionam a biblioteca e suas cores avançadas. O formato dos backups ZIP permanece na versão atual.
 

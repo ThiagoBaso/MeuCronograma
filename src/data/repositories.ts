@@ -81,8 +81,14 @@ export async function saveSubject(
   ownerId: string,
   input: { id?: string; name: string; teacher?: string; colorId: ColorId; kind?: SubjectKind },
 ): Promise<string> {
+  return localTransaction(db, () => writeSubject(db, ownerId, input));
+}
+
+async function writeSubject(
+  db: SQLiteDatabase, ownerId: string,
+  input: { id?: string; name: string; teacher?: string; colorId: ColorId; kind?: SubjectKind },
+): Promise<string> {
   const id = input.id ?? randomUUID();
-  await localTransaction(db, async () => {
     const old = await db.getFirstAsync<SubjectRow>('SELECT * FROM subjects WHERE id = ? AND owner_id = ?', id, ownerId);
     const updatedAt = nextUpdatedAt(old?.updated_at);
     const version = await enqueueChange(db, 'subjects', id, ownerId, old?.sync_version ?? 0);
@@ -95,7 +101,6 @@ export async function saveSubject(
       id, ownerId, input.name.trim(), input.teacher?.trim() || null, input.colorId,
       input.kind ?? old?.kind ?? 'academic', updatedAt, version,
     );
-  });
   return id;
 }
 
@@ -115,8 +120,14 @@ export async function saveScheduleSlot(
   ownerId: string,
   input: { id?: string; subjectId: string; weekday: number; startTime: string; endTime: string; room?: string },
 ): Promise<string> {
+  return localTransaction(db, () => writeScheduleSlot(db, ownerId, input));
+}
+
+async function writeScheduleSlot(
+  db: SQLiteDatabase, ownerId: string,
+  input: { id?: string; subjectId: string; weekday: number; startTime: string; endTime: string; room?: string },
+): Promise<string> {
   const id = input.id ?? randomUUID();
-  await localTransaction(db, async () => {
     const old = await db.getFirstAsync<ScheduleRow>(
       'SELECT * FROM schedule_slots WHERE id = ? AND owner_id = ?', id, ownerId,
     );
@@ -133,12 +144,14 @@ export async function saveScheduleSlot(
       id, ownerId, input.subjectId, input.weekday, input.startTime, input.endTime,
       input.room?.trim() || null, updatedAt, version,
     );
-  });
   return id;
 }
 
 export async function deleteScheduleSlot(db: SQLiteDatabase, ownerId: string, id: string): Promise<void> {
-  await localTransaction(db, async () => {
+  await localTransaction(db, () => removeScheduleSlot(db, ownerId, id));
+}
+
+async function removeScheduleSlot(db: SQLiteDatabase, ownerId: string, id: string): Promise<void> {
     const old = await db.getFirstAsync<ScheduleRow>(
       'SELECT * FROM schedule_slots WHERE id = ? AND owner_id = ? AND deleted_at IS NULL', id, ownerId,
     );
@@ -149,6 +162,36 @@ export async function deleteScheduleSlot(db: SQLiteDatabase, ownerId: string, id
       'UPDATE schedule_slots SET deleted_at=?, updated_at=?, sync_version=? WHERE id=? AND owner_id=?',
       deletedAt, deletedAt, version, id, ownerId,
     );
+}
+
+export async function saveSubjectWithSchedule(
+  db: SQLiteDatabase, ownerId: string,
+  input: { id?: string; name: string; teacher?: string; colorId: ColorId; kind: SubjectKind },
+  slots: { id?: string; weekday: number; startTime: string; endTime: string; room?: string }[],
+  removedIds: string[],
+): Promise<string> {
+  return localTransaction(db, async () => {
+    if (input.id) {
+      const existing = await db.getFirstAsync<SubjectRow>(
+        'SELECT * FROM subjects WHERE id=? AND owner_id=? AND deleted_at IS NULL', input.id, ownerId,
+      );
+      if (!existing) throw new Error('Esta disciplina não está mais disponível. Atualize a lista e tente novamente.');
+    }
+    for (const slotId of [...slots.flatMap((slot) => slot.id ? [slot.id] : []), ...removedIds]) {
+      const existing = await db.getFirstAsync<ScheduleRow>(
+        'SELECT * FROM schedule_slots WHERE id=? AND owner_id=? AND subject_id=? AND deleted_at IS NULL', slotId, ownerId, input.id ?? '',
+      );
+      if (!existing) throw new Error('Um horário não está mais disponível. Atualize a disciplina e tente novamente.');
+    }
+    const id = await writeSubject(db, ownerId, input);
+    for (const slot of slots) await writeScheduleSlot(db, ownerId, { ...slot, subjectId: id });
+    for (const slotId of removedIds) {
+      const old = await db.getFirstAsync<ScheduleRow>(
+        'SELECT * FROM schedule_slots WHERE id=? AND owner_id=? AND subject_id=? AND deleted_at IS NULL', slotId, ownerId, id,
+      );
+      if (old) await removeScheduleSlot(db, ownerId, slotId);
+    }
+    return id;
   });
 }
 

@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { Alert } from 'react-native';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import TasksScreen from '@/app/(tabs)/tasks';
-import { saveTask } from '@/data/repositories';
+import { listTasks, saveTask } from '@/data/repositories';
 import { saveRecurringTask } from '@/data/recurringTasks';
 import type { TaskWithSubject } from '@/types/domain';
 
@@ -27,8 +27,9 @@ jest.mock('@/features/auth/AuthProvider', () => ({
   useAuth: () => ({ ownerId: 'guest', isReady: true, syncStatus: 'idle', syncNow: mockSyncNow }),
 }));
 jest.mock('@/features/useTaskRefresh', () => ({
-  useTaskRefresh: (reload: () => Promise<void>) => {
-    require('react').useEffect(() => { void reload(); }, [reload]);
+  useTaskRefresh: (reload: (isCurrent: () => boolean) => Promise<void>) => {
+    require('react').useEffect(() => { void reload(() => true); }, [reload]);
+    return { loaded: true, error: false, retry: () => reload(() => true).catch(() => undefined), reset: () => undefined };
   },
 }));
 jest.mock('@/data/repositories', () => ({
@@ -74,6 +75,15 @@ it('preserves changed settings when collapsing and saves them together with the 
   await waitFor(() => expect(saveTask).toHaveBeenCalledWith(mockDb, 'guest', expect.objectContaining({
     id: 'task', title: 'Revisão atualizada', dueDate: '2026-12-15',
   })));
+});
+
+it('does not report a saved activity as a failed save when refreshing the list fails', async () => {
+  await openTask();
+  jest.mocked(listTasks).mockRejectedValueOnce(new Error('falha na leitura'));
+  await fireEvent.press(screen.getByRole('button', { name: 'Salvar alterações' }));
+  await waitFor(() => expect(saveTask).toHaveBeenCalled());
+  await waitFor(() => expect(mockSyncNow).toHaveBeenCalled());
+  expect(Alert.alert).not.toHaveBeenCalledWith('Não foi possível salvar', expect.anything());
 });
 
 it('saves a reminder with a date and time', async () => {

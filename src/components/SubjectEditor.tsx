@@ -7,7 +7,7 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { ColorOptions } from './ColorOptions';
 import { FormField } from './FormField';
 import { PrimaryButton } from './PrimaryButton';
-import { deleteScheduleSlot, saveScheduleSlot, saveSubject, setSubjectArchived } from '@/data/repositories';
+import { saveSubjectWithSchedule, setSubjectArchived } from '@/data/repositories';
 import { useAuth } from '@/features/auth/AuthProvider';
 import type { ColorId, SubjectKind, SubjectWithSchedule } from '@/types/domain';
 
@@ -42,20 +42,14 @@ export function SubjectEditor({ subject, onClose, onSaved }: {
 
     setSaving(true);
     try {
-      const subjectId = await saveSubject(db, ownerId, {
-        id: editing?.id, name, teacher, colorId, kind,
-      });
       const keptIds = new Set(slots.flatMap((slot) => slot.id ? [slot.id] : []));
-      for (const slot of kind === 'academic' ? slots : []) {
-        await saveScheduleSlot(db, ownerId, { ...slot, subjectId });
-      }
-      if (editing && kind === 'academic') {
-        for (const old of editing.schedule) {
-          if (!keptIds.has(old.id)) await deleteScheduleSlot(db, ownerId, old.id);
-        }
-      }
+      const removedIds = editing && kind === 'academic' ? editing.schedule.filter((slot) => !keptIds.has(slot.id)).map((slot) => slot.id) : [];
+      await saveSubjectWithSchedule(db, ownerId, {
+        id: editing?.id, name, teacher, colorId, kind,
+      }, kind === 'academic' ? slots : [], removedIds);
       onClose();
-      await onSaved();
+      try { await onSaved(); }
+      catch { Alert.alert('Disciplina salva', 'A disciplina foi salva, mas não foi possível atualizar a lista. Abra a tela novamente para conferir.'); }
       void syncNow();
     } catch (error) {
       Alert.alert('Não foi possível salvar', error instanceof Error ? error.message : 'Tente novamente.');
@@ -74,8 +68,9 @@ export function SubjectEditor({ subject, onClose, onSaved }: {
         setSaving(true);
         void setSubjectArchived(db, ownerId, subject.id, archived).then(async () => {
           onClose();
-          await onSaved();
           void syncNow();
+          try { await onSaved(); }
+          catch { Alert.alert(archived ? 'Disciplina arquivada' : 'Disciplina restaurada', 'A alteração foi salva, mas não foi possível atualizar a tela. Abra-a novamente para conferir.'); }
         }).catch((error) =>
           Alert.alert('Não foi possível atualizar', error instanceof Error ? error.message : 'Tente novamente.'),
         ).finally(() => setSaving(false));

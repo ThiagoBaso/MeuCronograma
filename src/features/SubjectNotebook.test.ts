@@ -7,7 +7,7 @@ import SubjectScreen from '@/app/subjects/[id]';
 import SubjectNoteScreen from '@/app/notes/[id]';
 import NotebooksScreen from '@/app/notebooks';
 import NoteTrashScreen from '@/app/note-trash';
-import { saveSubject } from '@/data/repositories';
+import { saveSubjectWithSchedule } from '@/data/repositories';
 import { listSubjectNoteLabels } from '@/data/noteLabels';
 import { deleteSubjectNote, saveSubjectNote, listNotebookNotes, listTrashedNotes, restoreTrashedNote } from '@/data/subjectNotes';
 import { checkpointSubjectNote, restoreNoteVersion, type NoteVersionDocument } from '@/data/noteVersions';
@@ -75,12 +75,15 @@ jest.mock('@/features/auth/AuthProvider', () => ({
   useAuth: () => ({ ownerId: 'guest', isReady: true, syncStatus: 'idle', syncNow: mockSyncNow }),
 }));
 jest.mock('@/features/useTaskRefresh', () => ({
-  useTaskRefresh: (reload: () => Promise<void>) => require('react').useEffect(() => { void reload(); }, [reload]),
+  useTaskRefresh: (reload: (isCurrent: () => boolean) => Promise<void>) => {
+    require('react').useEffect(() => { void reload(() => true); }, [reload]);
+    return { loaded: true, error: false, retry: () => reload(() => true).catch(() => undefined), reset: () => undefined };
+  },
 }));
 jest.mock('@/data/recurringTasks', () => ({ refreshRecurringTasks: jest.fn(async () => undefined) }));
 jest.mock('@/data/repositories', () => ({
   getSubject: jest.fn(async () => ({ ...mockSubject })), listSubjects: jest.fn(async () => [{ ...mockSubject }]),
-  saveSubject: jest.fn(async () => 'subject'), saveScheduleSlot: jest.fn(), deleteScheduleSlot: jest.fn(), setSubjectArchived: jest.fn(),
+  saveSubjectWithSchedule: jest.fn(async () => 'subject'), saveScheduleSlot: jest.fn(), deleteScheduleSlot: jest.fn(), setSubjectArchived: jest.fn(),
   listTasks: jest.fn(async () => []),
   listDaySchedule: jest.fn(async () => [{ id: 'slot', subjectId: 'subject', subjectName: 'Matemática',
     subjectColorId: 'blue', startTime: '08:00', endTime: '09:00', teacher: 'Ana', room: null }]),
@@ -161,7 +164,7 @@ it('edits discipline settings from the button at the top of its notebook', async
   await fireEvent.press(await screen.findByRole('button', { name: 'Editar disciplina' }));
   await fireEvent.changeText(screen.getByPlaceholderText('Ex.: Engenharia de Software'), 'Cálculo');
   await fireEvent.press(screen.getByRole('button', { name: 'Salvar disciplina' }));
-  await waitFor(() => expect(saveSubject).toHaveBeenCalledWith(mockDb, 'guest', expect.objectContaining({ id: 'subject', name: 'Cálculo' })));
+  await waitFor(() => expect(saveSubjectWithSchedule).toHaveBeenCalledWith(mockDb, 'guest', expect.objectContaining({ id: 'subject', name: 'Cálculo' }), expect.any(Array), expect.any(Array)));
 });
 
 it('searches all notebooks by accentless content and filters favorites before opening the matching note', async () => {

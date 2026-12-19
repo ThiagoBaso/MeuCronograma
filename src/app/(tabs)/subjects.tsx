@@ -3,7 +3,7 @@ import type { Palette } from '@/features/appearance/palette';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import { useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSQLiteContext } from 'expo-sqlite';
 import { EmptyState } from '@/components/EmptyState';
 import { SubjectEditor } from '@/components/SubjectEditor';
@@ -24,20 +24,23 @@ export default function SubjectsScreen() {
   const [showArchived, setShowArchived] = useState(false);
   const [creating, setCreating] = useState(false);
 
-  const reload = useCallback(async () => {
-    if (isReady && ownerId) setSubjects(await listSubjects(db, ownerId, showArchived ? 'archived' : 'active'));
+  const reload = useCallback(async (isCurrent: () => boolean) => {
+    if (isReady && ownerId) {
+      const next = await listSubjects(db, ownerId, showArchived ? 'archived' : 'active');
+      if (isCurrent()) setSubjects(next);
+    }
   }, [db, isReady, ownerId, showArchived, syncStatus]);
-  useTaskRefresh(reload);
+  const refresh = useTaskRefresh(reload, { inline: true, ready: isReady && Boolean(ownerId), scope: `${ownerId}:${showArchived}` });
 
   return (
     <View style={styles.screen}>
       <ScrollView contentContainerStyle={styles.content}>
         <View style={styles.sectionHeader}>
           <Text style={styles.heading}>{showArchived ? 'Disciplinas arquivadas' : 'Minhas disciplinas'}</Text>
-          <Text style={styles.count}>{subjects.length}</Text>
+          {refresh.loaded && <Text style={styles.count}>{subjects.length}</Text>}
         </View>
         <View style={styles.notebookActions}>
-        <Pressable accessibilityRole="button" onPress={() => setShowArchived((value) => !value)} style={styles.archiveFilter}>
+        <Pressable accessibilityRole="button" onPress={() => { refresh.reset(); setShowArchived((value) => !value); }} style={styles.archiveFilter}>
           <Text style={styles.link}>{showArchived ? 'Ver ativas' : 'Ver arquivadas'}</Text>
         </Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel="Buscar todas as anotações" style={styles.notesAction}
@@ -45,7 +48,9 @@ export default function SubjectsScreen() {
           <FontAwesome name="search" size={14} color={palette.secondary} /><Text style={styles.link}>Anotações</Text>
         </Pressable>
         </View>
-        {subjects.length === 0 ? (
+        {refresh.error && <Pressable accessibilityRole="button" onPress={() => void refresh.retry()}><Text style={styles.link}>Não foi possível atualizar. Tentar novamente</Text></Pressable>}
+        {!refresh.loaded && !refresh.error ? <ActivityIndicator accessibilityLabel="Carregando disciplinas" color={palette.accent} /> :
+        !refresh.loaded ? null : subjects.length === 0 ? (
           <EmptyState title={showArchived ? 'Nenhuma disciplina arquivada' : 'Sua rotina começa aqui'}
             description={showArchived ? 'As disciplinas arquivadas ficam disponíveis aqui para consulta e restauração.' : 'Cadastre uma disciplina de matéria ou do cotidiano.'} />
         ) : subjects.map((subject) => {
@@ -73,7 +78,7 @@ export default function SubjectsScreen() {
           <FontAwesome name="plus" size={20} color={palette.onPrimary} />
         </Pressable>}
       </ScrollView>
-      {creating && <SubjectEditor onClose={() => setCreating(false)} onSaved={reload} />}
+      {creating && <SubjectEditor onClose={() => setCreating(false)} onSaved={refresh.retry} />}
     </View>
   );
 }
