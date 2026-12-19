@@ -13,6 +13,10 @@ import { EmptyState } from '@/components/EmptyState';
 import { NoteNavigation } from '@/components/NoteNavigation';
 import { NoteHistoryModal } from '@/components/NoteHistoryModal';
 import { NoteLabels } from '@/components/NoteLabels';
+import { NoteSharePopup } from '@/components/NoteSharePopup';
+import { createNotePackage, exportNotePdf } from '@/features/noteShareService';
+import { shareNoteFile } from '@/features/shareNoteFile';
+import { backupIO } from '@/features/backupFiles';
 import { listLabels, type NoteLabel } from '@/data/noteLabels';
 import { restoreNoteVersion } from '@/data/noteVersions';
 import { getSubject } from '@/data/repositories';
@@ -111,6 +115,10 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
   const [history, setHistory] = useState<{ noteId: string; updatedAt: string } | null>(null);
   const [openingHistory, setOpeningHistory] = useState(false);
   const [headerMenu, setHeaderMenu] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const shareOwner = useRef({ active: true, ownerId });
+  shareOwner.current.ownerId = ownerId;
+  useEffect(() => { shareOwner.current.active = true; return () => { shareOwner.current.active = false; }; }, [ownerId]);
   const [selectedLabels, setSelectedLabels] = useState<NoteLabel[]>([]);
   const { draft, updateDraft, noteId, saving, dirty, saveError, flush, getNoteId, ensureNoteId, acceptSavedDraft } = useSubjectNoteAutosave({
     db, ownerId, subjectId: subject.id, parentNoteId: initialNote ? undefined : parentId, initialNote, initialDocument, syncNow,
@@ -202,6 +210,20 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
     } finally { setOpeningHistory(false); }
   }
 
+  async function shareNote(format: 'pdf' | 'package', includeChildren: boolean) {
+    const isCurrent = () => shareOwner.current.active && shareOwner.current.ownerId === ownerId;
+    const id = await ensureNoteId();
+    if (!id || !await flush()) throw new Error('Não foi possível salvar a anotação. Tente salvar novamente antes de compartilhar.');
+    if (!isCurrent()) throw new Error('A conta mudou durante o compartilhamento.');
+    if (format === 'pdf') return exportNotePdf(db, ownerId, id, includeChildren, backupIO, isCurrent);
+    const archive = await createNotePackage(db, ownerId, id, includeChildren);
+    try {
+      if (!isCurrent()) throw new Error('A conta mudou durante o compartilhamento.');
+      await shareNoteFile(archive.key, archive.name, isCurrent);
+    }
+    finally { await archive.dispose().catch(() => undefined); }
+  }
+
   async function restoreVersion(versionId: string) {
     if (!history) return;
     const restored = await restoreNoteVersion(db, ownerId, history.noteId, versionId, history.updatedAt);
@@ -289,16 +311,19 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
         <Pressable style={styles.menuBackdrop} onPress={() => setHeaderMenu(false)}><View style={styles.menu}>
           {noteId && <Pressable accessibilityRole="button" accessibilityLabel="Abrir histórico de versões"
             disabled={deleting || importing || favoriting || openingHistory || Boolean(history)} onPress={() => { setHeaderMenu(false); void openHistory(); }} style={styles.menuAction}>
-            <Text>Histórico de versões</Text>
+            <Text style={styles.menuText}>Histórico de versões</Text>
           </Pressable>}
+          <Pressable accessibilityRole="button" accessibilityLabel="Compartilhar anotação" disabled={deleting || importing || favoriting || openingHistory || Boolean(history)}
+            onPress={() => { setHeaderMenu(false); setSharing(true); }} style={styles.menuAction}><Text style={styles.menuText}>Compartilhar</Text></Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel={favorite ? 'Remover dos favoritos' : 'Adicionar aos favoritos'}
             accessibilityState={{ selected: favorite }} disabled={deleting || importing || favoriting || openingHistory || Boolean(history)} onPress={() => { setHeaderMenu(false); void toggleFavorite(); }} style={styles.menuAction}>
-            <Text>{favorite ? 'Remover dos favoritos' : 'Adicionar aos favoritos'}</Text>
+            <Text style={styles.menuText}>{favorite ? 'Remover dos favoritos' : 'Adicionar aos favoritos'}</Text>
           </Pressable>
           {noteId && <Pressable accessibilityRole="button" accessibilityLabel="Excluir anotação"
-            disabled={deleting || importing || favoriting || openingHistory || Boolean(history)} onPress={() => { setHeaderMenu(false); remove(); }} style={styles.menuAction}><Text>Excluir anotação</Text></Pressable>}
+            disabled={deleting || importing || favoriting || openingHistory || Boolean(history)} onPress={() => { setHeaderMenu(false); remove(); }} style={styles.menuAction}><Text style={styles.menuText}>Excluir anotação</Text></Pressable>}
         </View></Pressable>
       </Modal>
+      {sharing && <NoteSharePopup onClose={() => setSharing(false)} onShare={shareNote} />}
       {saveError && <View style={styles.saveFeedback}>
         <Text accessibilityRole="alert" style={styles.saveError}>Não foi possível salvar. {saveError} Seu texto continua nesta tela.</Text>
         <Pressable accessibilityRole="button" disabled={saving || deleting} onPress={() => void flush()}>
@@ -349,5 +374,6 @@ const createStyles = (palette: Palette) => StyleSheet.create({
   menuBackdrop: { flex: 1, backgroundColor: '#0004', alignItems: 'flex-end', paddingTop: 52, paddingRight: 12 },
   menu: { backgroundColor: palette.menu, borderRadius: 10, minWidth: 210, padding: 6, elevation: 5 },
   menuAction: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 },
+  menuText: { color: palette.text },
   link: { color: palette.link, fontWeight: '600' },
 });

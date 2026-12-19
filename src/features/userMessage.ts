@@ -59,6 +59,11 @@ const knownMessages = new Set([
   'Operação cancelada.',
   'Informe uma cor hexadecimal no formato #RRGGBB.',
   'Opções de cores avançadas inválidas.',
+  'Não foi possível salvar a anotação. Tente salvar novamente antes de compartilhar.',
+  'As imagens ultrapassam o limite de 50 MB para gerar o PDF.',
+  'O pacote ultrapassa o limite de 512 MB.',
+  'Uma imagem não está disponível neste aparelho.',
+  'Um anexo desta anotação não está disponível neste aparelho.',
 ]);
 
 const contrastMessages = new Set([

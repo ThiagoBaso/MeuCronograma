@@ -1,5 +1,6 @@
 import { userMessage } from '@/features/userMessage';
 import { usePalette, useThemedStyles } from '@/features/appearance/AppearanceProvider';
+import { NoteImportAction } from '@/components/NoteImportAction';
 import type { Palette } from '@/features/appearance/palette';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
@@ -26,7 +27,7 @@ export default function SubjectScreen() {
   const id = typeof params.id === 'string' ? params.id : '';
   const router = useRouter();
   const db = useSQLiteContext();
-  const { ownerId, isReady, syncStatus } = useAuth();
+  const { ownerId, isReady, syncStatus, syncNow } = useAuth();
   const [subject, setSubject] = useState<SubjectWithSchedule | null>(null);
   const [notes, setNotes] = useState<SubjectNote[]>([]);
   const [loading, setLoading] = useState(true);
@@ -91,6 +92,10 @@ export default function SubjectScreen() {
           </View>
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>Anotações</Text>
+            <NoteImportAction db={db} ownerId={ownerId} subjectId={subject.id} disabled={Boolean(subject.archivedAt)} onImported={(id) => {
+              void syncNow();
+              router.push({ pathname: '/notes/[id]', params: { id } });
+            }} />
             <Pressable accessibilityRole="button" accessibilityLabel="Nova anotação da disciplina" style={styles.action}
               onPress={() => router.push({ pathname: '/notes/[id]', params: { id: 'new', subjectId: subject.id } })}>
               <FontAwesome name="plus" size={12} color={palette.secondary} /><Text style={styles.link}>Nova anotação</Text>
@@ -147,7 +152,7 @@ const createStyles = (palette: Palette) => StyleSheet.create({
   editAction: { flexDirection: 'row', gap: 6, alignItems: 'center', minHeight: 44, paddingHorizontal: 4 },
   action: { flexDirection: 'row', gap: 7, alignItems: 'center', minHeight: 44, alignSelf: 'flex-start' },
   link: { color: palette.link, fontSize: 13, fontWeight: '600' },
-  sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginTop: 28, marginBottom: 10 },
+  sectionHeader: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 28, marginBottom: 10 },
   sectionTitle: { color: palette.text, fontSize: 18, fontWeight: '600', flexShrink: 1 },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   search: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: palette.raised, borderRadius: 10, paddingHorizontal: 12 },

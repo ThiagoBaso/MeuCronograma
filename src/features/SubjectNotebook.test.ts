@@ -11,6 +11,7 @@ import { saveSubjectWithSchedule } from '@/data/repositories';
 import { listSubjectNoteLabels } from '@/data/noteLabels';
 import { deleteSubjectNote, saveSubjectNote, listNotebookNotes, listTrashedNotes, restoreTrashedNote } from '@/data/subjectNotes';
 import { checkpointSubjectNote, restoreNoteVersion, type NoteVersionDocument } from '@/data/noteVersions';
+import { exportNotePdf, importNotePackage, inspectNotePackage } from '@/features/noteShareService';
 import type { SubjectNote, SubjectWithSchedule } from '@/types/domain';
 import { noteDocumentText, textNoteDocument } from '@/types/noteDocument';
 import type { NoteBodyEditorProps } from '@/components/blocks/NoteBodyEditor';
@@ -74,6 +75,7 @@ jest.mock('expo-router', () => ({
 jest.mock('@/features/auth/AuthProvider', () => ({
   useAuth: () => ({ ownerId: 'guest', isReady: true, syncStatus: 'idle', syncNow: mockSyncNow }),
 }));
+jest.mock('@/features/noteShareService', () => ({ createNotePackage: jest.fn(), exportNotePdf: jest.fn(), inspectNotePackage: jest.fn(), importNotePackage: jest.fn() }));
 jest.mock('@/features/useTaskRefresh', () => ({
   useTaskRefresh: (reload: (isCurrent: () => boolean) => Promise<void>) => {
     require('react').useEffect(() => { void reload(() => true); }, [reload]);
@@ -302,6 +304,32 @@ it('flushes text when the app goes to the background', async () => {
     id: 'note-1', subjectId: 'subject', title: 'Funções', document: expect.any(Object),
   });
   expect(noteDocumentText(jest.mocked(saveSubjectNote).mock.calls.at(-1)![2].document!)).toBe('Antes de sair do app');
+});
+
+it('offers sharing from the note menu and saves changes before exporting a PDF with subpages', async () => {
+  mockParams = { id: 'note-1' };
+  await render(createElement(SubjectNoteScreen));
+  await fireEvent.changeText(await screen.findByLabelText('Conteúdo da anotação'), 'Última edição');
+  await fireEvent.press(screen.getByRole('button', { name: 'Mais opções da anotação' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Compartilhar anotação' }));
+  await fireEvent.press(screen.getByRole('checkbox', { name: '☐  Incluir subpáginas' }));
+  await fireEvent.press(screen.getByRole('button', { name: /Enviar como PDF/ }));
+  await waitFor(() => expect(exportNotePdf).toHaveBeenCalledWith(mockDb, 'guest', 'note-1', true, expect.anything(), expect.any(Function)));
+  expect(saveSubjectNote).toHaveBeenCalled();
+});
+
+it('lets the recipient inspect a shared file and import it into the open discipline', async () => {
+  const archive = { data: { tables: { subject_notes: [{ id: 'old', title: 'Recebida', parent_note_id: null }] }, attachments: [] }, dispose: jest.fn(async () => undefined) };
+  jest.mocked(inspectNotePackage).mockResolvedValueOnce(archive as never);
+  jest.mocked(importNotePackage).mockResolvedValueOnce('nova-nota');
+  mockParams = { id: 'subject' };
+  await render(createElement(SubjectScreen));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Importar anotação' }));
+  expect(await screen.findByText('Recebida')).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Importar cópia' }));
+  await waitFor(() => expect(importNotePackage).toHaveBeenCalledWith(mockDb, 'guest', 'subject', archive, expect.any(Function)));
+  expect(mockPush).toHaveBeenCalledWith({ pathname: '/notes/[id]', params: { id: 'nova-nota' } });
+  expect(archive.dispose).toHaveBeenCalled();
 });
 
 it('waits for the current save before deleting a note', async () => {

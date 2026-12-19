@@ -21,6 +21,9 @@ import { captureBackup, backupAlreadyImported, confirmBackupSaved } from './back
 import { saveLabel, deleteLabel, setNoteLabel, listLabels, noteIdsForLabel, listSubjectNoteLabels } from './noteLabels';
 import { createLocalBackup, inspectLocalBackup, restoreLocalBackup, saveLocalBackup } from '@/features/backupService';
 import { memoryBackupIO } from '@/features/testing/memoryBackupIO';
+import { createNotePackage, importNotePackage, inspectNotePackage } from '@/features/noteShareService';
+import { readBackupArchive } from '@/features/backupArchive';
+import { renderNotePdfHtml } from '@/features/notePdf';
 import { unzipSync } from 'fflate';
 import {
   clearOwnerData, getSubject, listDaySchedule, listSubjects, listTasks, saveScheduleSlot, saveSubject, saveSubjectWithSchedule, saveTask,
@@ -34,6 +37,7 @@ jest.mock('expo-crypto', () => ({
 }));
 jest.mock('./supabase', () => ({ supabase: null }));
 jest.mock('@/features/backupFiles', () => ({ backupIO: {} }));
+jest.mock('@/features/sharePdf', () => ({ sharePdf: jest.fn() }));
 
 // Execute the application's SQL against real SQLite. Only the Expo native bridge is replaced.
 let sqlite: DatabaseSync;
@@ -107,6 +111,110 @@ it('rejects schedule IDs belonging to another subject or owner without changing 
 });
 
 afterEach(() => { sqlite.close(); jest.useRealTimers(); });
+
+it('exports selected pages and attachments, then imports an independent copy into the chosen discipline', async () => {
+  await migrateDatabase(db);
+  const subjectId = await saveSubject(db, ownerId, { name: 'Privada', colorId: 'blue' });
+  const destId = await saveSubject(db, 'friend', { name: 'Destino', colorId: 'red' });
+  const root = await saveSubjectNote(db, ownerId, { subjectId, title: 'Aula', content: '' });
+  const child = await saveSubjectNote(db, ownerId, { subjectId, title: 'Filha', parentNoteId: root, content: 'Conteúdo filho' });
+  const outside = await saveSubjectNote(db, ownerId, { subjectId, title: 'Não compartilhar', content: 'Segredo' });
+  const file = { id: 'shared-image', noteId: root, storageKey: 'shared-image.png', name: 'foto.png', mimeType: 'image/png', size: 3 };
+  await registerNoteAttachment(db, ownerId, file);
+  const doc = textNoteDocument('', () => 'text');
+  doc.blocks[0].content = [{ type: 'link', href: noteLink(outside), content: [{ type: 'text', text: 'Outra página', styles: {} }] }];
+  doc.blocks.push({ id: 'image', type: 'imageAttachment', props: { attachmentId: file.id, name: file.name, mimeType: file.mimeType, size: file.size }, content: undefined, children: [] });
+  await saveSubjectNote(db, ownerId, { id: root, subjectId, title: 'Aula', document: doc });
+  const store = memoryBackupIO(); store.asset(file.storageKey, Uint8Array.from([1, 2, 3]));
+  const one = await createNotePackage(db, ownerId, root, false, store.io);
+  expect(one.data.tables.subject_notes).toHaveLength(1);
+  expect(JSON.stringify(one.data)).not.toContain('Segredo');
+  expect(JSON.stringify(one.data)).not.toContain('Privada');
+  expect(linkedNoteIds(readNoteDocument(String(one.data.tables.subject_notes[0].document_json))).size).toBe(0);
+  await expect(readBackupArchive(store.io, one.key)).rejects.toThrow();
+  const full = await createNotePackage(db, ownerId, root, true, store.io);
+  expect(full.data.tables.subject_notes.map((row) => row.id)).toEqual([root, child]);
+  store.select(full.key);
+  const inspected = (await inspectNotePackage(store.io))!;
+  const pdf = await renderNotePdfHtml(full.data, new Map([[file.id, store.io.attachmentKey(file.storageKey)]]), store.io);
+  expect(pdf).toContain('data:image/png;base64,AQID');
+  const copiedRoot = await importNotePackage(db, 'friend', destId, inspected);
+  const copiedNotes = await listSubjectNotes(db, 'friend', destId);
+  expect(copiedNotes).toHaveLength(2);
+  expect(copiedRoot).not.toBe(root);
+  expect(copiedNotes.find((note) => note.title === 'Filha')?.parentNoteId).toBe(copiedRoot);
+  const copied = (await getSubjectNote(db, 'friend', copiedRoot))!;
+  const [newFileId] = [...noteAttachmentIds(copied.document!)];
+  expect(newFileId).not.toBe(file.id);
+  const copiedFile = await getNoteAttachment(db, 'friend', newFileId);
+  expect(store.files.get(store.io.attachmentKey(copiedFile.storageKey))).toEqual(Uint8Array.from([1, 2, 3]));
+  expect(await getSubjectNote(db, ownerId, root)).not.toBeNull();
+  expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+  await inspected.dispose(); await full.dispose(); await one.dispose();
+});
+
+it('preserves existing data and removes copied files if importing a note fails', async () => {
+  await migrateDatabase(db);
+  const subjectId = await saveSubject(db, ownerId, { name: 'Origem', colorId: 'blue' });
+  const root = await saveSubjectNote(db, ownerId, { subjectId, title: 'Aula', content: '' });
+  const file = { id: 'asset-pdf', noteId: root, storageKey: 'asset-pdf.pdf', name: 'a.pdf', mimeType: 'application/pdf', size: 3 };
+  await registerNoteAttachment(db, ownerId, file);
+  const document: NoteDocument = { version: 1, blocks: [{ id: 'file', type: 'fileAttachment', props: { attachmentId: file.id, name: file.name, mimeType: file.mimeType, size: file.size }, children: [], content: undefined }] };
+  await saveSubjectNote(db, ownerId, { id: root, subjectId, title: 'Aula', document });
+  const store = memoryBackupIO(); store.asset(file.storageKey, Uint8Array.from([1,2,3]));
+  const full = await createNotePackage(db, ownerId, root, true, store.io);
+  store.select(full.key); const inspected = (await inspectNotePackage(store.io))!;
+  const before = sqlite.prepare('SELECT * FROM subject_notes').all();
+  await expect(importNotePackage(db, 'friend', 'missing-subject', inspected)).rejects.toThrow();
+  expect(sqlite.prepare('SELECT * FROM subject_notes').all()).toEqual(before);
+  expect([...store.files.keys()].filter((key) => key.startsWith('attachment:'))).toEqual([store.io.attachmentKey(file.storageKey)]);
+  await inspected.dispose(); await full.dispose();
+});
+
+it('rejects a corrupted note package before importing anything', async () => {
+  await migrateDatabase(db);
+  const subjectId = await saveSubject(db, ownerId, { name: 'Origem', colorId: 'blue' });
+  const root = await saveSubjectNote(db, ownerId, { subjectId, title: 'Aula', content: 'texto exclusivo' });
+  const store = memoryBackupIO(); const archive = await createNotePackage(db, ownerId, root, false, store.io);
+  const corrupted = new Uint8Array(store.files.get(archive.key)!);
+  const needle = new TextEncoder().encode('texto exclusivo');
+  const offset = corrupted.findIndex((_, i) => needle.every((byte, j) => corrupted[i + j] === byte));
+  expect(offset).toBeGreaterThan(0); corrupted[offset] ^= 1;
+  store.files.set(archive.key, corrupted); store.select(archive.key);
+  const before = sqlite.prepare('SELECT * FROM subject_notes').all();
+  await expect(inspectNotePackage(store.io)).rejects.toThrow();
+  expect(sqlite.prepare('SELECT * FROM subject_notes').all()).toEqual(before);
+  await archive.dispose();
+});
+
+it('does not create a partial package when a referenced local attachment is missing', async () => {
+  await migrateDatabase(db);
+  const subjectId = await saveSubject(db, ownerId, { name: 'Origem', colorId: 'blue' });
+  const id = await saveSubjectNote(db, ownerId, { subjectId, title: 'Aula', content: '' });
+  const file = { id: 'missing-file', noteId: id, storageKey: 'missing-file.pdf', name: 'a.pdf', mimeType: 'application/pdf', size: 3 };
+  await registerNoteAttachment(db, ownerId, file);
+  const doc: NoteDocument = { version: 1, blocks: [{ id: 'file', type: 'fileAttachment', props: { attachmentId: file.id, name: file.name, mimeType: file.mimeType, size: file.size }, content: undefined, children: [] }] };
+  await saveSubjectNote(db, ownerId, { id, subjectId, title: 'Aula', document: doc });
+  const store = memoryBackupIO();
+  await expect(createNotePackage(db, ownerId, id, false, store.io)).rejects.toThrow();
+  expect(store.temporary.size).toBe(0);
+  expect(await getSubjectNote(db, ownerId, id)).not.toBeNull();
+});
+
+it('renders PDF text safely with checked lists and does not execute note HTML', async () => {
+  await migrateDatabase(db);
+  const subjectId = await saveSubject(db, ownerId, { name: 'Origem', colorId: 'blue' });
+  const doc = textNoteDocument('<script>alert(1)</script>', () => 'text');
+  doc.blocks.push({ id: 'check', type: 'checkListItem', props: { checked: true, backgroundColor: 'default', textColor: 'default', textAlignment: 'left' }, content: [{ type: 'text', text: 'Feito', styles: {} }], children: [] });
+  const noteId = await saveSubjectNote(db, ownerId, { subjectId, title: '<Título>', document: doc });
+  const store = memoryBackupIO(); const archive = await createNotePackage(db, ownerId, noteId, false, store.io);
+  const html = await renderNotePdfHtml(archive.data, new Map(), store.io);
+  expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+  expect(html).toContain('&lt;Título&gt;');
+  expect(html).toContain('☑ Feito');
+  expect(html).not.toContain('<script>');
+  await archive.dispose();
+});
 
 it('syncs offline themes from a visitor and keeps each device selection independent', async () => {
   await migrateDatabase(db);
