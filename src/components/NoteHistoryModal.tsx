@@ -1,3 +1,4 @@
+import { userMessage } from '@/features/userMessage';
 import { usePalette, useThemedStyles } from '@/features/appearance/AppearanceProvider';
 import type { Palette } from '@/features/appearance/palette';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
@@ -48,7 +49,7 @@ export function NoteHistoryModal({ ownerId, noteId, onClose, onRestore }: {
     let active = true;
     void getNoteVersion(db, ownerId, noteId, selected).then((version) => {
       if (active) { setPreview(version); setError(null); }
-    }).catch((failure) => { if (active) setError(failure instanceof Error ? failure.message : 'Não foi possível abrir esta versão.'); });
+    }).catch((failure) => { if (active) setError(userMessage(failure, 'Não foi possível abrir esta versão.')); });
     return () => { active = false; };
   }, [db, ownerId, noteId, selected]);
 
@@ -67,7 +68,7 @@ export function NoteHistoryModal({ ownerId, noteId, onClose, onRestore }: {
     if (!preview || busy) return;
     setBusy(true);
     try { await onRestore(preview.id); }
-    catch (failure) { setError(failure instanceof Error ? failure.message : 'Não foi possível restaurar esta versão.'); }
+    catch (failure) { setError(userMessage(failure, 'Não foi possível restaurar esta versão.')); }
     finally { setBusy(false); }
   }
 

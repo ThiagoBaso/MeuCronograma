@@ -1,9 +1,11 @@
+import { userMessage } from '@/features/userMessage';
+import { appAlert as Alert } from '@/features/alert';
 import { useAppearance, useThemedStyles } from '@/features/appearance/AppearanceProvider';
 import type { Palette } from '@/features/appearance/palette';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSQLiteContext } from 'expo-sqlite';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { loadDemoData } from '@/data/demoData';
@@ -33,7 +35,7 @@ export default function ConfigScreen() {
       setDemoLoaded(true);
       Alert.alert('Exemplos carregados', 'Abra Início, Atividades ou Matérias para ver os dados.');
     } catch (error) {
-      Alert.alert('Não foi possível carregar', error instanceof Error ? error.message : 'Tente novamente.');
+      Alert.alert('Não foi possível carregar', userMessage(error, 'Tente novamente.'));
     } finally {
       setBusy(false);
     }
@@ -42,10 +44,11 @@ export default function ConfigScreen() {
   async function exitAccount() {
     setBusy(true);
     try {
-      await signOut();
-      Alert.alert('Você saiu da conta', 'Seus dados sincronizados foram removidos deste aparelho.');
+      const result = await signOut();
+      if (result.cleanupComplete) Alert.alert('Você saiu da conta', 'Seus dados sincronizados foram removidos deste aparelho.');
+      else Alert.alert('Você saiu da conta', 'Alguns dados locais não puderam ser removidos deste aparelho. Proteja o acesso ao aparelho.');
     } catch (error) {
-      Alert.alert('Não foi possível sair', error instanceof Error ? error.message : 'Tente novamente.');
+      Alert.alert('Não foi possível sair', userMessage(error, 'Tente novamente.'));
     } finally {
       setBusy(false);
     }

@@ -1,3 +1,4 @@
+import { userMessage } from '@/features/userMessage';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 import type { SQLiteDatabase } from 'expo-sqlite';
@@ -65,7 +66,7 @@ export function useSubjectNoteAutosave({ db, ownerId, subjectId, parentNoteId, i
         }
         return true;
       } catch (failure) {
-        if (mounted.current) setSaveError(failure instanceof Error ? failure.message : 'Tente novamente.');
+        if (mounted.current) setSaveError(userMessage(failure, 'Tente novamente.'));
         return false;
       } finally {
         inFlight.current = null;

@@ -1,3 +1,4 @@
+import { userMessage } from '@/features/userMessage';
 import { AppState } from 'react-native';
 import * as Network from 'expo-network';
 import type { Session } from '@supabase/supabase-js';
@@ -28,7 +29,7 @@ interface AuthContextValue {
   signIn: (email: string, password: string) => Promise<void>;
   requestPasswordReset: (email: string) => Promise<void>;
   finishPasswordReset: (password: string) => Promise<void>;
-  signOut: () => Promise<void>;
+  signOut: () => Promise<{ cleanupComplete: boolean }>;
   syncNow: () => Promise<void>;
 }
 
@@ -41,8 +42,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isReady, setIsReady] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
-  const syncInProgress = useRef(false);
+  const syncInProgress = useRef<Promise<void> | null>(null);
+  const syncOwner = useRef<string | null>(null);
+  const syncRequested = useRef(false);
+  const exiting = useRef(false);
   const accountRef = useRef<string | null>(null);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -73,69 +78,72 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     return () => {
       active = false;
+      accountRef.current = null;
+      if (retryTimer.current) clearTimeout(retryTimer.current);
       authSubscription?.unsubscribe();
     };
   }, [db]);
 
   const userId = session?.user.id ?? null;
 
-  const syncNow = useCallback(async () => {
-    if (!userId || !guestOwnerId || !supabase) return;
-    if (syncInProgress.current) return;
-    syncInProgress.current = true;
-    let finishedWithoutError = false;
-    try {
-      const network = await Network.getNetworkStateAsync();
-      if (network.isConnected === false || network.isInternetReachable === false) {
-        setSyncStatus('offline');
-        setSyncMessage('Sem conexão. As alterações continuam salvas neste aparelho.');
-        return;
+  const syncNow = useCallback((): Promise<void> => {
+    if (syncInProgress.current) {
+      if (syncOwner.current === userId || !userId || exiting.current) {
+        if (syncOwner.current === userId && !exiting.current) syncRequested.current = true;
+        return syncInProgress.current;
       }
-      setSyncStatus('syncing');
-      setSyncMessage(null);
-      for (let pass = 0; pass < 3; pass += 1) {
-        await synchronizeAccount(db, userId, guestOwnerId);
-        await synchronizeAttachmentFiles(db, userId, supabase, undefined, () => {
-          if (accountRef.current !== userId) throw new Error('A conta mudou durante a sincronização.');
-        });
-        if (await getPendingCount(db, userId) === 0) break;
-      }
-      const files = await attachmentTransferStatus(db, userId);
-      if (files.pending > 0) throw new Error('Há anexos aguardando transferência. Tente sincronizar novamente.');
-      const pending = await getPendingCount(db, userId);
-      if (pending > 0) {
+      return syncInProgress.current.then(() => syncNow());
+    }
+    if (!userId || accountRef.current !== userId || !guestOwnerId || !supabase || exiting.current) return Promise.resolve();
+    const client = supabase;
+    syncRequested.current = false;
+    const sync = async () => {
+      let repeat = false;
+      try {
+        const network = await Network.getNetworkStateAsync();
+        if (network.isConnected === false || network.isInternetReachable === false) {
+          setSyncStatus('offline');
+          setSyncMessage('Sem conexão. As alterações continuam salvas neste aparelho.');
+          return;
+        }
         setSyncStatus('syncing');
-        setSyncMessage('Enviando alterações recentes…');
-      } else {
-        setSyncStatus('synced');
-        setSyncMessage(files.total > 0 ? 'Anotações e anexos sincronizados. Cópias disponíveis neste aparelho.' : 'Tudo sincronizado.');
-      }
-      finishedWithoutError = true;
-    } catch (error) {
-      setSyncStatus('error');
-      setSyncMessage(toMessage(error));
-    } finally {
-      syncInProgress.current = false;
-      if (finishedWithoutError) {
-        try {
-          const remaining = await getPendingCount(db, userId);
-          if (accountRef.current !== userId) return;
-          if (remaining > 0) {
-            setSyncStatus('syncing');
-            setSyncMessage('Enviando alterações recentes…');
-            setTimeout(() => void syncNow(), 250);
-          } else {
-            setSyncStatus('synced');
-            setSyncMessage('Tudo sincronizado.');
-          }
-        } catch {
-          if (accountRef.current === userId) {
-            setSyncStatus('error');
-            setSyncMessage('Não foi possível verificar as alterações pendentes. Tente sincronizar novamente.');
-          }
+        setSyncMessage(null);
+        for (let pass = 0; pass < 3; pass += 1) {
+          await synchronizeAccount(db, userId, guestOwnerId);
+          await synchronizeAttachmentFiles(db, userId, client, undefined, () => {
+            if (accountRef.current !== userId) throw new Error('A conta mudou durante a sincronização.');
+          });
+          if (await getPendingCount(db, userId) === 0) break;
+        }
+        const files = await attachmentTransferStatus(db, userId);
+        if (files.pending > 0) throw new Error('Há anexos aguardando transferência. Tente sincronizar novamente.');
+        const remaining = await getPendingCount(db, userId);
+        if (accountRef.current !== userId) return;
+        if (remaining > 0 || syncRequested.current) {
+          setSyncStatus('syncing');
+          setSyncMessage('Enviando alterações recentes…');
+          repeat = true;
+        } else {
+          setSyncStatus('synced');
+          setSyncMessage(files.total > 0 ? 'Anotações e anexos sincronizados. Cópias disponíveis neste aparelho.' : 'Tudo sincronizado.');
+        }
+      } catch (error) {
+        if (accountRef.current === userId) {
+          setSyncStatus('error');
+          setSyncMessage(toMessage(error));
+        }
+      } finally {
+        syncInProgress.current = null;
+        syncOwner.current = null;
+        if ((repeat || syncRequested.current) && !exiting.current && accountRef.current === userId) {
+          retryTimer.current = setTimeout(() => { retryTimer.current = null; void syncNow(); }, 250);
         }
       }
-    }
+    };
+    const operation = sync();
+    syncOwner.current = userId;
+    syncInProgress.current = operation;
+    return operation;
   }, [db, guestOwnerId, userId]);
 
   useEffect(() => {
@@ -190,20 +198,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
-    if (!userId || !supabase) return;
-    await syncNow();
-    await assertNoUnsyncedAttachments(db, userId);
-    const pending = await getPendingCount(db, userId);
-    if (pending > 0) throw new Error('Conecte-se e sincronize as alterações antes de sair da conta.');
-    const fileKeys = await ownerAttachmentKeys(db, userId);
-    const { error } = await supabase.auth.signOut({ scope: 'local' });
-    if (error) throw error;
-    await clearOwnerData(db, userId);
-    const cleanup = await Promise.allSettled(fileKeys.map((key) => removeImportedAttachment(key)));
-    const failedCleanup = cleanup.some((result) => result.status === 'rejected');
-    setSession(null);
-    setSyncStatus(failedCleanup ? 'error' : 'idle');
-    setSyncMessage(failedCleanup ? 'Você saiu da conta, mas algumas cópias de arquivos não puderam ser removidas deste aparelho.' : null);
+    if (!userId || !supabase) return { cleanupComplete: true };
+    if (exiting.current) throw new Error('A saída da conta já está em andamento.');
+    exiting.current = true;
+    try {
+      // Join any ongoing synchronization. Temporarily permit starting one if idle.
+      exiting.current = false;
+      const pendingSync = syncNow();
+      exiting.current = true;
+      await pendingSync;
+      await assertNoUnsyncedAttachments(db, userId);
+      const pending = await getPendingCount(db, userId);
+      if (pending > 0) throw new Error('Conecte-se e sincronize as alterações antes de sair da conta.');
+      const fileKeys = await ownerAttachmentKeys(db, userId);
+      const { error } = await supabase.auth.signOut({ scope: 'local' });
+      if (error) throw error;
+      let failedCleanup = false;
+      try {
+        await clearOwnerData(db, userId);
+        const cleanup = await Promise.allSettled(fileKeys.map((key) => removeImportedAttachment(key)));
+        failedCleanup = cleanup.some((result) => result.status === 'rejected');
+      } catch { failedCleanup = true; }
+      setSession(null);
+      setSyncStatus(failedCleanup ? 'error' : 'idle');
+      setSyncMessage(failedCleanup ? 'Você saiu da conta, mas alguns dados locais não puderam ser removidos deste aparelho.' : null);
+      return { cleanupComplete: !failedCleanup };
+    } finally { exiting.current = false; }
   }, [db, syncNow, userId]);
 
   const value = useMemo<AuthContextValue>(() => ({
@@ -235,5 +255,5 @@ export function useAuth(): AuthContextValue {
 }
 
 function toMessage(error: unknown): string {
-  return error instanceof Error ? error.message : 'Não foi possível sincronizar agora.';
+  return userMessage(error, 'Não foi possível sincronizar agora.');
 }

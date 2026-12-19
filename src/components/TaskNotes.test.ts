@@ -36,7 +36,7 @@ it('keeps an unsaved draft and reports the failure when a local save fails', asy
   await fireEvent.press(screen.getByRole('button', { name: 'Nova anotação' }));
   await fireEvent.changeText(screen.getByLabelText('Nova anotação de andamento'), 'Texto que não pode sumir.');
   await fireEvent.press(screen.getByRole('button', { name: 'Adicionar anotação' }));
-  await waitFor(() => expect(screen.getByText('Falha ao salvar neste aparelho.')).toBeTruthy());
+  await waitFor(() => expect(screen.getByText('Não foi possível atualizar as anotações. Tente novamente.')).toBeTruthy());
   expect(screen.getByLabelText('Nova anotação de andamento').props.value).toBe('Texto que não pode sumir.');
   expect(onDraftChange).toHaveBeenLastCalledWith(true);
   expect(onBusyChange).toHaveBeenCalledWith(true);

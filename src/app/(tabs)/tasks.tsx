@@ -1,3 +1,5 @@
+import { userMessage } from '@/features/userMessage';
+import { appAlert as Alert } from '@/features/alert';
 import { usePalette, useThemedStyles } from '@/features/appearance/AppearanceProvider';
 import { mixColor, readableColor } from '@/data/themeContrast';
 import type { Palette } from '@/features/appearance/palette';
@@ -5,7 +7,7 @@ import Checkbox from 'expo-checkbox';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import { useCallback, useState } from 'react';
 import {
-  ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View,
+  ActivityIndicator, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ColorOptions } from '@/components/ColorOptions';
@@ -114,7 +116,7 @@ export default function TasksScreen() {
       setSettingsExpanded(true); Alert.alert('Falta data ou horário', 'Informe a data e o horário para ativar o lembrete.'); return;
     }
     try { reminderDate(dueDate, dueTime, reminderMinutes); }
-    catch (error) { setSettingsExpanded(true); Alert.alert('Horário inválido', error instanceof Error ? error.message : 'Confira o horário.'); return; }
+    catch (error) { setSettingsExpanded(true); Alert.alert('Horário inválido', userMessage(error, 'Confira o horário.')); return; }
 
     setSaving(true);
     try {
@@ -151,7 +153,7 @@ export default function TasksScreen() {
       void syncNow();
     } catch (error) {
       setSettingsExpanded(true);
-      Alert.alert('Não foi possível salvar', error instanceof Error ? error.message : 'Tente novamente.');
+      Alert.alert('Não foi possível salvar', userMessage(error, 'Tente novamente.'));
     } finally {
       setSaving(false);
     }
@@ -180,7 +182,7 @@ export default function TasksScreen() {
           void syncNow();
           return refresh.retry();
         }).catch((error) =>
-          Alert.alert('Não foi possível excluir', error instanceof Error ? error.message : 'Tente novamente.'),
+          Alert.alert('Não foi possível excluir', userMessage(error, 'Tente novamente.')),
         ).finally(() => setSaving(false));
       } },
     ]);
@@ -195,7 +197,7 @@ export default function TasksScreen() {
   }
 
   function showError(error: unknown) {
-    Alert.alert('Não foi possível atualizar', error instanceof Error ? error.message : 'Tente novamente.');
+    Alert.alert('Não foi possível atualizar', userMessage(error, 'Tente novamente.'));
   }
 
   function stopFollowing(task: TaskWithSubject) {

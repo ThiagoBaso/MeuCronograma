@@ -18,7 +18,7 @@ export default function AuthCallbackScreen() {
     let active = true;
     async function finish() {
       if (error_description) {
-        setMessage(error_description);
+        setMessage('Não foi possível validar este link. Solicite outro e abra o mais recente neste aparelho.');
         return;
       }
       if (typeof code !== 'string' || !code || !supabase) {

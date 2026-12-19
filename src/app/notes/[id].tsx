@@ -1,3 +1,4 @@
+import { userMessage } from '@/features/userMessage';
 import { usePalette, useThemedStyles } from '@/features/appearance/AppearanceProvider';
 import type { Palette } from '@/features/appearance/palette';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
@@ -64,7 +65,7 @@ export default function SubjectNoteScreen() {
       if (active) {
         loadedRef.current = null;
         setLoaded(null);
-        setError(failure instanceof Error ? failure.message : 'Não foi possível carregar a anotação.');
+        setError(userMessage(failure, 'Não foi possível carregar a anotação.'));
       }
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
@@ -197,7 +198,7 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
       if (!current) throw new Error('Esta anotação não está mais disponível.');
       setHistory({ noteId: savedId, updatedAt: current.updatedAt });
     } catch (failure) {
-      setNavigationError(failure instanceof Error ? failure.message : 'Não foi possível abrir o histórico.');
+      setNavigationError(userMessage(failure, 'Não foi possível abrir o histórico.'));
     } finally { setOpeningHistory(false); }
   }
 
@@ -226,7 +227,7 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
       await appendIncomingNoteReference(db, ownerId, id, targetId);
       await reloadNavigation();
       void syncNow();
-    } catch (failure) { setNavigationError(failure instanceof Error ? failure.message : 'Não foi possível criar a referência.'); }
+    } catch (failure) { setNavigationError(userMessage(failure, 'Não foi possível criar a referência.')); }
   }, [db, ownerId, ensureNoteId, flush, reloadNavigation, syncNow]);
   const [allowLeave, setAllowLeave] = useState(false);
   const leaving = useRef(false);
@@ -263,7 +264,7 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
           void syncNow();
           finish();
         })()
-          .catch((failure) => setNavigationError(failure instanceof Error ? failure.message : 'Não foi possível mover para a lixeira. Tente novamente.'))
+          .catch((failure) => setNavigationError(userMessage(failure, 'Não foi possível mover para a lixeira. Tente novamente.')))
           .finally(() => setDeleting(false));
       } },
     ];

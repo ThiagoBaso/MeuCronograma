@@ -1,3 +1,4 @@
+import { userMessage } from '@/features/userMessage';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import { useEffect, useState } from 'react';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -71,7 +72,7 @@ function AppearanceSettings() {
     setBusy(true);
     setError('');
     try { await action(); }
-    catch (problem) { setError(problem instanceof Error ? problem.message : 'Não foi possível atualizar a aparência.'); }
+    catch (problem) { setError(userMessage(problem, 'Não foi possível atualizar a aparência.')); }
     finally { setBusy(false); }
   }
 

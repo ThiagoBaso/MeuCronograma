@@ -1,5 +1,7 @@
+import { userMessage } from '@/features/userMessage';
+import { appAlert as Alert } from '@/features/alert';
 import { useCallback, useRef, useState } from 'react';
-import { Alert, AppState } from 'react-native';
+import { AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 
 // Refresh at focus/resume and at local midnight. No background execution or
@@ -28,7 +30,7 @@ export function useTaskRefresh(reload: (isCurrent: () => boolean) => Promise<voi
       if (!active || !ready) return;
       if (inline) void retry();
       else void reload(() => active).catch((error) => {
-        if (active) Alert.alert('Não foi possível atualizar', error instanceof Error ? error.message : 'Tente novamente.');
+        if (active) Alert.alert('Não foi possível atualizar', userMessage(error, 'Tente novamente.'));
       });
     };
     const schedule = () => {

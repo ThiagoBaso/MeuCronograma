@@ -1,5 +1,6 @@
 'use dom';
 
+import { userMessage } from '@/features/userMessage';
 import '@blocknote/mantine/style.css';
 // Metro's development loader does not always inject nested CSS imports.
 import '@blocknote/core/style.css';
@@ -288,7 +289,7 @@ function MountedNoteBodyEditor({ palette = DEFAULT_PALETTE, initialDocument, edi
       }
       editor.focus();
     } catch (failure) {
-      setAttachmentError(failure instanceof Error ? failure.message : 'Não foi possível adicionar o arquivo. Tente novamente.');
+      setAttachmentError(userMessage(failure, 'Não foi possível adicionar o arquivo. Tente novamente.'));
     } finally { setAttaching(false); }
   }
 

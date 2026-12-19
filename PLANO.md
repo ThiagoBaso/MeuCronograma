@@ -2,6 +2,8 @@
 
 **Correções iniciais da revisão:** Home, atividades e disciplinas distinguem primeira carga, erro com nova tentativa e atualização com dados anteriores; respostas antigas não substituem a seleção atual. Atividades e disciplinas distinguem o resultado da gravação de falha posterior de leitura. Disciplina, horários e fila local são gravados em uma transação, com rollback em falhas e validação de pertencimento. Os demais pontos da revisão continuam pendentes.
 
+**Revisão de sincronização e mensagens:** chamadas simultâneas aguardam a sincronização em andamento; a saída protege pendências e informa limpeza local incompleta. Erros conhecidos recebem orientação em português e detalhes internos inesperados são ocultados. Alertas e confirmações de atividades, disciplinas e autenticação usam suporte ao navegador. A autenticação na web ainda não está habilitada; testes entre aparelhos e recuperação de senha real permanecem adiados.
+
 
 **Atualizado em:** 18/12/2026
 **Status:** editor por blocos, organização, recuperação, anexos, backup completo e sincronização paginada implementados. O APK Android abre e edita offline. Login, sessão persistente e envio/recuperação de anexos no Supabase real foram conferidos no Motorola via ADB; as políticas de isolamento foram verificadas no Postgres. A transferência completa entre dois clientes reais e a recuperação por e-mail continuam adiadas pelo usuário. O Auth ainda requer resolver a proteção contra senhas vazadas antes do lançamento público.
@@ -169,7 +171,7 @@ A verificação passou em TypeScript, **115 testes** e exportação dos bundles 
 
 **Preferência do usuário:** ao concluir uma entrega Android, se o celular estiver conectado via ADB, atualizar o aplicativo instalado preservando os dados. Testes no celular ficam a critério do pedido e das preferências já combinadas.
 
-**Comunicação:** ao concluir uma implementação, indicar também o próximo passo recomendado.
+**Comunicação:** ao concluir uma implementação, informar o que ainda está pendente no plano e indicar o próximo passo recomendado, distinguindo os itens adiados pelo usuário.
 
 **Revisão de estados e mensagens:** pontos identificados para correção conjunta estão em `REVISAO_ESTADOS_MENSAGENS.md`. A revisão foi baseada no código e não alterou o comportamento do aplicativo.
 

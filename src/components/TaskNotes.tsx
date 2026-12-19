@@ -1,7 +1,9 @@
+import { userMessage } from '@/features/userMessage';
+import { appAlert as Alert } from '@/features/alert';
 import { usePalette, useThemedStyles } from '@/features/appearance/AppearanceProvider';
 import type { Palette } from '@/features/appearance/palette';
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSQLiteContext } from 'expo-sqlite';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import { FormField } from './FormField';
@@ -147,7 +149,7 @@ export function TaskNotes({ taskId, rootId, readOnly: readOnlyProp = false, disa
 }
 
 function toMessage(error: unknown): string {
-  return error instanceof Error ? error.message : 'Não foi possível atualizar as anotações. Tente novamente.';
+  return userMessage(error, 'Não foi possível atualizar as anotações. Tente novamente.');
 }
 
 const createStyles = (palette: Palette) => StyleSheet.create({

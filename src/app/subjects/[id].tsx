@@ -1,3 +1,4 @@
+import { userMessage } from '@/features/userMessage';
 import { usePalette, useThemedStyles } from '@/features/appearance/AppearanceProvider';
 import type { Palette } from '@/features/appearance/palette';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
@@ -48,7 +49,7 @@ export default function SubjectScreen() {
       setLabelId((selected) => selected && !nextLabels.some((label) => label.id === selected) ? null : selected);
       setError(null);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Não foi possível carregar a disciplina.');
+      setError(userMessage(failure, 'Não foi possível carregar a disciplina.'));
     } finally { setLoading(false); }
   }, [db, ownerId, isReady, id, syncStatus]);
   useTaskRefresh(reload);

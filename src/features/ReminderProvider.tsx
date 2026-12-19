@@ -1,5 +1,6 @@
+import { appAlert as Alert } from '@/features/alert';
 import { useEffect, useRef } from 'react';
-import { Alert, AppState } from 'react-native';
+import { AppState } from 'react-native';
 import { useSQLiteContext } from 'expo-sqlite';
 import { onLocalDataChange } from '@/data/localTransaction';
 import { useAuth } from '@/features/auth/AuthProvider';

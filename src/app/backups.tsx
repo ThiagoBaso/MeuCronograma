@@ -1,3 +1,4 @@
+import { userMessage } from '@/features/userMessage';
 import { useThemedStyles, usePalette } from '@/features/appearance/AppearanceProvider';
 import type { Palette } from '@/features/appearance/palette';
 import { Stack, usePreventRemove } from 'expo-router';
@@ -66,7 +67,7 @@ export default function BackupsScreen() {
     running.current = true; canceled.current = false;
     setBusy(true); setError(null); setNotice(null); setProgress('Preparando…');
     try { await action(); }
-    catch (failure) { setError(failure instanceof Error ? failure.message : 'Não foi possível concluir. Tente novamente.'); }
+    catch (failure) { setError(userMessage(failure, 'Não foi possível concluir. Tente novamente.')); }
     finally { running.current = false; setBusy(false); setProgress(''); }
   }
 

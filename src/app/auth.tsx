@@ -1,10 +1,12 @@
+import { userMessage } from '@/features/userMessage';
+import { appAlert as Alert } from '@/features/alert';
 import { useThemedStyles } from '@/features/appearance/AppearanceProvider';
 import { usePalette } from '@/features/appearance/AppearanceProvider';
 import type { Palette } from '@/features/appearance/palette';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { FormField } from '@/components/FormField';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { useAuth } from '@/features/auth/AuthProvider';
@@ -54,7 +56,7 @@ export default function AuthScreen() {
         router.replace('/(tabs)/config');
       }
     } catch (error) {
-      Alert.alert('Não foi possível continuar', error instanceof Error ? error.message : 'Confira os dados e tente novamente.');
+      Alert.alert('Não foi possível continuar', userMessage(error, 'Confira os dados e tente novamente.'));
     } finally {
       setBusy(false);
     }
@@ -71,7 +73,7 @@ export default function AuthScreen() {
       await requestPasswordReset(email);
       setResetNotice('Se houver uma conta para este e-mail, você receberá um link para redefinir sua senha. Confira também a pasta de spam.');
     } catch (error) {
-      Alert.alert('Não foi possível enviar', error instanceof Error ? error.message : 'Tente novamente.');
+      Alert.alert('Não foi possível enviar', userMessage(error, 'Tente novamente.'));
     } finally { setBusy(false); }
   }
 

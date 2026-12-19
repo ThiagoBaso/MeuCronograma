@@ -1,8 +1,10 @@
+import { userMessage } from '@/features/userMessage';
+import { appAlert as Alert } from '@/features/alert';
 import { usePalette, useThemedStyles } from '@/features/appearance/AppearanceProvider';
 import type { Palette } from '@/features/appearance/palette';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import { useState } from 'react';
-import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSQLiteContext } from 'expo-sqlite';
 import { ColorOptions } from './ColorOptions';
 import { FormField } from './FormField';
@@ -52,7 +54,7 @@ export function SubjectEditor({ subject, onClose, onSaved }: {
       catch { Alert.alert('Disciplina salva', 'A disciplina foi salva, mas não foi possível atualizar a lista. Abra a tela novamente para conferir.'); }
       void syncNow();
     } catch (error) {
-      Alert.alert('Não foi possível salvar', error instanceof Error ? error.message : 'Tente novamente.');
+      Alert.alert('Não foi possível salvar', userMessage(error, 'Tente novamente.'));
     } finally {
       setSaving(false);
     }
@@ -72,7 +74,7 @@ export function SubjectEditor({ subject, onClose, onSaved }: {
           try { await onSaved(); }
           catch { Alert.alert(archived ? 'Disciplina arquivada' : 'Disciplina restaurada', 'A alteração foi salva, mas não foi possível atualizar a tela. Abra-a novamente para conferir.'); }
         }).catch((error) =>
-          Alert.alert('Não foi possível atualizar', error instanceof Error ? error.message : 'Tente novamente.'),
+          Alert.alert('Não foi possível atualizar', userMessage(error, 'Tente novamente.')),
         ).finally(() => setSaving(false));
       } },
     ]);

@@ -1,3 +1,4 @@
+import { userMessage } from '@/features/userMessage';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { createReactBlockSpec } from '@blocknote/react';
 import { attachmentBlockProps, formatAttachmentSize, type AttachmentPresentation } from '@/types/noteAttachments';
@@ -43,7 +44,7 @@ function AttachmentContent({ id, name, size, image, onRemove }: { id: string; na
       if (active) setAsset(value);
       else if (source?.startsWith('blob:')) URL.revokeObjectURL(source);
     }).catch((failure) => {
-      if (active) setError(failure instanceof Error ? failure.message : 'Não foi possível carregar o arquivo.');
+      if (active) setError(userMessage(failure, 'Não foi possível carregar o arquivo.'));
     });
     return () => { active = false; if (source?.startsWith('blob:')) URL.revokeObjectURL(source); };
   }, [id, image, ready, attempt, onResolveAttachment]);
@@ -53,7 +54,7 @@ function AttachmentContent({ id, name, size, image, onRemove }: { id: string; na
     setOpening(true);
     setOpenError(null);
     try { await onOpenAttachment(id); }
-    catch (failure) { setOpenError(failure instanceof Error ? failure.message : 'Não foi possível abrir o arquivo.'); }
+    catch (failure) { setOpenError(userMessage(failure, 'Não foi possível abrir o arquivo.')); }
     finally { setOpening(false); }
   }
 

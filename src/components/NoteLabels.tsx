@@ -1,3 +1,4 @@
+import { userMessage } from '@/features/userMessage';
 import { usePalette, useThemedStyles } from '@/features/appearance/AppearanceProvider';
 import type { Palette } from '@/features/appearance/palette';
 import { useCallback, useEffect, useState } from 'react';
@@ -21,7 +22,7 @@ export function NoteLabels({ db, ownerId, ensureNoteId, syncNow, onChanged }: { 
   async function run(action: () => Promise<unknown>) {
     if (!noteId || busy) return; setBusy(true);
     try { await action(); await reload(noteId); onChanged?.(); setError(''); void syncNow(); }
-    catch (failure) { setError(failure instanceof Error ? failure.message : 'Não foi possível atualizar as etiquetas.'); }
+    catch (failure) { setError(userMessage(failure, 'Não foi possível atualizar as etiquetas.')); }
     finally { setBusy(false); }
   }
   function remove(label: NoteLabel) {

@@ -1,3 +1,4 @@
+import { userMessage } from '@/features/userMessage';
 import { usePalette, useThemedStyles } from '@/features/appearance/AppearanceProvider';
 import type { Palette } from '@/features/appearance/palette';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
@@ -40,7 +41,7 @@ export default function NoteTrashScreen() {
       void syncNow().catch(() => undefined);
       router.push({ pathname: '/notes/[id]', params: { id: note.id } });
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Não foi possível restaurar. Tente novamente.');
+      setError(userMessage(failure, 'Não foi possível restaurar. Tente novamente.'));
     } finally { restoringRef.current = false; setRestoring(null); }
   }
 

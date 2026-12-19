@@ -229,7 +229,7 @@ it('retains an editable draft and blocks leaving on failure, then retries the la
   await fireEvent.changeText(await screen.findByLabelText('Conteúdo da anotação'), 'Meu rascunho da aula');
   const repeat = jest.fn();
   await act(async () => { mockPrevention.callback({ repeat }); });
-  expect(screen.getByRole('alert').props.children.join('')).toContain('Falha de gravação local.');
+  expect(screen.getByRole('alert').props.children.join('')).toContain('Não foi possível salvar.');
   expect(screen.getByLabelText('Conteúdo da anotação').props.value).toBe('Meu rascunho da aula');
   expect(screen.getByLabelText('Conteúdo da anotação').props.editable).toBe(true);
   expect(mockPrevention.enabled).toBe(true);
@@ -342,7 +342,7 @@ it('keeps a trashed page available to retry when restoring it fails', async () =
   jest.mocked(restoreTrashedNote).mockRejectedValueOnce(new Error('Falha de gravação local.'));
   await render(createElement(NoteTrashScreen));
   await fireEvent.press(await screen.findByRole('button', { name: 'Restaurar anotação Funções' }));
-  expect(screen.getByRole('alert').props.children).toBe('Falha de gravação local.');
+  expect(screen.getByRole('alert').props.children).toBe('Não foi possível restaurar. Tente novamente.');
   expect(screen.getByText('Funções')).toBeTruthy();
   expect(mockPush).not.toHaveBeenCalled();
   await fireEvent.press(screen.getByRole('button', { name: 'Restaurar anotação Funções' }));
@@ -386,7 +386,7 @@ it('keeps the history preview on restore failure and leaves the live draft intac
   await fireEvent.press(await screen.findByRole('button', { name: /^Visualizar versão de Funções anteriores/ }));
   await fireEvent.press(await screen.findByRole('button', { name: 'Restaurar esta versão' }));
   await fireEvent.press(screen.getByRole('button', { name: 'Confirmar restauração' }));
-  expect(screen.getByRole('alert').props.children).toBe('A anotação foi alterada.');
+  expect(screen.getByRole('alert').props.children).toBe('Não foi possível restaurar esta versão.');
   await fireEvent.press(screen.getByRole('button', { name: 'Voltar à lista de versões' }));
   await fireEvent.press(screen.getByRole('button', { name: 'Fechar histórico' }));
   expect(screen.getByLabelText('Título da anotação').props.value).toBe('Funções');
