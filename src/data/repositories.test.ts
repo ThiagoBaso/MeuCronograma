@@ -26,7 +26,7 @@ import { readBackupArchive } from '@/features/backupArchive';
 import { renderNotePdfHtml } from '@/features/notePdf';
 import { unzipSync } from 'fflate';
 import {
-  clearOwnerData, getSubject, listDaySchedule, listSubjects, listTasks, saveScheduleSlot, saveSubject, saveSubjectWithSchedule, saveTask,
+  clearOwnerData, deleteArchivedSubject, getSubject, listDaySchedule, listSubjects, listTasks, saveScheduleSlot, saveSubject, saveSubjectWithSchedule, saveTask,
   setSubjectArchived, setTaskCompleted,
 } from './repositories';
 
@@ -940,6 +940,33 @@ it('archives/restores without touching activities, schedules or their historical
   expect(await listSubjects(db, ownerId)).toHaveLength(1);
   expect(await listDaySchedule(db, ownerId, 1)).toHaveLength(1);
   expect(sqlite.prepare('SELECT * FROM tasks').get()).toEqual(taskBefore);
+});
+
+it('deletes only archived subjects owned by the current account and retains linked rows for backup', async () => {
+  await migrateDatabase(db);
+  const input = { name: 'História', colorId: 'blue' as const };
+  const id = await saveSubject(db, ownerId, input);
+  const noteId = await saveSubjectNote(db, ownerId, { subjectId: id, title: 'Resumo', content: '' });
+  await saveTask(db, ownerId, { subjectId: id, title: 'Estudar', description: '', dueDate: null, colorId: 'blue' });
+  await saveScheduleSlot(db, ownerId, { subjectId: id, weekday: 1, startTime: '08:00', endTime: '09:00' });
+  await expect(deleteArchivedSubject(db, ownerId, id)).rejects.toThrow('A disciplina precisa estar arquivada');
+  await setSubjectArchived(db, ownerId, id, true);
+  await deleteArchivedSubject(db, 'other-owner', id);
+  expect(await listSubjects(db, ownerId, 'archived')).toHaveLength(1);
+  expect(await listTasks(db, ownerId, 'pending')).toHaveLength(1);
+
+  await deleteArchivedSubject(db, ownerId, id);
+  await deleteArchivedSubject(db, ownerId, id);
+  expect(await listSubjects(db, ownerId, 'archived')).toEqual([]);
+  expect(await getSubject(db, ownerId, id)).toBeNull();
+  expect(await listTasks(db, ownerId)).toEqual([]);
+  expect(await getSubjectNote(db, ownerId, noteId)).toBeNull();
+  const { tables } = await captureBackup(db, ownerId);
+  expect(tables.subjects).toEqual([expect.objectContaining({ id, deleted_at: expect.any(String) })]);
+  expect(tables.subject_notes).toHaveLength(1);
+  expect(tables.tasks).toHaveLength(1);
+  expect(tables.schedule_slots).toHaveLength(1);
+  expect(sqlite.prepare("SELECT version FROM sync_queue WHERE entity_type='subjects' AND entity_id=?").get(id)).toEqual({ version: 3 });
 });
 
 it('keeps schedules visible when switching discipline kind and only shows teachers for academic subjects', async () => {

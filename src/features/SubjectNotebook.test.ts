@@ -9,7 +9,7 @@ import NotebooksScreen from '@/app/notebooks';
 import NoteTrashScreen from '@/app/note-trash';
 import { NoteHistoryModal } from '@/components/NoteHistoryModal';
 import { NoteImportAction } from '@/components/NoteImportAction';
-import { getSubject, listDaySchedule, listSubjects, listTasks, saveSubjectWithSchedule } from '@/data/repositories';
+import { deleteArchivedSubject, getSubject, listDaySchedule, listSubjects, listTasks, saveSubjectWithSchedule } from '@/data/repositories';
 import { listLabels, noteIdsForLabel, listSubjectNoteLabels } from '@/data/noteLabels';
 import { appendIncomingNoteReference, deleteSubjectNote, getSubjectNote, listSubjectNotes, saveSubjectNote, listNotebookNotes, listTrashedNotes, restoreTrashedNote, setSubjectNoteFavorite, listNoteLinkTargets } from '@/data/subjectNotes';
 import { checkpointSubjectNote, getNoteVersion, listNoteVersions, restoreNoteVersion, type NoteVersionDocument } from '@/data/noteVersions';
@@ -91,13 +91,14 @@ jest.mock('expo-router', () => ({
   },
 }));
 jest.mock('@/features/auth/AuthProvider', () => ({
-  useAuth: () => ({ ownerId: mockOwnerId, isReady: true, syncStatus: mockSyncStatus, syncNow: mockSyncNow }),
+  useAuth: () => ({ ownerId: mockOwnerId, isGuest: mockOwnerId === 'guest', isReady: true, syncStatus: mockSyncStatus, syncNow: mockSyncNow }),
 }));
 jest.mock('@/features/noteShareService', () => ({ createNotePackage: jest.fn(), exportNotePdf: jest.fn(), inspectNotePackage: jest.fn(), importNotePackage: jest.fn() }));
 jest.mock('@/data/recurringTasks', () => ({ refreshRecurringTasks: jest.fn(async () => undefined) }));
 jest.mock('@/data/repositories', () => ({
   getSubject: jest.fn(async () => ({ ...mockSubject })), listSubjects: jest.fn(async () => [{ ...mockSubject }]),
   saveSubjectWithSchedule: jest.fn(async () => 'subject'), saveScheduleSlot: jest.fn(), deleteScheduleSlot: jest.fn(), setSubjectArchived: jest.fn(),
+  deleteArchivedSubject: jest.fn(async () => undefined),
   listTasks: jest.fn(async () => []),
   listDaySchedule: jest.fn(async () => mockSchedule),
 }));
@@ -133,6 +134,7 @@ beforeEach(() => {
   jest.mocked(listLabels).mockReset().mockResolvedValue([]);
   jest.mocked(noteIdsForLabel).mockReset().mockResolvedValue([]);
   jest.mocked(listSubjects).mockReset().mockResolvedValue([{ ...mockSubject }]);
+  jest.mocked(deleteArchivedSubject).mockReset().mockResolvedValue(undefined);
   jest.mocked(listDaySchedule).mockReset().mockResolvedValue(mockSchedule);
   jest.mocked(listTasks).mockReset().mockResolvedValue([]);
   jest.mocked(listNoteVersions).mockReset().mockResolvedValue([mockVersion]);
@@ -161,6 +163,37 @@ it('shows weekly times on everyday discipline cards without exposing their forme
   expect(await screen.findByRole('button', { name: 'Abrir disciplina Treino' })).toBeEnabled();
   expect(screen.getByText('Seg • 07:00')).toBeTruthy();
   expect(screen.queryByText('Prof. Ana')).toBeNull();
+});
+
+it('offers removal only in archived disciplines and requires a single confirmed request', async () => {
+  jest.mocked(listSubjects).mockResolvedValueOnce([mockSubject])
+    .mockResolvedValueOnce([{ ...mockSubject, archivedAt: mockSubject.updatedAt }]).mockResolvedValueOnce([]);
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => { finish = resolve; });
+  jest.mocked(deleteArchivedSubject).mockReturnValueOnce(pending);
+  await render(createElement(SubjectsScreen));
+  await screen.findByRole('button', { name: 'Abrir disciplina Matemática' });
+  const label = 'Excluir disciplina Matemática';
+  expect(screen.queryByRole('button', { name: label })).toBeNull();
+
+  await fireEvent.press(screen.getByRole('button', { name: 'Ver arquivadas' }));
+  const remove = await screen.findByRole('button', { name: label });
+  await fireEvent.press(remove);
+  expect(deleteArchivedSubject).not.toHaveBeenCalled();
+  expect(jest.mocked(Alert.alert).mock.calls.at(-1)?.[1]).toContain('horários, atividades e anotações');
+  const buttons = jest.mocked(Alert.alert).mock.calls.at(-1)![2]!;
+  await act(async () => { buttons[0].onPress?.(); buttons[1].onPress?.(); });
+  expect(deleteArchivedSubject).not.toHaveBeenCalled();
+
+  await fireEvent.press(remove);
+  const confirm = jest.mocked(Alert.alert).mock.calls.at(-1)![2]![1].onPress!;
+  await act(async () => { confirm(); confirm(); });
+  expect(deleteArchivedSubject).toHaveBeenCalledTimes(1);
+  expect(deleteArchivedSubject).toHaveBeenCalledWith(mockDb, 'guest', mockSubject.id);
+  expect(screen.getByRole('button', { name: label, busy: true })).toBeDisabled();
+  await act(async () => { finish(); });
+  expect(await screen.findByText('Nenhuma disciplina arquivada')).toBeTruthy();
+  expect(mockSyncNow).toHaveBeenCalledTimes(1);
 });
 
 it('offers creation in the empty active disciplines list without changing the archived empty state', async () => {

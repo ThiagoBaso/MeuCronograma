@@ -233,6 +233,22 @@ export async function setSubjectArchived(
   await refreshRecurringTasks(db, ownerId);
 }
 
+export async function deleteArchivedSubject(db: SQLiteDatabase, ownerId: string, id: string): Promise<void> {
+  await localTransaction(db, async () => {
+    const subject = await db.getFirstAsync<SubjectRow>(
+      'SELECT * FROM subjects WHERE id=? AND owner_id=? AND deleted_at IS NULL', id, ownerId,
+    );
+    if (!subject) return;
+    if (!subject.archived_at) throw new Error('A disciplina precisa estar arquivada para ser excluída.');
+
+    const deletedAt = nextUpdatedAt(subject.updated_at);
+    const version = await enqueueChange(db, 'subjects', id, ownerId, subject.sync_version);
+    // Keep dependent rows for backup and sync. The subject's deletion hides them in the app.
+    await db.runAsync('UPDATE subjects SET deleted_at=?, updated_at=?, sync_version=? WHERE id=? AND owner_id=?',
+      deletedAt, deletedAt, version, id, ownerId);
+  });
+}
+
 export async function listTasks(
   db: SQLiteDatabase,
   ownerId: string,

@@ -7,6 +7,7 @@ const knownMessages = new Set([
   'Há anexos aguardando transferência. Tente sincronizar novamente.',
   'Os dados de exemplo só podem ser carregados quando a lista está vazia.',
   'Esta disciplina não está mais disponível. Atualize a lista e tente novamente.',
+  'A disciplina precisa estar arquivada para ser excluída.',
   'Um horário não está mais disponível. Atualize a disciplina e tente novamente.',
   'Esta atividade não está mais disponível. Atualize a lista.',
   'A data da atividade deve ser a data inicial da repetição.',
