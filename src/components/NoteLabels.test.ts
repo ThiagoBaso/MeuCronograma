@@ -1,6 +1,6 @@
 import { createElement } from 'react';
 import { Alert } from 'react-native';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { NoteLabels } from './NoteLabels';
 import { deleteLabel, listLabels, saveLabel, setNoteLabel } from '@/data/noteLabels';
 
@@ -56,4 +56,51 @@ it('preserves the typed name when the actual write fails', async () => {
   expect(screen.getByLabelText('Nome da etiqueta').props.value).toBe('Prova');
   expect(syncNow).not.toHaveBeenCalled();
   expect(screen.queryByText('Atualizar etiquetas')).toBeNull();
+});
+
+it('shows and names a pending opening without presenting an empty list', async () => {
+  let finish!: (labels: typeof label[]) => void;
+  jest.mocked(listLabels).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  await render(createElement(NoteLabels, { db, ownerId: 'guest', ensureNoteId: async () => 'note', syncNow }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Gerenciar etiquetas' }));
+  const button = screen.getByRole('button', { name: 'Gerenciar etiquetas' });
+  expect(button.props.accessibilityState).toEqual({ busy: true, disabled: true });
+  expect(button.props.accessibilityValue.text).toBe('Abrindo etiquetas…');
+  expect(screen.queryByText(/Você ainda não tem etiquetas/)).toBeNull();
+  await act(async () => { finish([]); });
+  expect(screen.getByText(/Você ainda não tem etiquetas/)).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Criar' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Gerenciar etiquetas' }).props.accessibilityState.busy).toBe(false);
+});
+
+it('announces updating while the saved labels are being read again', async () => {
+  await open();
+  let finish!: (labels: typeof label[]) => void;
+  jest.mocked(listLabels).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  await fireEvent.press(screen.getByRole('checkbox'));
+  expect(screen.getByText('Atualizando etiquetas…').props.accessibilityLiveRegion).toBe('polite');
+  expect(screen.getByRole('checkbox').props.accessibilityState.disabled).toBe(true);
+  await act(async () => { finish([{ ...label, selected: true }]); });
+  expect(screen.queryByText('Atualizando etiquetas…')).toBeNull();
+  expect(screen.getByRole('checkbox').props.accessibilityState.checked).toBe(true);
+});
+
+it.each([false, true])('locks name editing and cancellation during a pending rename (failure: %s)', async (failure) => {
+  await open();
+  await fireEvent.press(screen.getByRole('button', { name: 'Editar Revisão' }));
+  await fireEvent.changeText(screen.getByLabelText('Nome da etiqueta'), 'Prova');
+  let finish!: (id: string) => void;
+  let fail!: (error: Error) => void;
+  jest.mocked(saveLabel).mockImplementationOnce(() => new Promise((resolve, reject) => { finish = resolve; fail = reject; }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Salvar' }));
+  expect(screen.getByLabelText('Nome da etiqueta').props.editable).toBe(false);
+  expect(screen.getByRole('button', { name: 'Cancelar' }).props.accessibilityState.disabled).toBe(true);
+  await fireEvent.changeText(screen.getByLabelText('Nome da etiqueta'), 'Texto concorrente');
+  await fireEvent.press(screen.getByRole('button', { name: 'Cancelar' }));
+  expect(screen.getByLabelText('Nome da etiqueta').props.value).toBe('Prova');
+  await act(async () => { if (failure) fail(new Error('write failure')); else finish('label'); });
+  expect(screen.getByLabelText('Nome da etiqueta').props.editable).toBe(true);
+  expect(screen.getByLabelText('Nome da etiqueta').props.value).toBe(failure ? 'Prova' : '');
+  expect(saveLabel).toHaveBeenCalledTimes(1);
+  expect(saveLabel).toHaveBeenCalledWith(db, 'guest', 'Prova', 'label');
 });

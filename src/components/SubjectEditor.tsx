@@ -3,22 +3,30 @@ import { appAlert as Alert } from '@/features/alert';
 import { usePalette, useThemedStyles } from '@/features/appearance/AppearanceProvider';
 import type { Palette } from '@/features/appearance/palette';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSQLiteContext } from 'expo-sqlite';
 import { ColorOptions } from './ColorOptions';
 import { FormField } from './FormField';
 import { PrimaryButton } from './PrimaryButton';
 import { saveSubjectWithSchedule, setSubjectArchived } from '@/data/repositories';
+import { formatTimeInput } from '@/data/timeInput';
 import { useAuth } from '@/features/auth/AuthProvider';
 import type { ColorId, SubjectKind, SubjectWithSchedule } from '@/types/domain';
 
 const WEEKDAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 type SlotDraft = { id?: string; weekday: number; startTime: string; endTime: string; room: string };
 
-export function SubjectEditor({ subject, onClose, onSaved }: {
+type SubjectEditorProps = {
   subject?: SubjectWithSchedule; onClose: () => void; onSaved: () => Promise<void> | void;
-}) {
+};
+
+export function SubjectEditor(props: SubjectEditorProps) {
+  const { ownerId, isReady } = useAuth();
+  return <SubjectEditorForm key={JSON.stringify([ownerId, isReady, props.subject?.id])} {...props} />;
+}
+
+function SubjectEditorForm({ subject, onClose, onSaved }: SubjectEditorProps) {
   const palette = usePalette();
   const styles = useThemedStyles(createStyles);
   const db = useSQLiteContext();
@@ -34,53 +42,63 @@ export function SubjectEditor({ subject, onClose, onSaved }: {
     id: slot.id, weekday: slot.weekday, startTime: slot.startTime, endTime: slot.endTime, room: slot.room ?? '',
   })) ?? []);
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const active = useRef(true);
+  useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
 
   async function save() {
-    if (!ownerId) return;
+    if (!ownerId || !active.current || savingRef.current) return;
     if (!name.trim()) { Alert.alert('Falta o nome', 'Informe o nome da disciplina.'); return; }
     const invalidTime = kind === 'academic' && slots.some((slot) => !/^([01]\d|2[0-3]):[0-5]\d$/.test(slot.startTime)
       || !/^([01]\d|2[0-3]):[0-5]\d$/.test(slot.endTime) || slot.startTime >= slot.endTime);
     if (invalidTime) { Alert.alert('Horário inválido', 'Use horários HH:MM e confira início e fim.'); return; }
 
-    setSaving(true);
+    savingRef.current = true; setSaving(true);
     try {
       const keptIds = new Set(slots.flatMap((slot) => slot.id ? [slot.id] : []));
       const removedIds = editing && kind === 'academic' ? editing.schedule.filter((slot) => !keptIds.has(slot.id)).map((slot) => slot.id) : [];
       await saveSubjectWithSchedule(db, ownerId, {
         id: editing?.id, name, teacher, colorId, kind,
       }, kind === 'academic' ? slots : [], removedIds);
+      if (!active.current) return;
+      void syncNow().catch(() => undefined);
       onClose();
       try { await onSaved(); }
-      catch { Alert.alert('Disciplina salva', 'A disciplina foi salva, mas não foi possível atualizar a lista. Abra a tela novamente para conferir.'); }
-      void syncNow();
+      catch { if (active.current) Alert.alert('Disciplina salva', 'A disciplina foi salva, mas não foi possível atualizar a lista. Abra a tela novamente para conferir.'); }
     } catch (error) {
-      Alert.alert('Não foi possível salvar', userMessage(error, 'Tente novamente.'));
+      if (active.current) Alert.alert('Não foi possível salvar', userMessage(error, 'Tente novamente.'));
     } finally {
-      setSaving(false);
+      savingRef.current = false;
+      if (active.current) setSaving(false);
     }
   }
 
   function changeArchive(subject: SubjectWithSchedule) {
+    if (!active.current || savingRef.current) return;
     const archived = !subject.archivedAt;
     Alert.alert(archived ? 'Arquivar disciplina?' : 'Restaurar disciplina?',
       archived ? 'A disciplina e suas aulas saem da rotina ativa. As atividades pendentes e o histórico serão mantidos.'
         : 'A disciplina volta à lista ativa e seus horários de aula voltam a aparecer.', [
       { text: 'Cancelar', style: 'cancel' },
       { text: archived ? 'Arquivar' : 'Restaurar', onPress: () => {
+        if (!active.current || savingRef.current) return;
+        savingRef.current = true;
         setSaving(true);
         void setSubjectArchived(db, ownerId, subject.id, archived).then(async () => {
+          if (!active.current) return;
+          void syncNow().catch(() => undefined);
           onClose();
-          void syncNow();
           try { await onSaved(); }
-          catch { Alert.alert(archived ? 'Disciplina arquivada' : 'Disciplina restaurada', 'A alteração foi salva, mas não foi possível atualizar a tela. Abra-a novamente para conferir.'); }
-        }).catch((error) =>
-          Alert.alert('Não foi possível atualizar', userMessage(error, 'Tente novamente.')),
-        ).finally(() => setSaving(false));
+          catch { if (active.current) Alert.alert(archived ? 'Disciplina arquivada' : 'Disciplina restaurada', 'A alteração foi salva, mas não foi possível atualizar a tela. Abra-a novamente para conferir.'); }
+        }).catch((error) => {
+          if (active.current) Alert.alert('Não foi possível atualizar', userMessage(error, 'Tente novamente.'));
+        }).finally(() => { savingRef.current = false; if (active.current) setSaving(false); });
       } },
     ]);
   }
 
   function patchSlot(index: number, patch: Partial<SlotDraft>) {
+    if (savingRef.current) return;
     setSlots((current) => current.map((slot, itemIndex) => itemIndex === index ? { ...slot, ...patch } : slot));
   }
 
@@ -98,20 +116,20 @@ export function SubjectEditor({ subject, onClose, onSaved }: {
           <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
             <View style={styles.kindSelector}>
               {(['academic', 'everyday'] as const).map((option) => (
-                <Pressable key={option} accessibilityRole="radio" accessibilityState={{ selected: kind === option }}
-                  onPress={() => setKind(option)} style={[styles.kindOption, kind === option && styles.kindSelected]}>
+                <Pressable key={option} disabled={saving} accessibilityRole="radio" accessibilityState={{ selected: kind === option, disabled: saving }}
+                  onPress={() => { if (!savingRef.current) setKind(option); }} style={[styles.kindOption, kind === option && styles.kindSelected]}>
                   <Text style={[styles.kindText, kind === option && styles.kindTextSelected]}>{option === 'academic' ? 'Matéria' : 'Cotidiano'}</Text>
                 </Pressable>
               ))}
             </View>
-            <FormField label="Nome da disciplina" value={name} onChangeText={setName} placeholder={kind === 'academic' ? 'Ex.: Engenharia de Software' : 'Ex.: Alimentação, Exercícios, Trabalho'} />
-            {kind === 'academic' && <FormField label="Professor (opcional)" value={teacher} onChangeText={setTeacher} placeholder="Nome do professor" />}
-            <ColorOptions value={colorId} onChange={setColorId} />
+            <FormField label="Nome da disciplina" value={name} editable={!saving} onChangeText={(value) => { if (!savingRef.current) setName(value); }} placeholder={kind === 'academic' ? 'Ex.: Engenharia de Software' : 'Ex.: Alimentação, Exercícios, Trabalho'} />
+            {kind === 'academic' && <FormField label="Professor (opcional)" value={teacher} editable={!saving} onChangeText={(value) => { if (!savingRef.current) setTeacher(value); }} placeholder="Nome do professor" />}
+            <ColorOptions value={colorId} disabled={saving} onChange={(value) => { if (!savingRef.current) setColorId(value); }} />
             {kind === 'academic' && <><View style={styles.scheduleTitle}>
               <Text style={styles.heading}>Horários</Text>
-              <Pressable style={styles.addTime} onPress={() => setSlots((current) => [...current, {
+              <Pressable disabled={saving} style={styles.addTime} onPress={() => { if (!savingRef.current) setSlots((current) => [...current, {
                 weekday: 1, startTime: '19:00', endTime: '20:00', room: '',
-              }])}>
+              }]); }}>
                 <FontAwesome name="plus" size={14} color={palette.secondary} />
                 <Text style={styles.link}>Adicionar</Text>
               </Pressable>
@@ -120,18 +138,18 @@ export function SubjectEditor({ subject, onClose, onSaved }: {
               <View key={slot.id ?? `new-${index}`} style={styles.slotCard}>
                 <View style={styles.weekdays}>
                   {WEEKDAYS.map((day, weekday) => (
-                    <Pressable key={day} onPress={() => patchSlot(index, { weekday })}
+                    <Pressable key={day} disabled={saving} onPress={() => patchSlot(index, { weekday })}
                       style={[styles.dayButton, slot.weekday === weekday && styles.dayButtonSelected]}>
                       <Text style={[styles.dayText, slot.weekday === weekday && styles.dayTextSelected]}>{day}</Text>
                     </Pressable>
                   ))}
                 </View>
                 <View style={styles.timeFields}>
-                  <TextInput accessibilityLabel="Início" value={slot.startTime} onChangeText={(startTime) => patchSlot(index, { startTime })} style={styles.smallInput} placeholder="19:00" keyboardType="numbers-and-punctuation" />
+                  <TextInput accessibilityLabel="Início" editable={!saving} value={slot.startTime} onChangeText={(startTime) => patchSlot(index, { startTime: formatTimeInput(startTime) })} style={styles.smallInput} placeholder="19:00" keyboardType="number-pad" maxLength={5} />
                   <Text style={styles.dash}>–</Text>
-                  <TextInput accessibilityLabel="Fim" value={slot.endTime} onChangeText={(endTime) => patchSlot(index, { endTime })} style={styles.smallInput} placeholder="20:00" keyboardType="numbers-and-punctuation" />
-                  <TextInput accessibilityLabel="Sala" value={slot.room} onChangeText={(room) => patchSlot(index, { room })} style={[styles.smallInput, styles.roomInput]} placeholder="Sala" />
-                  <Pressable accessibilityLabel="Remover horário" onPress={() => setSlots((current) => current.filter((_, itemIndex) => itemIndex !== index))}>
+                  <TextInput accessibilityLabel="Fim" editable={!saving} value={slot.endTime} onChangeText={(endTime) => patchSlot(index, { endTime: formatTimeInput(endTime) })} style={styles.smallInput} placeholder="20:00" keyboardType="number-pad" maxLength={5} />
+                  <TextInput accessibilityLabel="Sala" editable={!saving} value={slot.room} onChangeText={(room) => patchSlot(index, { room })} style={[styles.smallInput, styles.roomInput]} placeholder="Sala" />
+                  <Pressable disabled={saving} accessibilityLabel="Remover horário" onPress={() => { if (!savingRef.current) setSlots((current) => current.filter((_, itemIndex) => itemIndex !== index)); }}>
                     <FontAwesome name="times-circle" size={19} color={palette.danger} />
                   </Pressable>
                 </View>

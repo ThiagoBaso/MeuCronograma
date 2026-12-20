@@ -10,13 +10,14 @@ export function NoteSharePopup({ onClose, onShare }: { onClose: () => void; onSh
   const styles = useThemedStyles(createStyles);
   const [includeChildren, setIncludeChildren] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [activeFormat, setActiveFormat] = useState<'pdf' | 'package' | null>(null);
   const [error, setError] = useState('');
   async function share(format: 'pdf' | 'package') {
     if (busy) return;
-    setBusy(true); setError('');
+    setBusy(true); setActiveFormat(format); setError('');
     try { await onShare(format, includeChildren); onClose(); }
     catch (failure) { setError(userMessage(failure, 'Não foi possível preparar a anotação. Confira se as imagens e os anexos estão disponíveis neste aparelho e tente novamente.')); }
-    finally { setBusy(false); }
+    finally { setBusy(false); setActiveFormat(null); }
   }
   return <ChoicePopup title="Compartilhar anotação" onClose={() => { if (!busy) onClose(); }}>
     <Text style={styles.description}>Escolha como enviar uma cópia desta anotação.</Text>
@@ -24,15 +25,17 @@ export function NoteSharePopup({ onClose, onShare }: { onClose: () => void; onSh
       onPress={() => setIncludeChildren((value) => !value)} style={styles.option}>
       <Text style={styles.text}>{includeChildren ? '☑' : '☐'}  Incluir subpáginas</Text>
     </Pressable>
-    <Pressable accessibilityRole="button" disabled={busy} onPress={() => void share('pdf')} style={styles.option}>
+    <Pressable accessibilityRole="button" accessibilityLabel="Enviar como PDF" accessibilityHint="Para leitura em outros aplicativos."
+      accessibilityState={{ disabled: busy, busy: busy && activeFormat === 'pdf' }} disabled={busy} onPress={() => void share('pdf')} style={styles.option}>
       <Text style={styles.title}>Enviar como PDF</Text><Text style={styles.description}>Para leitura em outros aplicativos.</Text>
     </Pressable>
-    <Pressable accessibilityRole="button" disabled={busy} onPress={() => void share('package')} style={styles.option}>
+    <Pressable accessibilityRole="button" accessibilityLabel="Enviar cópia editável" accessibilityHint="Para importar no MeuCronograma com imagens e arquivos."
+      accessibilityState={{ disabled: busy, busy: busy && activeFormat === 'package' }} disabled={busy} onPress={() => void share('package')} style={styles.option}>
       <Text style={styles.title}>Enviar cópia editável</Text><Text style={styles.description}>Para importar no MeuCronograma com imagens e arquivos.</Text>
     </Pressable>
     <Text style={styles.description}>Etiquetas e histórico não são incluídos. Referências a páginas fora da cópia aparecem como texto.</Text>
-    {busy && <View style={styles.loading}><ActivityIndicator color={palette.accent} /><Text style={styles.description}>Preparando arquivo…</Text></View>}
-    {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
+    {busy && <View style={styles.loading}><ActivityIndicator accessible={false} color={palette.accent} /><Text accessibilityLiveRegion="polite" style={styles.description}>Preparando arquivo…</Text></View>}
+    {!!error && <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.error}>{error}</Text>}
   </ChoicePopup>;
 }
 

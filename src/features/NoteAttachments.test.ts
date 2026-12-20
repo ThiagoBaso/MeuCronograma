@@ -1,7 +1,9 @@
 import { act, renderHook } from '@testing-library/react-native';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { useNoteAttachments } from './useNoteAttachments';
-import { pickAttachment, persistAttachment, removeImportedAttachment, imageAttachmentSource } from './noteAttachmentFiles';
+import { pickAttachment, persistAttachment, removeImportedAttachment, imageAttachmentSource, openAttachmentFile } from './noteAttachmentFiles';
+import { MAX_IMAGE_BYTES } from '@/types/noteAttachments';
+import { userMessage } from './userMessage';
 import { registerNoteAttachment, getNoteAttachment } from '@/data/noteAttachments';
 
 jest.mock('expo-crypto', () => ({ randomUUID: () => 'new-asset' }));
@@ -15,7 +17,63 @@ const db = {} as SQLiteDatabase;
 const image = { name: 'Célula.png', mimeType: 'image/png', size: 42, sourceUri: 'file:///selected/Célula.png' };
 
 beforeEach(() => { jest.clearAllMocks(); jest.mocked(pickAttachment).mockReset().mockResolvedValue(null);
+  jest.mocked(getNoteAttachment).mockReset();
+  jest.mocked(imageAttachmentSource).mockReset().mockResolvedValue('data:image/png;base64,AA==');
+  jest.mocked(openAttachmentFile).mockReset().mockResolvedValue(undefined);
   jest.mocked(registerNoteAttachment).mockReset().mockResolvedValue(undefined); });
+
+const stored = { id: 'image', noteId: 'note', name: 'Foto.png', mimeType: 'image/png', size: 42, storageKey: 'image.png' };
+
+it('keeps oversized preview guidance without syncing and still opens the file', async () => {
+  jest.mocked(getNoteAttachment).mockResolvedValue({ ...stored, size: MAX_IMAGE_BYTES + 1 });
+  const recover = jest.fn();
+  const { result } = await renderHook(() => useNoteAttachments(db, 'guest', undefined, recover));
+  const failure = await result.current.onResolveAttachment('image', true).catch(error => error);
+  expect(userMessage(failure, 'fallback')).toBe('Esta imagem é muito grande para a prévia. Abra o arquivo para visualizá-la.');
+  expect(imageAttachmentSource).not.toHaveBeenCalled();
+  await result.current.onOpenAttachment('image');
+  expect(openAttachmentFile).toHaveBeenCalledWith('image.png', 'image/png', 'Foto.png');
+  expect(recover).not.toHaveBeenCalled();
+});
+
+it.each(['preview', 'viewer', 'database'])('does not sync unrelated %s failures', async (kind) => {
+  const failure = new Error(kind === 'viewer' ? 'Não há um aplicativo disponível para abrir este tipo de arquivo.' : 'internal read failure');
+  jest.mocked(getNoteAttachment).mockResolvedValue(stored);
+  if (kind === 'preview') jest.mocked(imageAttachmentSource).mockRejectedValueOnce(failure);
+  if (kind === 'viewer') jest.mocked(openAttachmentFile).mockRejectedValueOnce(failure);
+  if (kind === 'database') jest.mocked(getNoteAttachment).mockRejectedValueOnce(failure);
+  const recover = jest.fn();
+  const { result } = await renderHook(() => useNoteAttachments(db, 'guest', undefined, recover));
+  await expect(kind === 'viewer' ? result.current.onOpenAttachment('image') : result.current.onResolveAttachment('image', true)).rejects.toBe(failure);
+  expect(recover).not.toHaveBeenCalled();
+  if (kind === 'viewer') expect(userMessage(failure, 'fallback')).toBe(failure.message);
+});
+
+it.each(['metadata', 'preview', 'open'])('recovers missing local %s once and retries with the same owner', async (kind) => {
+  jest.mocked(getNoteAttachment).mockResolvedValue(stored);
+  if (kind === 'metadata') jest.mocked(getNoteAttachment).mockRejectedValueOnce(new Error('Este arquivo não está disponível neste aparelho.'));
+  if (kind === 'preview') jest.mocked(imageAttachmentSource).mockRejectedValueOnce(new Error('A cópia local deste arquivo não foi encontrada.'));
+  if (kind === 'open') jest.mocked(openAttachmentFile).mockRejectedValueOnce(new Error('A cópia local deste arquivo não foi encontrada.'));
+  const recover = jest.fn(async () => undefined);
+  const { result } = await renderHook(() => useNoteAttachments(db, 'owner', undefined, recover));
+  if (kind === 'open') await result.current.onOpenAttachment('image');
+  else expect((await result.current.onResolveAttachment('image', true)).src).toContain('data:image/png');
+  expect(recover).toHaveBeenCalledTimes(1);
+  expect(getNoteAttachment).toHaveBeenCalledTimes(2);
+  expect(getNoteAttachment).toHaveBeenNthCalledWith(2, db, 'owner', 'image');
+});
+
+it('preserves the missing-file guidance when recovery itself fails and never loops', async () => {
+  const missing = new Error('Este arquivo não está disponível neste aparelho.');
+  jest.mocked(getNoteAttachment).mockRejectedValue(missing);
+  const recover = jest.fn().mockRejectedValueOnce(new Error('private server details')).mockResolvedValue(undefined);
+  const { result } = await renderHook(() => useNoteAttachments(db, 'guest', undefined, recover));
+  await expect(result.current.onOpenAttachment('image')).rejects.toBe(missing);
+  expect(getNoteAttachment).toHaveBeenCalledTimes(1);
+  await expect(result.current.onOpenAttachment('image')).rejects.toBe(missing);
+  expect(recover).toHaveBeenCalledTimes(2);
+  expect(getNoteAttachment).toHaveBeenCalledTimes(3);
+});
 
 it('does not create a blank page or copy bytes when the picker is canceled', async () => {
   const ensureNote = jest.fn(async () => 'note');

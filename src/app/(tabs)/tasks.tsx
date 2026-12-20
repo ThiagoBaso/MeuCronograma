@@ -4,8 +4,9 @@ import { usePalette, useThemedStyles } from '@/features/appearance/AppearancePro
 import { mixColor, readableColor } from '@/data/themeContrast';
 import type { Palette } from '@/features/appearance/palette';
 import Checkbox from 'expo-checkbox';
+import { useFocusEffect } from 'expo-router';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View,
 } from 'react-native';
@@ -32,10 +33,39 @@ import { useAuth } from '@/features/auth/AuthProvider';
 import { SUBJECT_COLORS, type ColorId, type MissedPolicy, type SubjectWithSchedule, type TaskWithSubject } from '@/types/domain';
 
 export default function TasksScreen() {
+  const { ownerId, isReady } = useAuth();
+  return <TaskSession key={JSON.stringify([ownerId, isReady])} />;
+}
+
+function TaskSession() {
   const palette = usePalette();
   const styles = useThemedStyles(createStyles);
   const db = useSQLiteContext();
-  const { ownerId, isReady, syncNow, syncStatus } = useAuth();
+  const { ownerId, isReady, isGuest, syncNow, syncStatus } = useAuth();
+  const mounted = useRef(true);
+  const focused = useRef(true);
+  const session = useRef(0);
+  const formVersion = useRef(0);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; session.current++; }; }, []);
+  useFocusEffect(useCallback(() => {
+    focused.current = true;
+    return () => {
+      focused.current = false; session.current++;
+      if (mounted.current) invalidateHistory();
+      else historyRequest.current++;
+    };
+  }, []));
+  function captureSession() {
+    const version = session.current;
+    return () => mounted.current && focused.current && session.current === version;
+  }
+  function captureFormSession() {
+    const isCurrent = captureSession();
+    const version = formVersion.current;
+    return () => isCurrent() && formVersion.current === version;
+  }
+  const pendingCompletions = useRef(new Set<string>());
+  const [completingIds, setCompletingIds] = useState(new Set<string>());
   const [tasks, setTasks] = useState<TaskWithSubject[]>([]);
   const [subjects, setSubjects] = useState<SubjectWithSchedule[]>([]);
   const [showCompleted, setShowCompleted] = useState(false);
@@ -49,17 +79,27 @@ export default function TasksScreen() {
   const [subjectId, setSubjectId] = useState('');
   const [colorId, setColorId] = useState<ColorId>('red');
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [frequency, setFrequency] = useState<FrequencyChoice>('none');
   const [weekdays, setWeekdays] = useState<number[]>([new Date().getDay()]);
   const [endDateInput, setEndDateInput] = useState('');
   const [missedPolicy, setMissedPolicy] = useState<MissedPolicy>('carry');
   const [editScope, setEditScope] = useState<'only' | 'following'>('only');
   const [routineHistory, setRoutineHistory] = useState<TaskWithSubject[] | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const historyRequest = useRef(0);
+  const historyBusy = useRef(false);
+  useEffect(() => () => { historyRequest.current++; }, []);
+  function invalidateHistory() {
+    historyRequest.current++; historyBusy.current = false;
+    setHistoryLoading(false); setHistoryError(null);
+  }
   const [noteBusy, setNoteBusy] = useState(false);
   const [noteHasDraft, setNoteHasDraft] = useState(false);
   const [settingsExpanded, setSettingsExpanded] = useState(false);
   const [openChoice, setOpenChoice] = useState<'reminder' | 'frequency' | 'color' | null>(null);
-  const formLocked = saving || noteBusy;
+  const formLocked = saving || noteBusy || Boolean(editing && completingIds.has(editing.id));
   const settingsSummary = [
     subjects.find((subject) => subject.id === subjectId)?.name ?? (subjectId ? editing?.subjectName : null) ?? 'Sem disciplina',
     dueDateInput.trim() || 'Sem data',
@@ -80,6 +120,9 @@ export default function TasksScreen() {
   const refresh = useTaskRefresh(reload, { inline: true, ready: isReady && Boolean(ownerId), scope: `${ownerId}:${showCompleted}` });
 
   function openForm(task?: TaskWithSubject) {
+    if (!focused.current || savingRef.current || (task && pendingCompletions.current.has(task.id))) return;
+    formVersion.current++;
+    invalidateHistory();
     setEditing(task ?? null);
     setTitle(task?.title ?? '');
     setDescription(task?.description ?? '');
@@ -102,7 +145,9 @@ export default function TasksScreen() {
   }
 
   async function save() {
-    if (!ownerId || formLocked) return;
+    if (!ownerId || formLocked || savingRef.current || historyLoading || (editing && pendingCompletions.current.has(editing.id))) return;
+    const isCurrent = captureSession();
+    if (!isCurrent()) return;
     if (noteHasDraft) { Alert.alert('Anotação em edição', 'Salve a anotação ou cancele a edição antes de salvar a atividade.'); return; }
     const dueDate = dueDateInput.trim() ? parseDateInput(dueDateInput) : null;
     const dueTime = dueTimeInput.trim() || null;
@@ -118,7 +163,7 @@ export default function TasksScreen() {
     try { reminderDate(dueDate, dueTime, reminderMinutes); }
     catch (error) { setSettingsExpanded(true); Alert.alert('Horário inválido', userMessage(error, 'Confira o horário.')); return; }
 
-    setSaving(true);
+    savingRef.current = true; setSaving(true); setOpenChoice(null);
     try {
       const input = {
         id: editing?.id, title, description, dueDate, dueTime, reminderMinutes, subjectId: subjectId || null, colorId,
@@ -137,63 +182,94 @@ export default function TasksScreen() {
           anchorDate: keepAnchor ? editing.recurrence!.anchorDate : dueDate, missedPolicy,
         }, editScope);
       }
+      if (!isCurrent()) return;
       if (reminderMinutes !== null) {
-        const permission = await requestReminderPermission(ownerId).catch(() => 'denied' as const);
+        let permission: Awaited<ReturnType<typeof requestReminderPermission>> | null = null;
+        try { permission = await requestReminderPermission(ownerId); }
+        catch { if (isCurrent()) Alert.alert('Não foi possível verificar as notificações', 'A atividade foi salva, mas não foi possível solicitar ou conferir a permissão de notificações. Tente novamente ao editar o lembrete ou confira as configurações do aparelho.'); }
+        if (!isCurrent()) return;
         if (permission === 'denied') Alert.alert('Notificações desativadas', 'A atividade foi salva, mas os lembretes só poderão ser exibidos após você permitir as notificações nas configurações do aparelho.');
         if (permission === 'approximate') Alert.alert('Permitir lembretes no horário', 'Para maior precisão, permita alarmes e lembretes nas configurações do Android. Sem essa permissão, os avisos podem atrasar.', [
           { text: 'Agora não', style: 'cancel' },
-          { text: 'Abrir configurações', onPress: () => { void requestExactReminderPermission().catch(showError); } },
+          { text: 'Abrir configurações', onPress: () => { if (isCurrent()) void requestExactReminderPermission().catch((error) => { if (isCurrent()) showError(error); }); } },
         ]);
-        if (permission !== 'denied') await reconcileReminders(db, ownerId).catch(() => {
-          Alert.alert('Não foi possível programar o lembrete', 'A atividade foi salva. Abra novamente o aplicativo e confira as permissões de notificações.');
+        if (permission !== null && permission !== 'denied') await reconcileReminders(db, ownerId).catch(() => {
+          if (isCurrent()) Alert.alert('Não foi possível programar o lembrete', 'A atividade foi salva. Abra novamente o aplicativo e confira as permissões de notificações.');
         });
       }
+      if (!isCurrent()) return;
       setVisible(false);
       await refresh.retry();
-      void syncNow();
+      if (isCurrent()) void syncNow().catch(() => undefined);
     } catch (error) {
-      setSettingsExpanded(true);
-      Alert.alert('Não foi possível salvar', userMessage(error, 'Tente novamente.'));
+      if (isCurrent()) {
+        setSettingsExpanded(true);
+        Alert.alert('Não foi possível salvar', userMessage(error, 'Tente novamente.'));
+      }
     } finally {
-      setSaving(false);
+      savingRef.current = false;
+      if (mounted.current) setSaving(false);
+    }
+  }
+
+  async function runTaskChange(taskId: string, action: () => Promise<unknown>, isCurrent: () => boolean, errorTitle: string) {
+    if (!isCurrent() || savingRef.current || pendingCompletions.current.has(taskId)) return;
+    savingRef.current = true; setSaving(true); invalidateHistory();
+    try {
+      await action();
+      if (!isCurrent()) return;
+      formVersion.current++;
+      setVisible(false);
+      void syncNow().catch(() => undefined);
+      await refresh.retry();
+    } catch (error) {
+      if (isCurrent()) Alert.alert(errorTitle, userMessage(error, 'Tente novamente.'));
+    } finally {
+      savingRef.current = false;
+      if (mounted.current) setSaving(false);
     }
   }
 
   function remove(task: TaskWithSubject) {
+    const isCurrent = captureFormSession();
+    if (!isCurrent() || formLocked || savingRef.current || pendingCompletions.current.has(task.id)) return;
     if (noteHasDraft) { Alert.alert('Anotação em edição', 'Salve a anotação ou cancele a edição antes de remover a atividade.'); return; }
     if (task.seriesId) {
       Alert.alert('Cancelar ocorrência?', 'Somente esta ocorrência será removida. As outras datas e o histórico continuam disponíveis.', [
         { text: 'Voltar', style: 'cancel' },
         { text: 'Cancelar ocorrência', style: 'destructive', onPress: () => {
-          setSaving(true);
-          void stopRecurringTask(db, ownerId, task.id, 'only').then(async () => {
-            setVisible(false); void syncNow(); await refresh.retry();
-          }).catch(showError).finally(() => setSaving(false));
+          void runTaskChange(task.id, () => stopRecurringTask(db, ownerId, task.id, 'only'), isCurrent, 'Não foi possível cancelar a ocorrência');
         } },
       ]);
       return;
     }
-    Alert.alert('Excluir atividade?', 'Ela será removida das listas e sincronizada com sua conta.', [
+    const description = isGuest ? 'Ela será removida deste aparelho.' : syncStatus === 'offline'
+      ? 'Ela será removida deste aparelho. A exclusão será enviada à sua conta quando houver conexão.'
+      : 'Ela será removida deste aparelho. A exclusão será enviada à sua conta na próxima sincronização.';
+    Alert.alert('Excluir atividade?', description, [
       { text: 'Cancelar', style: 'cancel' },
       { text: 'Excluir', style: 'destructive', onPress: () => {
-        setSaving(true);
-        void deleteTask(db, ownerId, task.id).then(() => {
-          setVisible(false);
-          void syncNow();
-          return refresh.retry();
-        }).catch((error) =>
-          Alert.alert('Não foi possível excluir', userMessage(error, 'Tente novamente.')),
-        ).finally(() => setSaving(false));
+        void runTaskChange(task.id, () => deleteTask(db, ownerId, task.id), isCurrent, 'Não foi possível excluir');
       } },
     ]);
   }
 
   async function toggle(task: TaskWithSubject, completed: boolean) {
+    if (pendingCompletions.current.has(task.id) || savingRef.current) return;
+    const isCurrent = captureSession();
+    if (!isCurrent()) return;
+    pendingCompletions.current.add(task.id);
+    setCompletingIds(new Set(pendingCompletions.current));
     try {
       await setTaskCompleted(db, ownerId, task.id, completed);
-      void syncNow();
+      if (!isCurrent()) return;
+      void syncNow().catch(() => undefined);
       await refresh.retry();
-    } catch (error) { showError(error); }
+    } catch (error) { if (isCurrent()) showError(error); }
+    finally {
+      pendingCompletions.current.delete(task.id);
+      if (mounted.current) setCompletingIds(new Set(pendingCompletions.current));
+    }
   }
 
   function showError(error: unknown) {
@@ -201,35 +277,47 @@ export default function TasksScreen() {
   }
 
   function stopFollowing(task: TaskWithSubject) {
+    const isCurrent = captureFormSession();
+    if (!isCurrent() || formLocked || savingRef.current || pendingCompletions.current.has(task.id)) return;
     if (noteHasDraft) { Alert.alert('Anotação em edição', 'Salve a anotação ou cancele a edição antes de encerrar a repetição.'); return; }
     Alert.alert('Encerrar repetição?', 'As próximas ocorrências pendentes serão canceladas a partir da ocorrência escolhida ou de hoje, se ela já passou. Conclusões e ocorrências anteriores serão preservadas.', [
       { text: 'Voltar', style: 'cancel' },
       { text: 'Encerrar', onPress: () => {
-        setSaving(true);
-        void stopRecurringTask(db, ownerId, task.id, 'following').then(async () => {
-          setVisible(false); void syncNow(); await refresh.retry();
-        }).catch(showError).finally(() => setSaving(false));
+        void runTaskChange(task.id, () => stopRecurringTask(db, ownerId, task.id, 'following'), isCurrent, 'Não foi possível encerrar a repetição');
       } },
     ]);
   }
 
   async function openHistory() {
+    if (!focused.current || !visible || !editing?.recurrenceRootId || formLocked || historyBusy.current) return;
     if (noteHasDraft) { Alert.alert('Anotação em edição', 'Salve a anotação ou cancele a edição antes de abrir o histórico.'); return; }
+    const request = ++historyRequest.current;
+    const rootId = editing.recurrenceRootId;
+    historyBusy.current = true; setHistoryLoading(true); setHistoryError(null);
     try {
       const all = await listTasks(db, ownerId);
-      setRoutineHistory(all.filter((task) => task.recurrenceRootId === editing?.recurrenceRootId &&
+      if (request !== historyRequest.current) return;
+      setRoutineHistory(all.filter((task) => task.recurrenceRootId === rootId &&
         ((task.occurrenceDate ?? '') <= localDateKey() || task.completed || task.status === 'cancelled'))
         .sort((a, b) => (b.occurrenceDate ?? '').localeCompare(a.occurrenceDate ?? '')));
-    } catch (error) { showError(error); }
+    } catch { if (request === historyRequest.current) setHistoryError('Não foi possível carregar o histórico da rotina. Tente novamente.'); }
+    finally { if (request === historyRequest.current) { historyBusy.current = false; setHistoryLoading(false); } }
   }
 
   function closeForm() {
     if (formLocked) return;
+    formVersion.current++;
+    invalidateHistory();
     if (routineHistory) { setRoutineHistory(null); return; }
     if (noteHasDraft) {
+      const isCurrent = captureFormSession();
       Alert.alert('Descartar anotação não salva?', 'O texto em edição ainda não foi salvo.', [
         { text: 'Continuar escrevendo', style: 'cancel' },
-        { text: 'Descartar', style: 'destructive', onPress: () => setVisible(false) },
+        { text: 'Descartar', style: 'destructive', onPress: () => {
+          if (!isCurrent() || savingRef.current) return;
+          formVersion.current++;
+          setVisible(false);
+        } },
       ]);
     } else setVisible(false);
   }
@@ -239,7 +327,7 @@ export default function TasksScreen() {
       <View style={styles.summary}>
         <View>
           <Text style={styles.summaryTitle}>Status geral</Text>
-          <Text style={styles.summaryText}>{refresh.loaded ? `${tasks.length} ${tasks.length === 1 ? 'atividade' : 'atividades'} ${showCompleted ? 'no histórico' : tasks.length === 1 ? 'pendente' : 'pendentes'}` : 'Carregando atividades'}</Text>
+          <Text style={styles.summaryText}>{refresh.loaded ? `${tasks.length} ${tasks.length === 1 ? 'atividade' : 'atividades'} ${showCompleted ? 'no histórico' : tasks.length === 1 ? 'pendente' : 'pendentes'}` : refresh.error ? 'Não foi possível carregar as atividades' : 'Carregando atividades'}</Text>
         </View>
         <View style={styles.summaryIcon}><FontAwesome name="list-alt" size={22} color={palette.danger} /></View>
       </View>
@@ -266,19 +354,23 @@ export default function TasksScreen() {
           return (
             <View key={task.id} style={styles.card}>
               <View style={[styles.accent, { backgroundColor: taskColor }]} />
-              <Pressable style={styles.cardBody} onPress={() => openForm(task)}>
+              <Pressable accessibilityRole="button" accessibilityLabel={`Editar atividade ${task.title}`} disabled={completingIds.has(task.id) || saving}
+                accessibilityState={{ disabled: completingIds.has(task.id) || saving, busy: completingIds.has(task.id) }} style={styles.cardBody} onPress={() => openForm(task)}>
                 <View style={[styles.subjectTag, { backgroundColor: tagColor }]}>
                   <Text style={[styles.subjectText, { color: readableColor(subjectColor, tagColor) }]} numberOfLines={1}>{task.subjectName}{task.subjectArchivedAt ? ' · Arquivada' : ''}</Text>
                 </View>
                 <Text style={[styles.taskTitle, task.completed && styles.completedTitle]}>{task.title}</Text>
                 {task.description ? <Text style={styles.description} numberOfLines={2}>{task.description}</Text> : null}
                 <Text style={styles.date}><FontAwesome name="calendar-o" size={13} color={palette.muted} />  {task.dueDate ? formatDateDisplay(task.dueDate) : 'Sem data'}{task.dueTime ? ` · ${task.dueTime}` : ''}</Text>
+                {completingIds.has(task.id) && <Text accessibilityLiveRegion="polite" style={styles.description}>Atualizando atividade…</Text>}
                 {task.recurrence && <Text style={styles.description}><FontAwesome name="repeat" size={11} /> {FREQUENCY_LABELS[task.recurrence.frequency]}</Text>}
                 {task.status === 'missed' && <Text style={styles.missed}>Não concluída</Text>}
                 {task.status === 'cancelled' && <Text style={styles.description}>Cancelada · anotações preservadas</Text>}
               </Pressable>
               {task.status !== 'cancelled' && <Checkbox
                 accessibilityLabel={`${task.completed ? 'Reabrir' : 'Concluir'} ${task.title}`}
+                disabled={completingIds.has(task.id) || saving}
+                accessibilityState={{ busy: completingIds.has(task.id), disabled: completingIds.has(task.id) || saving }}
                 value={task.completed}
                 onValueChange={(value) => void toggle(task, value)}
                 color={task.completed ? palette.success : undefined}
@@ -325,10 +417,10 @@ export default function TasksScreen() {
                 <Text style={styles.secondaryText}>Ver histórico da rotina</Text>
               </Pressable>}
             </> : <>
-            <FormField label="Título" accessibilityLabel="Título da atividade" value={title} onChangeText={setTitle}
+            <FormField label="Título" accessibilityLabel="Título da atividade" editable={!formLocked} value={title} onChangeText={(value) => { if (!savingRef.current) setTitle(value); }}
               placeholder="Título da atividade..." returnKeyType="next" style={styles.titleInput} />
-            <FormField label="Descrição (opcional)" accessibilityLabel="Descrição da atividade" value={description}
-              onChangeText={setDescription} placeholder="Adicione uma descrição..." multiline style={styles.descriptionInput} />
+            <FormField label="Descrição (opcional)" accessibilityLabel="Descrição da atividade" editable={!formLocked} value={description}
+              onChangeText={(value) => { if (!savingRef.current) setDescription(value); }} placeholder="Adicione uma descrição..." multiline style={styles.descriptionInput} />
             <Pressable accessibilityRole="button" accessibilityLabel="Configurações da atividade"
               accessibilityHint="Disciplina, data, horário, repetição e tema"
               accessibilityState={{ expanded: settingsExpanded, disabled: formLocked }}
@@ -346,14 +438,14 @@ export default function TasksScreen() {
               <View style={styles.subjectChoices}>
                 {(['only', 'following'] as const).filter((scope) => scope === 'only' || (!editing.completed &&
                   (editing.occurrenceDate ?? '') >= localDateKey() && (editing.dueDate ?? '') >= localDateKey())).map((scope) => (
-                  <Pressable key={scope} accessibilityRole="radio" accessibilityState={{ selected: editScope === scope }}
+                  <Pressable key={scope} disabled={formLocked} accessibilityRole="radio" accessibilityState={{ selected: editScope === scope, disabled: formLocked }}
                     onPress={() => { setEditScope(scope); setOpenChoice(null); }} style={[styles.subjectChoice, editScope === scope && styles.subjectChoiceSelected]}>
                     <Text style={[styles.subjectChoiceText, editScope === scope && styles.subjectChoiceTextSelected]}>{scope === 'only' ? 'Somente esta' : 'Esta e as próximas'}</Text>
                   </Pressable>
                 ))}
               </View>
             </>}
-            <SelectField label="Disciplina (opcional)" value={subjectId} onChange={setSubjectId} options={[
+            <SelectField label="Disciplina (opcional)" disabled={formLocked} value={subjectId} onChange={setSubjectId} options={[
               { value: '', label: 'Sem disciplina' },
               ...subjects.filter((subject) => !subject.archivedAt || subject.id === editing?.subjectId)
                 .map((subject) => ({ value: subject.id, label: `${subject.name}${subject.archivedAt ? ' · Arquivada' : ''}` })),
@@ -361,23 +453,24 @@ export default function TasksScreen() {
             <View style={styles.dateTimeRow}>
             <View style={styles.dateColumn}>
             <DateField
+              disabled={formLocked}
               label={frequency === 'none' ? 'Data' : editing?.seriesId && editScope === 'only' ? 'Data da ocorrência' : 'Data inicial'}
               value={dueDateInput}
               onChangeText={setDueDateInput}
             />
             </View>
             <View style={styles.timeColumn}>
-            <FormField label="Horário" value={dueTimeInput} onChangeText={(value) => setDueTimeInput(formatTimeInput(value))}
+            <FormField label="Horário" editable={!formLocked} value={dueTimeInput} onChangeText={(value) => { if (!savingRef.current) setDueTimeInput(formatTimeInput(value)); }}
               placeholder="HH:MM" keyboardType="number-pad" maxLength={5} />
             </View>
             </View>
-            {dueDateInput && frequency === 'none' ? <Pressable accessibilityRole="button" onPress={() => { setDueDateInput(''); setDueTimeInput(''); }} style={styles.clearDate}>
+            {dueDateInput && frequency === 'none' ? <Pressable disabled={formLocked} accessibilityRole="button" onPress={() => { if (!savingRef.current) { setDueDateInput(''); setDueTimeInput(''); } }} style={styles.clearDate}>
               <Text style={styles.clearDateText}>Deixar sem data</Text>
             </Pressable> : null}
             <View style={styles.compactRow}>
               <View style={styles.compactField}>
                 <Text style={styles.compactLabel}>Lembrete</Text>
-                <Pressable accessibilityRole="button" accessibilityLabel="Lembrete" accessibilityState={{ expanded: openChoice === 'reminder' }}
+                <Pressable disabled={formLocked} accessibilityRole="button" accessibilityLabel="Lembrete" accessibilityState={{ expanded: openChoice === 'reminder', disabled: formLocked }}
                   onPress={() => { Keyboard.dismiss(); setOpenChoice(openChoice === 'reminder' ? null : 'reminder'); }} style={styles.compactControl}>
                   <Text numberOfLines={2} style={styles.compactValue}>{reminderMinutes === null ? 'Desativado' : reminderMinutes === 0 ? 'No horário' : reminderMinutes === 60 ? '1 hora antes' : `${reminderMinutes} min antes`}</Text>
                   <FontAwesome name={openChoice === 'reminder' ? 'angle-up' : 'angle-down'} size={16} color={palette.muted} />
@@ -386,8 +479,8 @@ export default function TasksScreen() {
               <View style={styles.compactField}>
                 <Text style={styles.compactLabel}>Repetição</Text>
                 <Pressable accessibilityRole="button" accessibilityLabel="Repetição"
-                  accessibilityState={{ expanded: openChoice === 'frequency', disabled: Boolean((editing?.seriesId && editScope === 'only') || editing?.completed) }}
-                  disabled={Boolean((editing?.seriesId && editScope === 'only') || editing?.completed)}
+                  accessibilityState={{ expanded: openChoice === 'frequency', disabled: Boolean(formLocked || (editing?.seriesId && editScope === 'only') || editing?.completed) }}
+                  disabled={Boolean(formLocked || (editing?.seriesId && editScope === 'only') || editing?.completed)}
                   onPress={() => { Keyboard.dismiss(); setOpenChoice(openChoice === 'frequency' ? null : 'frequency'); }} style={styles.compactControl}>
                   <Text numberOfLines={2} style={styles.compactValue}>{FREQUENCY_LABELS[frequency]}</Text>
                   <FontAwesome name={openChoice === 'frequency' ? 'angle-up' : 'angle-down'} size={16} color={palette.muted} />
@@ -395,19 +488,19 @@ export default function TasksScreen() {
               </View>
               <View style={styles.compactField}>
                 <Text style={styles.compactLabel}>Cor</Text>
-                <Pressable accessibilityRole="button" accessibilityLabel="Escolher cor da atividade"
-                  accessibilityState={{ expanded: openChoice === 'color' }} onPress={() => { Keyboard.dismiss(); setOpenChoice(openChoice === 'color' ? null : 'color'); }} style={styles.compactControl}>
+                <Pressable disabled={formLocked} accessibilityRole="button" accessibilityLabel="Escolher cor da atividade"
+                  accessibilityState={{ expanded: openChoice === 'color', disabled: formLocked }} onPress={() => { Keyboard.dismiss(); setOpenChoice(openChoice === 'color' ? null : 'color'); }} style={styles.compactControl}>
                   <View style={[styles.colorDot, { backgroundColor: SUBJECT_COLORS.find((color) => color.id === colorId)?.value }]} />
                   <FontAwesome name={openChoice === 'color' ? 'angle-up' : 'angle-down'} size={16} color={palette.muted} />
                 </Pressable>
               </View>
             </View>
-            {openChoice === 'reminder' && <ChoicePopup title="Lembrete" onClose={() => setOpenChoice(null)}><SelectOptionList
+            {openChoice === 'reminder' && !formLocked && <ChoicePopup title="Lembrete" onClose={() => setOpenChoice(null)}><SelectOptionList
               value={reminderMinutes === null ? 'off' : String(reminderMinutes)}
               onChange={(value) => { setReminderMinutes(value === 'off' ? null : Number(value) as ReminderOffset); setOpenChoice(null); }}
               options={REMINDER_OFFSETS.map((offset) => ({ value: offset === null ? 'off' : String(offset),
                 label: offset === null ? 'Desativado' : offset === 0 ? 'No horário' : offset === 60 ? '1 hora antes' : `${offset} min antes` }))} /></ChoicePopup>}
-            {openChoice === 'frequency' && <ChoicePopup title="Repetição" onClose={() => setOpenChoice(null)}><SelectOptionList value={frequency}
+            {openChoice === 'frequency' && !formLocked && <ChoicePopup title="Repetição" onClose={() => setOpenChoice(null)}><SelectOptionList value={frequency}
               options={(Object.keys(FREQUENCY_LABELS) as FrequencyChoice[]).filter((value) => !editing?.seriesId || value !== 'none')
                 .map((value) => ({ value, label: FREQUENCY_LABELS[value] }))}
               onChange={(value) => { setFrequency(value); setOpenChoice(null);
@@ -416,10 +509,11 @@ export default function TasksScreen() {
                   setWeekdays([date ? dateFromKey(date).getDay() : new Date().getDay()]);
                 }
               }} /></ChoicePopup>}
-            {openChoice === 'color' && <ChoicePopup title="Cor da atividade" onClose={() => setOpenChoice(null)}><ColorOptions value={colorId} onChange={(value) => { setColorId(value); setOpenChoice(null); }} /></ChoicePopup>}
+            {openChoice === 'color' && !formLocked && <ChoicePopup title="Cor da atividade" onClose={() => setOpenChoice(null)}><ColorOptions value={colorId} onChange={(value) => { setColorId(value); setOpenChoice(null); }} /></ChoicePopup>}
             {Platform.OS === 'web' && reminderMinutes !== null && <Text style={styles.reminderHint}>Os lembretes são exibidos no aplicativo do celular.</Text>}
             {Platform.OS !== 'web' && reminderMinutes !== null && frequency !== 'none' && <Text style={styles.reminderHint}>Abra o aplicativo periodicamente para renovar os lembretes das próximas ocorrências.</Text>}
             {(!editing?.seriesId || editScope === 'following') && !editing?.completed && <RecurrenceOptions
+              disabled={formLocked}
               frequency={frequency} weekdays={weekdays} onWeekdaysChange={setWeekdays} endDate={endDateInput}
               onEndDateChange={setEndDateInput} missedPolicy={missedPolicy} onMissedPolicyChange={setMissedPolicy} />}
             {editing?.seriesId && <Pressable disabled={formLocked} style={styles.clearDate} onPress={() => stopFollowing(editing)}>
@@ -428,13 +522,15 @@ export default function TasksScreen() {
             </View>}
             {visible && <TaskNotes key={editing?.id ?? 'new'} taskId={editing?.id} disabled={saving}
               onBusyChange={setNoteBusy} onDraftChange={setNoteHasDraft} />}
-            {editing?.seriesId && <Pressable disabled={formLocked} style={styles.historyLink} onPress={() => void openHistory()}>
+            {historyLoading && <Text accessibilityLiveRegion="polite" style={styles.description}>Carregando histórico da rotina…</Text>}
+            {historyError && <Text accessibilityRole="alert" style={styles.missed}>{historyError}</Text>}
+            {editing?.seriesId && <Pressable accessibilityRole="button" accessibilityLabel="Ver histórico da rotina" accessibilityState={{ busy: historyLoading, disabled: formLocked || historyLoading }} disabled={formLocked || historyLoading} style={styles.historyLink} onPress={() => void openHistory()}>
               <FontAwesome name="history" size={15} color={palette.secondary} /><Text style={styles.clearDateText}>Ver histórico da rotina</Text>
             </Pressable>}
             </>}
           </ScrollView>
           {!routineHistory && editing?.status !== 'cancelled' && <SafeAreaView edges={['bottom']} style={styles.saveFooter}>
-            <PrimaryButton label={editing ? 'Salvar alterações' : 'Salvar atividade'} onPress={() => void save()} loading={saving} disabled={noteBusy} />
+            <PrimaryButton label={editing ? 'Salvar alterações' : 'Salvar atividade'} onPress={() => void save()} loading={saving} disabled={noteBusy || historyLoading} />
           </SafeAreaView>}
         </KeyboardAvoidingView>
       </Modal>

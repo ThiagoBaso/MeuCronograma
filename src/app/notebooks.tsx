@@ -17,27 +17,33 @@ export default function NotebooksScreen() {
   const db = useSQLiteContext();
   const router = useRouter();
   const { ownerId, isReady, syncStatus } = useAuth();
-  const [notes, setNotes] = useState<NotebookNote[]>([]);
   const [query, setQuery] = useState('');
   const [favoritesOnly, setFavoritesOnly] = useState(false);
-  const [labels, setLabels] = useState<NoteLabel[]>([]);
   const [labelId, setLabelId] = useState<string | null>(null);
-  const [labeledIds, setLabeledIds] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const reload = useCallback(async () => {
+  const [snapshot, setSnapshot] = useState<{ ownerId: string; labelId: string | null; notes: NotebookNote[]; labels: NoteLabel[]; labeledIds: string[] } | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [failure, setFailure] = useState<{ ownerId: string; message: string } | null>(null);
+  const reload = useCallback(async (isCurrent: () => boolean) => {
     if (!isReady || !ownerId) return;
+    setRefreshing(true);
     try {
-      setNotes(await listNotebookNotes(db, ownerId));
-      setLabels(await listLabels(db, ownerId));
-      setLabeledIds(labelId ? await noteIdsForLabel(db, ownerId, labelId) : []);
-      setError(null);
+      const [notes, labels, labeledIds] = await Promise.all([
+        listNotebookNotes(db, ownerId), listLabels(db, ownerId),
+        labelId ? noteIdsForLabel(db, ownerId, labelId) : Promise.resolve([]),
+      ]);
+      if (!isCurrent()) return;
+      setSnapshot({ ownerId, labelId, notes, labels, labeledIds });
+      setFailure(null);
     } catch {
-      setError('Não foi possível carregar as anotações.');
-    } finally { setLoading(false); }
+      if (isCurrent()) setFailure({ ownerId, message: 'Não foi possível atualizar as anotações. Os resultados anteriores foram mantidos.' });
+    } finally { if (isCurrent()) setRefreshing(false); }
   }, [db, ownerId, isReady, syncStatus, labelId]);
-  useTaskRefresh(reload);
-  const results = filterNotebookNotes(notes, query, favoritesOnly).filter((note) => !labelId || labeledIds.includes(note.id));
+  const refresh = useTaskRefresh(reload, { inline: true, ready: isReady && Boolean(ownerId), scope: `${ownerId}:${labelId}` });
+  const current = isReady && snapshot?.ownerId === ownerId ? snapshot : null;
+  const labels = current?.labels ?? [];
+  const error = failure?.ownerId === ownerId ? failure.message : null;
+  const previousFilter = Boolean(current && current.labelId !== labelId);
+  const results = filterNotebookNotes(current?.notes ?? [], query, favoritesOnly).filter((note) => !current?.labelId || current.labeledIds.includes(note.id));
 
   return <View style={styles.screen}>
     <Stack.Screen options={{ title: 'Anotações', headerRight: () =>
@@ -64,14 +70,17 @@ export default function NotebooksScreen() {
         {labels.map((label) => <Pressable key={label.id} accessibilityRole="button" accessibilityState={{ selected: labelId === label.id }} onPress={() => setLabelId(label.id)} style={[styles.filter, labelId === label.id && styles.selected]}><Text style={[styles.filterText, labelId === label.id && styles.selectedText]}>{label.name}</Text></Pressable>)}
       </ScrollView>}
     </View>
-    {loading ? <ActivityIndicator accessibilityLabel="Carregando anotações" color={palette.accent} style={styles.feedback} />
-      : error ? <View style={styles.feedback}>
-        <EmptyState title="Não foi possível carregar" description={error} />
-        <Pressable accessibilityRole="button" onPress={() => void reload()}><Text style={styles.retry}>Tentar novamente</Text></Pressable>
-      </View> : <ScrollView contentContainerStyle={styles.results} keyboardShouldPersistTaps="handled">
-        {results.length === 0 ? <EmptyState title={labelId || query.trim() ? 'Nenhuma anotação encontrada' : favoritesOnly ? 'Nenhuma anotação favorita' : 'Seus cadernos começam nas disciplinas'}
+    {error && <View style={styles.feedback}>
+      <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.subject}>{current ? error : 'Não foi possível carregar as anotações.'}</Text>
+      <Pressable accessibilityRole="button" disabled={refreshing} onPress={() => void refresh.retry()}><Text style={styles.retry}>Tentar novamente</Text></Pressable>
+    </View>}
+    {!current && !error ? <ActivityIndicator accessibilityLabel="Carregando anotações" color={palette.accent} style={styles.feedback} />
+      : current && <ScrollView contentContainerStyle={styles.results} keyboardShouldPersistTaps="handled">
+        {refreshing && <Text accessibilityLiveRegion="polite" style={styles.subject}>Atualizando anotações…</Text>}
+        {previousFilter && <Text accessibilityLiveRegion="polite" style={styles.subject}>Exibindo os resultados do filtro anterior até atualizar a consulta.</Text>}
+        {results.length === 0 ? (!error && !refreshing && !previousFilter && <EmptyState title={labelId || query.trim() ? 'Nenhuma anotação encontrada' : favoritesOnly ? 'Nenhuma anotação favorita' : 'Seus cadernos começam nas disciplinas'}
           description={labelId ? 'Experimente outra etiqueta ou altere os filtros.' : query.trim() ? 'Busque por título, trecho ou disciplina. Para etiquetas, use os filtros acima.' : favoritesOnly ? 'Abra o menu de três pontos de uma anotação e escolha “Adicionar aos favoritos”.' : 'Crie uma anotação dentro de uma disciplina.'} />
-          : results.map((note) => <Pressable key={note.id} accessibilityRole="button"
+          ) : results.map((note) => <Pressable key={note.id} accessibilityRole="button"
             accessibilityLabel={`Abrir anotação ${note.title} de ${note.subjectName}`}
             onPress={() => router.push({ pathname: '/notes/[id]', params: { id: note.id } })} style={styles.note}>
             <FontAwesome name={note.favoritedAt ? 'star' : 'file-text-o'} size={18} color={note.favoritedAt ? palette.warning : palette.muted} />
@@ -82,12 +91,12 @@ export default function NotebooksScreen() {
             </View>
             <FontAwesome name="angle-right" size={18} color={palette.muted} />
           </Pressable>)}
-        {results.length === 0 && !query.trim() && !labelId && !favoritesOnly && <Pressable accessibilityRole="button"
+        {results.length === 0 && !error && !refreshing && !previousFilter && !query.trim() && !labelId && !favoritesOnly && <Pressable accessibilityRole="button"
           onPress={() => router.push('/(tabs)/subjects')} style={styles.emptyAction}>
           <Text style={styles.retry}>Ir para disciplinas</Text>
         </Pressable>}
         {results.length === 0 && Boolean(query.trim() || labelId || favoritesOnly) && <Pressable accessibilityRole="button"
-          onPress={() => { setQuery(''); setLabelId(null); setFavoritesOnly(false); setLabeledIds([]); }}>
+          onPress={() => { setQuery(''); setLabelId(null); setFavoritesOnly(false); }}>
           <Text style={styles.retry}>Limpar busca e filtros</Text>
         </Pressable>}
       </ScrollView>}

@@ -1,6 +1,6 @@
 import { userMessage } from '@/features/userMessage';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSQLiteContext } from 'expo-sqlite';
@@ -48,7 +48,7 @@ export default function AppearanceScreen() {
 function AppearanceSettings() {
   const db = useSQLiteContext();
   const { ownerId, syncNow } = useAuth();
-  const { palette, selection, themes, ready, select } = useAppearance();
+  const { palette, selection, themes, ready, loaded, loadError, loading, retry, select } = useAppearance();
   const styles = useThemedStyles(createStyles);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [advanced, setAdvanced] = useState(false);
@@ -56,27 +56,72 @@ function AppearanceSettings() {
   const [pendingDelete, setPendingDelete] = useState<CustomTheme | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const running = useRef(false);
+  const active = useRef(true);
   const [colorTarget, setColorTarget] = useState<ColorTarget | null>(null);
   const [showColorPicker, setShowColorPicker] = useState(false);
   const [savedColors, setSavedColors] = useState<string[]>([]);
-
-  useEffect(() => {
-    let active = true;
-    void readThemeColorChoices(db, ownerId).then((colors) => { if (active) setSavedColors(colors); })
-      .catch(() => { if (active) setError('Não foi possível carregar as cores salvas.'); });
-    return () => { active = false; };
+  const [colorsError, setColorsError] = useState('');
+  const [colorsLoading, setColorsLoading] = useState(false);
+  const colorsReading = useRef(false);
+  const colorsRequest = useRef(0);
+  const colorWrites = useRef(new Set<string>());
+  const [savingColors, setSavingColors] = useState(new Set<string>());
+  const [failedColors, setFailedColors] = useState<string[]>([]);
+  const reloadColors = useCallback(async () => {
+    if (!active.current || colorsReading.current || colorWrites.current.size > 0) return;
+    colorsReading.current = true;
+    const request = ++colorsRequest.current;
+    setColorsLoading(true);
+    try {
+      const colors = await readThemeColorChoices(db, ownerId);
+      if (active.current && request === colorsRequest.current) { setSavedColors(colors); setColorsError(''); }
+    } catch {
+      if (active.current && request === colorsRequest.current) setColorsError('Não foi possível carregar as cores salvas.');
+    } finally {
+      if (request === colorsRequest.current) {
+        colorsReading.current = false;
+        if (active.current) setColorsLoading(false);
+      }
+    }
   }, [db, ownerId]);
 
+  useEffect(() => {
+    active.current = true;
+    void reloadColors();
+    return () => { active.current = false; colorsRequest.current++; colorsReading.current = false; };
+  }, [reloadColors]);
+
+  async function saveColor(value: string) {
+    if (!active.current || colorWrites.current.has(value)) return;
+    const request = ++colorsRequest.current;
+    colorsReading.current = false; setColorsLoading(false);
+    colorWrites.current.add(value); setSavingColors(new Set(colorWrites.current));
+    try {
+      const colors = await addThemeColorChoice(db, ownerId, value);
+      if (!active.current) return;
+      if (request === colorsRequest.current) { setSavedColors(colors); setColorsError(''); }
+      setFailedColors((previous) => previous.filter((color) => color !== value));
+    } catch {
+      if (active.current) setFailedColors((previous) => [...new Set([...previous, value])]);
+    } finally {
+      colorWrites.current.delete(value);
+      if (active.current) setSavingColors(new Set(colorWrites.current));
+    }
+  }
+
   async function run(action: () => Promise<unknown>) {
-    if (!ready || busy) return;
+    if (!ready || !loaded || running.current || !active.current) return;
+    running.current = true;
     setBusy(true);
     setError('');
     try { await action(); }
-    catch (problem) { setError(userMessage(problem, 'Não foi possível atualizar a aparência.')); }
-    finally { setBusy(false); }
+    catch (problem) { if (active.current) setError(userMessage(problem, 'Não foi possível atualizar a aparência.')); }
+    finally { running.current = false; if (active.current) setBusy(false); }
   }
 
   function edit(theme?: CustomTheme) {
+    if (!ready || !loaded || running.current) return;
     const base = palette.isDark ? 'dark' : 'light';
     setError('');
     setAdvanced(false);
@@ -85,11 +130,13 @@ function AppearanceSettings() {
   }
 
   function chooseBase(base: ThemeBase) {
+    if (running.current || !active.current) return;
     setDraft((current) => current && current.base !== base ? { ...current, base, colors: BASE_COLORS[base] } : current);
     setError('');
   }
 
   function changeColor(target: ColorTarget, value: string) {
+    if (running.current || !active.current) return;
     setDraft((current) => {
       if (!current) return current;
       if (!target.advanced) return { ...current, colors: { ...current.colors, [target.key]: value } };
@@ -108,9 +155,9 @@ function AppearanceSettings() {
     return <View key={target.key} style={styles.colorField}>
       <Text style={styles.colorLabel}>{target.label}</Text>
       <View style={styles.colorInputRow}>
-        <Pressable accessibilityRole="button" accessibilityLabel={`Escolher ${target.label}`}
-          onPress={() => setColorTarget(target)} style={[styles.colorSample, { backgroundColor: /^#[0-9a-f]{6}$/i.test(sample) ? sample : palette.surface }]} />
-        <TextInput accessibilityLabel={target.label} value={value} maxLength={7} style={styles.colorInput}
+        <Pressable disabled={busy} accessibilityRole="button" accessibilityLabel={`Escolher ${target.label}`}
+          onPress={() => { if (!running.current) setColorTarget(target); }} style={[styles.colorSample, { backgroundColor: /^#[0-9a-f]{6}$/i.test(sample) ? sample : palette.surface }]} />
+        <TextInput accessibilityLabel={target.label} editable={!busy} value={value} maxLength={7} style={styles.colorInput}
           placeholder={target.advanced ? 'Auto' : '#RRGGBB'} placeholderTextColor={palette.placeholder}
           autoCapitalize="characters" autoCorrect={false} onChangeText={(text) => changeColor(target, text)} />
       </View>
@@ -139,13 +186,33 @@ function AppearanceSettings() {
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      {!!loadError && <View>
+        <Text accessibilityRole="alert" style={styles.error}>{loadError}</Text>
+        <Text style={styles.muted}>{loaded ? 'O último visual carregado foi mantido.' : 'O app está usando um visual temporário. Sua preferência não foi alterada.'}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Tentar carregar aparência novamente" disabled={loading}
+          accessibilityState={{ busy: loading, disabled: loading }} style={styles.linkButton} onPress={retry}><Text style={styles.link}>Tentar carregar aparência novamente</Text></Pressable>
+      </View>}
+      {failedColors.map((value) => <View key={value}>
+        <Text accessibilityRole="alert" style={styles.error}>Não foi possível guardar a cor {value} para uso futuro.</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel={`Tentar guardar cor ${value} novamente`} disabled={busy || savingColors.has(value)}
+          accessibilityState={{ busy: savingColors.has(value), disabled: busy || savingColors.has(value) }} style={styles.linkButton} onPress={() => void saveColor(value)}>
+          <Text style={styles.link}>Tentar guardar cor novamente</Text>
+        </Pressable>
+      </View>)}
+      {!!colorsError && <View>
+        <Text accessibilityRole="alert" style={styles.error}>{colorsError}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Tentar carregar cores salvas novamente" disabled={colorsLoading || savingColors.size > 0}
+          accessibilityState={{ busy: colorsLoading, disabled: colorsLoading || savingColors.size > 0 }} style={styles.linkButton} onPress={() => void reloadColors()}>
+          <Text style={styles.link}>{colorsLoading ? 'Carregando cores…' : 'Tentar carregar cores salvas novamente'}</Text>
+        </Pressable>
+      </View>}
       {draft ? <>
         <Text style={styles.heading}>{draft.id ? 'Editar tema' : 'Novo tema'}</Text>
         <FormField label="Nome" accessibilityLabel="Nome do tema" placeholder="Ex.: Grafite e azul"
-          value={draft.name} maxLength={80} onChangeText={(name) => setDraft({ ...draft, name })} />
+          value={draft.name} editable={!busy} maxLength={80} onChangeText={(name) => { if (!running.current) setDraft({ ...draft, name }); }} />
         <Text style={styles.label}>Base</Text>
         <View style={styles.modes}>{(['light', 'dark'] as const).map((base) =>
-          <Pressable key={base} accessibilityRole="radio" accessibilityState={{ selected: draft.base === base }}
+          <Pressable key={base} disabled={busy} accessibilityRole="radio" accessibilityState={{ selected: draft.base === base, disabled: busy }}
             style={[styles.mode, draft.base === base && styles.selected]} onPress={() => chooseBase(base)}>
             <Text style={styles.label}>{base === 'light' ? 'Clara' : 'Escura'}</Text>
           </Pressable>)}</View>
@@ -153,15 +220,15 @@ function AppearanceSettings() {
           {colorField({ key: 'primary', label: 'Cor primária', advanced: false })}
           {colorField({ key: 'secondary', label: 'Cor secundária', advanced: false })}
         </View>
-        <Pressable style={styles.linkButton} accessibilityRole="button" accessibilityState={{ expanded: advanced }}
-          onPress={() => setAdvanced(!advanced)}><Text style={styles.link}>Opções avançadas</Text></Pressable>
+        <Pressable disabled={busy} style={styles.linkButton} accessibilityRole="button" accessibilityState={{ expanded: advanced, disabled: busy }}
+          onPress={() => { if (!running.current) setAdvanced(!advanced); }}><Text style={styles.link}>Opções avançadas</Text></Pressable>
         {advanced && <>
           {ADVANCED_GROUPS.map(({ title, fields, baseFields }) => {
             const expanded = expandedGroups.includes(title);
             return <View key={title}>
-              <Pressable style={styles.groupButton} accessibilityRole="button" accessibilityState={{ expanded }}
-                onPress={() => setExpandedGroups((current) => expanded
-                  ? current.filter((group) => group !== title) : [...current, title])}>
+              <Pressable disabled={busy} style={styles.groupButton} accessibilityRole="button" accessibilityState={{ expanded, disabled: busy }}
+                onPress={() => { if (!running.current) setExpandedGroups((current) => expanded
+                  ? current.filter((group) => group !== title) : [...current, title]); }}>
                 <Text style={styles.label}>{title}</Text>
                 <FontAwesome name={expanded ? 'chevron-up' : 'chevron-down'} size={12} color={palette.muted} />
               </Pressable>
@@ -170,7 +237,8 @@ function AppearanceSettings() {
                   {baseFields?.map(([key, label]) => colorField({ key, label, advanced: false }))}
                   {fields.map(([key, label]) => colorField({ key, label, advanced: true }))}
                 </View>
-                <Pressable style={styles.linkButton} accessibilityRole="button" onPress={() => {
+                <Pressable disabled={busy} style={styles.linkButton} accessibilityRole="button" onPress={() => {
+                  if (running.current) return;
                   const colors = { ...draft.colors.advanced };
                   fields.forEach(([key]) => delete colors[key]);
                   const restored = { ...draft.colors, advanced: colors };
@@ -180,8 +248,8 @@ function AppearanceSettings() {
               </>}
             </View>;
           })}
-          <Pressable style={styles.linkButton} accessibilityRole="button"
-            onPress={() => setDraft({ ...draft, colors: BASE_COLORS[draft.base] })}><Text style={styles.link}>Restaurar cores da base</Text></Pressable>
+          <Pressable disabled={busy} style={styles.linkButton} accessibilityRole="button"
+            onPress={() => { if (!running.current) setDraft({ ...draft, colors: BASE_COLORS[draft.base] }); }}><Text style={styles.link}>Restaurar cores da base</Text></Pressable>
         </>}
         <View style={[styles.preview, { backgroundColor: preview.background, borderColor: preview.border }]}>
           <Text style={[styles.label, { color: preview.text }]}>Prévia</Text>
@@ -221,16 +289,17 @@ function AppearanceSettings() {
         {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
         <PrimaryButton label="Salvar tema" loading={busy} disabled={!!contrastMessage || !draft.name.trim()} onPress={() => void run(async () => {
           await saveCustomTheme(db, ownerId, { ...draft, colors: normalizeColors(draft.colors) });
+          if (!active.current) return;
           setDraft(null);
-          void syncNow();
+          void syncNow().catch(() => undefined);
         })} />
-        <Pressable accessibilityRole="button" disabled={busy} style={styles.linkButton} onPress={() => { setDraft(null); setError(''); }}>
+        <Pressable accessibilityRole="button" disabled={busy} style={styles.linkButton} onPress={() => { if (!running.current) { setDraft(null); setError(''); } }}>
           <Text style={styles.link}>Cancelar edição</Text>
         </Pressable>
       </> : <>
         <View style={styles.modes}>
-          {MODES.map(({ id, label, icon }) => <Pressable key={id} accessibilityRole="radio" disabled={!ready || busy}
-            accessibilityState={{ selected: selection.mode === id }} style={[styles.mode, selection.mode === id && styles.selected]}
+          {MODES.map(({ id, label, icon }) => <Pressable key={id} accessibilityRole="radio" accessibilityLabel={label} disabled={!ready || !loaded || busy}
+            accessibilityState={{ selected: loaded && selection.mode === id, disabled: !ready || !loaded || busy }} style={[styles.mode, loaded && selection.mode === id && styles.selected]}
             onPress={() => void run(() => select({ mode: id }))}>
             <FontAwesome name={icon} size={19} color={selection.mode === id ? palette.selectedText : palette.muted} />
             <Text style={styles.label}>{label}</Text>
@@ -258,19 +327,20 @@ function AppearanceSettings() {
           </View>;
         })}
         {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
-        <PrimaryButton label="Criar tema" disabled={!ready || busy} onPress={() => edit()} />
+        <PrimaryButton label="Criar tema" disabled={!ready || !loaded || busy} onPress={() => edit()} />
       </>}
-      {pendingDelete && <ChoicePopup title="Excluir tema?" onClose={() => { if (!busy) setPendingDelete(null); }}>
+      {pendingDelete && <ChoicePopup title="Excluir tema?" onClose={() => { if (!running.current) setPendingDelete(null); }}>
         <Text style={styles.muted}>{pendingDelete.name}</Text>
         {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
-        <Pressable accessibilityRole="button" disabled={busy} style={styles.linkButton}
+        <Pressable accessibilityRole="button" accessibilityLabel="Excluir tema" disabled={busy} style={styles.linkButton}
           onPress={() => void run(async () => {
             await deleteCustomTheme(db, ownerId, pendingDelete.id);
+            if (!active.current) return;
             setPendingDelete(null);
-            void syncNow();
+            void syncNow().catch(() => undefined);
           })}><Text style={styles.error}>Excluir tema</Text></Pressable>
       </ChoicePopup>}
-      {colorTarget && draft && !showColorPicker && <ChoicePopup title={colorTarget.label} onClose={() => setColorTarget(null)}>
+      {colorTarget && draft && !showColorPicker && !busy && <ChoicePopup title={colorTarget.label} onClose={() => setColorTarget(null)}>
         <View style={styles.quickColors}>
           <Pressable accessibilityRole="button" accessibilityLabel="Adicionar cor personalizada" onPress={() => setShowColorPicker(true)}>
             <LinearGradient colors={['#FF3B30', '#FFC400', '#21D66F', '#00BFFF', '#814DFF', '#FF3B30']}
@@ -287,17 +357,17 @@ function AppearanceSettings() {
           changeColor(colorTarget, ''); setColorTarget(null);
         }}><Text style={styles.link}>Usar cor automática</Text></Pressable>}
       </ChoicePopup>}
-      {colorTarget && draft && showColorPicker && <ThemeColorPicker key={`${colorTarget.advanced}:${colorTarget.key}`}
+      {colorTarget && draft && showColorPicker && !busy && <ThemeColorPicker key={`${colorTarget.advanced}:${colorTarget.key}`}
         label={colorTarget.label}
         initialColor={colorTarget.advanced
           ? draft.colors.advanced?.[colorTarget.key] ?? preview[colorTarget.key === 'header' ? 'chrome' : colorTarget.key === 'headerText' ? 'onChrome' : colorTarget.key]
           : draft.colors[colorTarget.key]}
         onClose={() => setShowColorPicker(false)} onApply={(value) => {
+          if (running.current || !active.current) return;
           changeColor(colorTarget, value);
           setColorTarget(null);
           setShowColorPicker(false);
-          void addThemeColorChoice(db, ownerId, value).then(setSavedColors)
-            .catch(() => setError('Não foi possível guardar a cor para uso futuro.'));
+          void saveColor(value);
         }} />}
     </ScrollView>
   );

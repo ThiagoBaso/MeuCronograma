@@ -3,7 +3,7 @@ import type { Palette } from '@/features/appearance/palette';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SUBJECT_COLORS, type ColorId } from '@/types/domain';
 
-export function ColorOptions({ value, onChange }: { value: ColorId; onChange: (id: ColorId) => void }) {
+export function ColorOptions({ value, onChange, disabled = false }: { value: ColorId; onChange: (id: ColorId) => void; disabled?: boolean }) {
   const styles = useThemedStyles(createStyles);
   return (
     <View style={styles.container}>
@@ -18,9 +18,10 @@ export function ColorOptions({ value, onChange }: { value: ColorId; onChange: (i
           <Pressable
             key={color.id}
             accessibilityRole="radio"
-            accessibilityState={{ selected: value === color.id }}
+            accessibilityState={{ selected: value === color.id, disabled }}
+            disabled={disabled}
             accessibilityLabel={`Cor ${color.id}`}
-            onPress={() => onChange(color.id)}
+            onPress={() => { if (!disabled) onChange(color.id); }}
             style={[styles.option, value === color.id && styles.selected]}
           >
             <View style={[styles.dot, { backgroundColor: color.value }]} />

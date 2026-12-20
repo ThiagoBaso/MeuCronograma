@@ -11,12 +11,13 @@ export type AttachmentBridge = {
 };
 export const AttachmentContext = createContext<AttachmentBridge>({ downloadOnWeb: false });
 
-function AttachmentContent({ id, name, size, image, onRemove }: { id: string; name: string; size: number; image: boolean; onRemove: () => void }) {
+export function AttachmentContent({ id, name, size, image, onRemove }: { id: string; name: string; size: number; image: boolean; onRemove: () => void }) {
   const { onResolveAttachment, onOpenAttachment, downloadOnWeb, editable } = useContext(AttachmentContext);
   const [asset, setAsset] = useState<AttachmentPresentation | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [openError, setOpenError] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
+  const openingRef = useRef(false);
   const [attempt, setAttempt] = useState(0);
   const [ready, setReady] = useState(!image);
   const container = useRef<HTMLDivElement>(null);
@@ -50,28 +51,28 @@ function AttachmentContent({ id, name, size, image, onRemove }: { id: string; na
   }, [id, image, ready, attempt, onResolveAttachment]);
 
   async function open() {
-    if (!onOpenAttachment || opening) return;
+    if (!onOpenAttachment || openingRef.current) return;
+    openingRef.current = true;
     setOpening(true);
-    setOpenError(null);
-    try { await onOpenAttachment(id); }
+    try { await onOpenAttachment(id); setOpenError(null); }
     catch (failure) { setOpenError(userMessage(failure, 'Não foi possível abrir o arquivo.')); }
-    finally { setOpening(false); }
+    finally { openingRef.current = false; setOpening(false); }
   }
 
   return <div ref={container} className={image ? 'mc-note-attachment mc-note-image' : 'mc-note-attachment mc-note-file'} contentEditable={false}>
     {image && !error && (asset?.src
       ? <img src={asset.src} alt={asset.name} loading="lazy" onError={() => setError('Não foi possível exibir esta imagem. Você ainda pode abrir o arquivo.')} />
-      : <div className="mc-note-image-placeholder">{ready ? 'Carregando imagem…' : name}</div>)}
+      : <div className="mc-note-image-placeholder" role={ready ? 'status' : undefined} aria-live="polite" aria-label={ready ? `Carregando imagem ${name}` : undefined}>{ready ? 'Carregando imagem…' : name}</div>)}
     <div className="mc-note-attachment-row">
       {!image && <span aria-hidden="true" className="mc-note-file-icon">▤</span>}
       <span className="mc-note-attachment-info"><span>{asset?.name ?? name}</span><small>{formatAttachmentSize(asset?.size ?? size)}</small></span>
-      <button type="button" aria-label={`${downloadOnWeb ? 'Baixar' : 'Abrir'} ${name}`} disabled={!onOpenAttachment || opening}
-        onMouseDown={(event) => event.preventDefault()} onClick={() => void open()}>{opening ? 'Abrindo…' : downloadOnWeb ? 'Baixar' : 'Abrir'}</button>
+      <button type="button" aria-label={openError ? `Tentar ${downloadOnWeb ? 'baixar' : 'abrir'} ${name} novamente` : `${downloadOnWeb ? 'Baixar' : 'Abrir'} ${name}`} aria-busy={opening} disabled={!onOpenAttachment || opening}
+        onMouseDown={(event) => event.preventDefault()} onClick={() => void open()}>{opening ? (downloadOnWeb ? 'Baixando…' : 'Abrindo…') : openError ? 'Tentar novamente' : downloadOnWeb ? 'Baixar' : 'Abrir'}</button>
       {editable && <button type="button" aria-label={`Remover bloco ${name}`} title="Remover da anotação"
         onMouseDown={(event) => event.preventDefault()} onClick={onRemove}>×</button>}
     </div>
     {error && <div className="mc-note-attachment-error" role="status">{error}
-      <button type="button" onClick={() => setAttempt((value) => value + 1)}>Tentar carregar</button>
+      <button type="button" aria-label={`Tentar carregar ${name} novamente`} onClick={() => setAttempt((value) => value + 1)}>Tentar carregar</button>
     </div>}
     {openError && <div className="mc-note-attachment-error" role="alert">{openError}</div>}
   </div>;

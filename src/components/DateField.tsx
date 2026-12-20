@@ -15,7 +15,7 @@ function dateFromInput(value: string): Date | null {
   return new Date(year, month - 1, day, 12);
 }
 
-export function DateField({ label, value, onChangeText }: { label: string; value: string; onChangeText: (value: string) => void }) {
+export function DateField({ label, value, onChangeText, disabled = false }: { label: string; value: string; onChangeText: (value: string) => void; disabled?: boolean }) {
   const palette = usePalette();
   const styles = useThemedStyles(createStyles);
   const [visible, setVisible] = useState(false);
@@ -28,6 +28,7 @@ export function DateField({ label, value, onChangeText }: { label: string; value
   const today = new Date();
 
   function openCalendar() {
+    if (disabled) return;
     Keyboard.dismiss();
     setMonth(dateFromInput(value) ?? new Date());
     setVisible(true);
@@ -36,13 +37,13 @@ export function DateField({ label, value, onChangeText }: { label: string; value
   return <View style={styles.wrap}>
     <Text style={styles.label}>{label}</Text>
     <View style={styles.inputRow}>
-      <TextInput accessibilityLabel={label} value={value} onChangeText={onChangeText} placeholder="DD/MM/AAAA"
+      <TextInput accessibilityLabel={label} editable={!disabled} value={value} onChangeText={(next) => { if (!disabled) onChangeText(next); }} placeholder="DD/MM/AAAA"
         placeholderTextColor={palette.placeholder} keyboardType="numbers-and-punctuation" maxLength={10} style={styles.input} />
-      <Pressable accessibilityRole="button" accessibilityLabel={`Abrir calendário: ${label}`} onPress={openCalendar} style={styles.calendarButton}>
+      <Pressable accessibilityRole="button" disabled={disabled} accessibilityLabel={`Abrir calendário: ${label}`} onPress={openCalendar} style={styles.calendarButton}>
         <FontAwesome name="calendar-o" size={18} color={palette.accent} />
       </Pressable>
     </View>
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={() => setVisible(false)}>
+    <Modal visible={visible && !disabled} transparent animationType="fade" onRequestClose={() => setVisible(false)}>
       <View style={styles.overlay}>
         <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel="Fechar calendário" onPress={() => setVisible(false)} />
         <View style={styles.calendar} accessibilityViewIsModal>

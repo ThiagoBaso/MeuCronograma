@@ -24,6 +24,11 @@ function Summary({ data }: { data: BackupData }) {
 }
 
 export default function BackupsScreen() {
+  const { ownerId, isReady } = useAuth();
+  return <BackupSession key={JSON.stringify([ownerId, isReady])} />;
+}
+
+function BackupSession() {
   const palette = usePalette();
   const styles = useThemedStyles(createStyles);
   const db = useSQLiteContext();
@@ -31,8 +36,7 @@ export default function BackupsScreen() {
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
   const canceled = useRef(false);
-  const activeOwner = useRef(ownerId);
-  activeOwner.current = ownerId;
+  const active = useRef(true);
   const [progress, setProgress] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -40,17 +44,25 @@ export default function BackupsScreen() {
   const [preview, setPreview] = useState<InspectedBackup | null>(null);
   const createdRef = useRef<CreatedBackup | null>(null);
   const previewRef = useRef<InspectedBackup | null>(null);
+  const pendingCleanup = useRef(new Set<CreatedBackup | InspectedBackup>());
+  const [cleanupNeeded, setCleanupNeeded] = useState(false);
+  const [cleanupMessage, setCleanupMessage] = useState('');
   const [confirmSave, setConfirmSave] = useState(false);
   usePreventRemove(busy, () => {});
+  function cleanupOnExit() {
+    const items = new Set([...pendingCleanup.current, createdRef.current, previewRef.current]);
+    pendingCleanup.current.clear(); createdRef.current = null; previewRef.current = null;
+    for (const item of items) if (item) void item.dispose().catch(() => undefined);
+  }
   useEffect(() => {
-    setCreated(null); setPreview(null); setConfirmSave(false); setError(null); setNotice(null);
+    active.current = true;
     return () => {
+      active.current = false;
       canceled.current = true;
-      void createdRef.current?.dispose().catch(() => undefined);
-      void previewRef.current?.dispose().catch(() => undefined);
-      createdRef.current = null; previewRef.current = null;
+      // In-flight operations may still be reading these files. Release them when they finish.
+      if (!running.current) cleanupOnExit();
     };
-  }, [ownerId]);
+  }, []);
   useEffect(() => {
     if (Platform.OS !== 'web' || !busy) return;
     const prevent = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
@@ -58,42 +70,49 @@ export default function BackupsScreen() {
     return () => window.removeEventListener('beforeunload', prevent);
   }, [busy]);
   const job: BackupJob = {
-    check() { if (canceled.current || activeOwner.current !== ownerId) throw new BackupCancelledError(); },
-    progress(message) { setProgress(message); },
+    check() { if (canceled.current || !active.current) throw new BackupCancelledError(); },
+    progress(message) { if (active.current && !canceled.current) setProgress(message); },
   };
 
   async function run(action: () => Promise<void>) {
-    if (!isReady || !ownerId || running.current) return;
+    if (!active.current || !isReady || !ownerId || running.current) return;
     running.current = true; canceled.current = false;
     setBusy(true); setError(null); setNotice(null); setProgress('Preparando…');
     try { await action(); }
     catch (failure) {
-      if (activeOwner.current !== ownerId) return;
+      if (!active.current) return;
       if (failure instanceof BackupCancelledError) setNotice('Operação cancelada. Seus dados foram preservados. Você pode tentar novamente.');
       else setError(userMessage(failure, 'Não foi possível concluir. Tente novamente.'));
     }
-    finally { running.current = false; setBusy(false); setProgress(''); }
+    finally {
+      running.current = false;
+      if (active.current) { setBusy(false); setProgress(''); }
+      else cleanupOnExit();
+    }
   }
 
   async function create() {
     const backup = await createLocalBackup(db, ownerId, job);
-    try { job.check(); } catch (failure) { await backup.dispose(); throw failure; }
-    await createdRef.current?.dispose(); await previewRef.current?.dispose();
+    try { job.check(); } catch (failure) { await backup.dispose().catch(() => undefined); throw failure; }
+    const previous = [createdRef.current, previewRef.current];
     createdRef.current = backup; previewRef.current = null;
     setCreated(backup); setPreview(null); setConfirmSave(false);
+    for (const item of previous) if (item && item !== backup) await disposeTemporary(item, 'replace');
   }
   async function choose() {
     const backup = await inspectLocalBackup(job);
     if (!backup) return;
-    try { job.check(); } catch (failure) { await backup.dispose(); throw failure; }
-    await previewRef.current?.dispose(); await createdRef.current?.dispose();
+    try { job.check(); } catch (failure) { await backup.dispose().catch(() => undefined); throw failure; }
+    const previous = [createdRef.current, previewRef.current];
     previewRef.current = backup; createdRef.current = null;
     setPreview(backup); setCreated(null); setConfirmSave(false);
+    for (const item of previous) if (item && item !== backup) await disposeTemporary(item, 'replace');
   }
   async function save() {
     if (!created) return;
     setProgress('Salvando o arquivo de backup…');
     const result = await saveLocalBackup(db, ownerId, created);
+    if (!active.current) return;
     if (result === 'saved') { setNotice('Backup salvo e conferido na pasta escolhida.'); setConfirmSave(false); }
     else if (result === 'confirm') setConfirmSave(true);
     else setNotice('O arquivo continua preparado. Você pode escolher outra pasta para salvá-lo.');
@@ -101,10 +120,28 @@ export default function BackupsScreen() {
   async function restore() {
     if (!preview) return;
     const result = await restoreLocalBackup(db, ownerId, preview, job);
+    if (!active.current) return;
     setNotice(result.alreadyImported ? 'Este backup já foi restaurado neste perfil. Nenhuma cópia adicional foi criada.'
       : 'Backup restaurado. Os dados foram adicionados e seus registros anteriores foram mantidos.');
-    await preview.dispose(); previewRef.current = null; setPreview(null);
+    previewRef.current = null; setPreview(null);
     void syncNow().catch(() => undefined);
+    await disposeTemporary(preview, 'restore');
+  }
+  async function disposeTemporary(item: CreatedBackup | InspectedBackup, reason: 'restore' | 'replace') {
+    try { await item.dispose(); pendingCleanup.current.delete(item); }
+    catch { pendingCleanup.current.add(item); }
+    if (active.current) {
+      setCleanupNeeded(pendingCleanup.current.size > 0);
+      setCleanupMessage(reason === 'restore'
+        ? 'A restauração foi concluída. Alguns arquivos temporários ainda precisam ser removidos; seus dados estão preservados.'
+        : 'O novo backup está disponível. Não foi possível limpar alguns arquivos temporários anteriores; seus dados estão preservados.');
+    }
+  }
+  async function retryCleanup() {
+    for (const item of [...pendingCleanup.current]) {
+      try { await item.dispose(); pendingCleanup.current.delete(item); } catch { /* Keep it available for retry. */ }
+    }
+    if (active.current) setCleanupNeeded(pendingCleanup.current.size > 0);
   }
 
   return <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
@@ -114,28 +151,33 @@ export default function BackupsScreen() {
     <PrimaryButton label="Criar backup completo" disabled={busy || !isReady} onPress={() => void run(create)} />
     <PrimaryButton label="Escolher backup para restaurar" disabled={busy || !isReady} onPress={() => void run(choose)} />
     {busy && <View style={styles.feedback}>
-      <ActivityIndicator color={palette.accent} />
-      <Text accessibilityRole="alert" style={styles.description}>{progress}</Text>
+      <ActivityIndicator accessible={false} color={palette.accent} />
+      <Text accessibilityLiveRegion="polite" style={styles.description}>{progress}</Text>
       {!progress.startsWith('Gravando') && !progress.startsWith('Salvando') && <Pressable accessibilityRole="button"
         onPress={() => { canceled.current = true; }} style={styles.action}><Text style={styles.link}>Cancelar operação</Text></Pressable>}
     </View>}
-    {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
-    {notice && <Text accessibilityRole="alert" style={styles.description}>{notice}</Text>}
+    {error && <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.error}>{error}</Text>}
+    {notice && <Text accessibilityLiveRegion="polite" style={styles.description}>{notice}</Text>}
+    {cleanupNeeded && <View style={styles.feedback}>
+      <Text accessibilityLiveRegion="polite" style={styles.description}>{cleanupMessage}</Text>
+      <Pressable accessibilityRole="button" disabled={busy} onPress={() => void run(retryCleanup)} style={styles.action}><Text style={styles.link}>Tentar limpar arquivos temporários</Text></Pressable>
+    </View>}
     {created && <View style={styles.section}>
-      <Text style={styles.title}>Backup preparado</Text>
+      <Text accessibilityLiveRegion="polite" style={styles.title}>Backup preparado</Text>
       <Text numberOfLines={2} style={styles.description}>{created.name}</Text>
       <Summary data={created.data} />
       <PrimaryButton label="Salvar arquivo de backup" disabled={busy} onPress={() => void run(save)} />
       {confirmSave && <>
-        <Text style={styles.description}>O download ou compartilhamento foi aberto. Confirme abaixo somente depois de salvar e conferir o arquivo fora do aplicativo.</Text>
+        <Text accessibilityLiveRegion="polite" style={styles.description}>O download ou compartilhamento foi aberto. Confirme abaixo somente depois de salvar e conferir o arquivo fora do aplicativo.</Text>
         <PrimaryButton label="Confirmei que o backup foi salvo" disabled={busy} onPress={() => void run(async () => {
           await confirmBackupSaved(db, ownerId, created.data.attachments.map((asset) => asset.id));
+          if (!active.current) return;
           setConfirmSave(false); setNotice('Cópia externa confirmada. Seus anexos estão incluídos neste backup.');
         })} />
       </>}
     </View>}
     {preview && <View style={styles.section}>
-      <Text style={styles.title}>Conferir antes de restaurar</Text>
+      <Text accessibilityLiveRegion="polite" style={styles.title}>Conferir antes de restaurar</Text>
       <Text numberOfLines={2} style={styles.description}>{preview.name}</Text>
       <Text style={styles.description}>Criado em {new Date(preview.data.createdAt).toLocaleString('pt-BR')}</Text>
       <Summary data={preview.data} />

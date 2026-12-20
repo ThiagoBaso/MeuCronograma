@@ -11,28 +11,29 @@ export const FREQUENCY_LABELS: Record<FrequencyChoice, string> = {
 };
 
 export function RecurrenceOptions({ frequency, weekdays, onWeekdaysChange,
-  endDate, onEndDateChange, missedPolicy, onMissedPolicyChange,
+  endDate, onEndDateChange, missedPolicy, onMissedPolicyChange, disabled = false,
 }: {
   frequency: FrequencyChoice;
   weekdays: number[]; onWeekdaysChange: (value: number[]) => void;
   endDate: string; onEndDateChange: (value: string) => void;
   missedPolicy: MissedPolicy; onMissedPolicyChange: (value: MissedPolicy) => void;
+  disabled?: boolean;
 }) {
   const styles = useThemedStyles(createStyles);
   return (
     <View style={styles.section}>
       {frequency === 'weekly' && <View style={styles.choices}>
         {['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map((label, day) => (
-          <Pressable key={day} accessibilityRole="checkbox" accessibilityState={{ checked: weekdays.includes(day) }}
+          <Pressable key={day} disabled={disabled} accessibilityRole="checkbox" accessibilityState={{ checked: weekdays.includes(day), disabled }}
             accessibilityLabel={label} style={[styles.choice, weekdays.includes(day) && styles.selected]}
-            onPress={() => onWeekdaysChange(weekdays.includes(day) ? weekdays.filter((item) => item !== day) : [...weekdays, day])}>
+            onPress={() => { if (!disabled) onWeekdaysChange(weekdays.includes(day) ? weekdays.filter((item) => item !== day) : [...weekdays, day]); }}>
             <Text style={[styles.text, weekdays.includes(day) && styles.selectedText]}>{label}</Text>
           </Pressable>
         ))}
       </View>}
       {frequency !== 'none' && <>
-        <DateField label="Repetir até (opcional)" value={endDate} onChangeText={onEndDateChange} />
-        <SelectField label="Se não concluir até o fim do dia" value={missedPolicy} onChange={onMissedPolicyChange}
+        <DateField label="Repetir até (opcional)" disabled={disabled} value={endDate} onChangeText={onEndDateChange} />
+        <SelectField label="Se não concluir até o fim do dia" disabled={disabled} value={missedPolicy} onChange={onMissedPolicyChange}
           options={[{ value: 'carry', label: 'Manter pendente' }, { value: 'close', label: 'Marcar não concluída' }]} />
       </>}
     </View>

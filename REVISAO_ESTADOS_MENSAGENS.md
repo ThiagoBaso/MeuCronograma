@@ -106,3 +106,148 @@ Atualização: as descrições abaixo registram a revisão original e não devem
 - [x] Criar, renomear, vincular e excluir etiquetas distinguem falha de gravação de falha posterior de leitura. Após gravar, a sincronização é solicitada e a nova tentativa apenas atualiza a lista. Alterações ficam bloqueadas enquanto a lista estiver desatualizada; falha de gravação preserva o nome digitado.
 - Verificação: TypeScript e 38 testes nas suítes `NoteLabels` e `SubjectNotebook` passaram. Incluem as quatro operações de etiqueta seguidas de falha na leitura, preservação de entrada em falha de gravação e navegação contextual. ADB não detectou celular; instalação e testes no aparelho não foram realizados.
 - Próximos três ajustes propostos, dentro de formulários, consistência e acessibilidade: indicar operação em andamento ao abrir/atualizar etiquetas; orientar a criação quando não houver etiquetas; anunciar progresso e conclusão de backup de forma adequada, reservando alerta para falhas.
+
+## Entrega: carregamento de etiquetas e anúncios do backup
+
+- [x] Gerenciador de etiquetas mostra indicador ao abrir, mantém seu nome acessível e informa estado ocupado. No painel, salvar e atualizar exibem a operação em andamento e bloqueiam alterações concorrentes.
+- [x] Lista de etiquetas vazia após leitura bem-sucedida orienta a digitar um nome e tocar em Criar. A orientação não aparece durante carregamento ou falha.
+- [x] Progresso, preparo, confirmação externa e resultados normais de backup usam regiões de anúncio educadas (`polite`); falhas usam alerta assertivo. O indicador visual não gera anúncio duplicado. A preparação continua distinta da confirmação de cópia externa.
+- Verificação: TypeScript e 9 testes das suítes `NoteLabels` e `BackupsScreen` passaram, incluindo abertura e atualização com leitura pendente e atributos dos anúncios. Não houve validação com leitor de tela real. ADB não detectou celular; instalação e teste no aparelho não foram realizados.
+- Próximos três ajustes identificados no código, dentro de segundo plano, erros e acessibilidade: proteger a busca global contra respostas antigas ao trocar etiquetas; manter resultados anteriores visíveis quando sua atualização falhar; melhorar os estados acessíveis de carregamento e nova tentativa dos anexos, incluindo identificação do arquivo.
+
+## Entrega: atualização da busca global e anexos
+
+- [x] Busca global consulta notas, etiquetas e vínculos em conjunto e publica apenas o resultado completo da consulta atual. Respostas antigas não substituem o filtro mais recente; dados de outro proprietário não são apresentados enquanto uma nova conta carrega.
+- [x] Atualização com falha mantém os últimos resultados completos e oferece nova tentativa. Se o filtro mudou, a tela identifica os resultados anteriores até a nova consulta concluir. Erro inicial não apresenta caderno vazio.
+- [x] Imagens anunciam carregamento com o nome do arquivo; a tentativa de recuperação identifica o anexo e o botão de abertura informa estado ocupado sem perder seu nome acessível.
+- Verificação: TypeScript e 40 testes em `SubjectNotebook`, `AttachmentBlock` e `useTaskRefresh` passaram. Incluem consultas fora de ordem, leitura parcial com falha, recuperação e estados DOM dos anexos. O DOM foi exercitado em ambiente simulado, sem teste em navegador real ou leitor de tela. ADB não detectou celular; não houve instalação ou teste em aparelho.
+- Próximos três ajustes identificados no código: aplicar proteção de respostas antigas e preservação de conteúdo também ao caderno de uma disciplina; oferecer repetição da restauração da nota na lixeira quando essa operação falhar; proteger leituras da lixeira contra respostas antigas, inclusive após restauração ou troca de conta.
+
+## Entrega: caderno da disciplina e restauração da lixeira
+
+- [x] Caderno da disciplina publica disciplina, notas e etiquetas somente após leitura completa e atual. Troca de disciplina ou proprietário inicia uma instância sem os dados anteriores; falha de atualização mantém o conteúdo já carregado com aviso e nova tentativa.
+- [x] Falha de restauração na lixeira tem mensagem e botão próprios para repetir a restauração da mesma nota. Atualizar a lista não apaga esse erro nem substitui a tentativa de restaurar por uma leitura.
+- [x] Leituras da lixeira são invalidadas quando ficam antigas ou quando uma restauração começa. Não podem recolocar uma nota já restaurada. Troca de conta descarta o estado anterior e impede que a conclusão de uma restauração antiga altere a tela ou navegue na nova conta.
+- Verificação: TypeScript e 44 testes em `SubjectNotebook` e `useTaskRefresh` passaram. Incluem troca de disciplina com resposta atrasada, preservação após leitura parcial com falha, repetição da restauração, leitura atrasada após restauração e leitura/operação pendente durante troca de conta. ADB não detectou aparelho; instalação e teste no celular não foram realizados.
+- Próximos três ajustes identificados no código: repetir a criação de uma versão manual quando essa gravação falhar, em vez de apenas recarregar o histórico; oferecer recuperação específica para falha ao mover uma nota para a lixeira; preservar as etiquetas exibidas no editor e oferecer nova tentativa quando sua leitura falhar, em vez de fazê-las desaparecer.
+
+## Entrega: versão manual, envio à lixeira e etiquetas do editor
+
+- [x] Falha na criação de versão manual tem tentativa própria que repete a gravação. Se a versão já foi salva e apenas a leitura seguinte falhar, a tentativa atualiza somente a lista e mantém a confirmação da gravação.
+- [x] Falha ao mover uma nota para a lixeira mantém o editor e oferece repetir a operação já confirmada. A repetição termina o salvamento do rascunho atual antes de mover a nota; atualizar as páginas não apaga esse erro.
+- [x] Etiquetas exibidas no editor permanecem após falha de leitura, com aviso e ação própria para atualizar. Leituras antigas não substituem uma atualização mais recente.
+- Verificação: TypeScript e 46 testes de `SubjectNotebook` passaram, incluindo repetição das duas gravações, leitura após versão salva, preservação de etiquetas e respostas fora de ordem. ADB não detectou celular; instalação e teste no aparelho não foram realizados.
+- Próximos três ajustes identificados no código: proteger a atualização de páginas/referências do editor contra respostas antigas; proteger a lista de versões do histórico contra leituras concorrentes e respostas após fechamento; impedir que editar ou cancelar o nome de uma etiqueta durante uma gravação faça perder texto digitado.
+
+## Entrega: concorrência no editor, histórico e etiquetas
+
+- [x] Atualizações de páginas, destinos e referências do editor usam identificação da consulta atual e descartam respostas/erros anteriores, inclusive após desmontagem. Uma leitura iniciada antes de alterar um favorito não sobrescreve essa alteração.
+- [x] Lista do histórico descarta consultas anteriores e respostas após fechamento; mudança de nota ou proprietário reinicia o estado. Erros de leitura da lista ficam separados dos erros da prévia/restauração.
+- [x] Nome da etiqueta e cancelamento da edição ficam bloqueados durante a operação. Falha de gravação devolve o campo com o nome preservado; sucesso limpa apenas o nome enviado.
+- Verificação: TypeScript e 59 testes em `SubjectNotebook` e `NoteLabels` passaram. Incluem respostas fora de ordem, erro de navegação antigo, fechamento/reabertura do histórico e edição/cancelamento durante renomeação com sucesso ou falha. ADB não detectou celular; instalação e teste no aparelho não foram realizados.
+- Próximos três ajustes identificados no código, dentro de segundo plano, consistência e acessibilidade: impedir navegação tardia ao concluir abertura de página/histórico após sair da nota ou trocar de conta; corrigir singular/plural na prévia de importação de anotações (`página(s)` e `anexo(s)`); preservar o nome acessível do botão “Importar cópia” durante a importação e informar seu estado ocupado.
+
+## Entrega: navegação pendente e prévia de importação
+
+- [x] Abertura de página e histórico captura a sessão de foco do editor e ignora conclusões após perda de foco, troca de nota ou conta. Criar subpágina e voltar ao caderno após salvar também verificam se a navegação continua válida.
+- [x] Prévia de importação usa página/páginas e anexo/anexos conforme a quantidade, incluindo zero anexos.
+- [x] Botão “Importar cópia” mantém o nome acessível, informa estado ocupado/desabilitado durante a importação e não repete a submissão; o indicador visual não recebe anúncio próprio.
+- Verificação: TypeScript e 59 testes de `SubjectNotebook` passaram, incluindo seis combinações de abertura pendente e saída, singular/plural e importação demorada sem duplicação. ADB não detectou celular; não houve instalação ou teste em aparelho ou leitor de tela real.
+- Próximos três ajustes identificados no código: impedir navegação tardia também ao concluir o envio de uma nota para a lixeira; informar o estado ocupado e nomes acessíveis das ações de compartilhamento; apresentar motivos seguros para falhas conhecidas na importação de pacotes, mantendo mensagem genérica para erros internos inesperados.
+
+## Entrega: conclusão da exclusão recuperável, compartilhamento e erros de importação
+
+- [x] Envio de nota à lixeira verifica a sessão após salvar e após gravar a exclusão recuperável. Sair da nota ou trocar de conta impede navegação tardia; se a gravação já começou, sua conclusão local é preservada.
+- [x] Ações de PDF e cópia editável têm nomes acessíveis explícitos, descrições como dicas e estado ocupado somente na ação escolhida. Ambas ficam bloqueadas durante preparo, que é anunciado de forma educada; falhas usam alerta assertivo.
+- [x] Importação traduz falhas conhecidas de formato, integridade, limite e destino para orientações sobre pacotes de anotação. O mapeamento usa mensagens exatas do aplicativo; caminhos, nomes arbitrários e erros técnicos inesperados ficam ocultos pela mensagem genérica. Falha de importação mantém a prévia e permite nova tentativa.
+- Verificação: TypeScript e 73 testes em `SubjectNotebook`, `NoteSharePopup` e `noteImportMessage` passaram. ADB não detectou celular; instalação, teste em aparelho e leitor de tela real não foram realizados.
+- Próximos três ajustes identificados no código: distinguir cópia já importada de falha posterior ao abrir a nota; tratar falha ao limpar arquivos temporários ao fechar a prévia de importação; distinguir restauração de backup concluída de falha posterior na limpeza dos arquivos temporários.
+
+## Entrega: resultado das operações e limpeza temporária
+
+- [x] Importação concluída seguida de falha na abertura informa que a cópia já existe e oferece abrir a mesma nota novamente, sem repetir a importação.
+- [x] Fechar prévia ou concluir importação trata falhas de limpeza como aviso próprio, sem rejeição sem tratamento. A tentativa de limpeza não importa outra cópia e só manipula os temporários do pacote.
+- [x] Restauração concluída remove a ação de restaurar aquela prévia, solicita sincronização e preserva a confirmação mesmo quando a limpeza falha. A tentativa adicional limpa temporários, sem restaurar os dados novamente.
+- [x] Correção necessária no armazenamento Android: um temporário só deixa de ser rastreado após sua exclusão funcionar. Assim, a tentativa posterior executa a exclusão de verdade; arquivos não rastreados permanecem intocados.
+- Verificação: TypeScript e 72 testes em `SubjectNotebook`, `BackupsScreen` e `backupFiles` passaram. Incluem importação com falha posterior de navegação, fechamento com falha de limpeza, backup já restaurado, repetição sem gravação duplicada e exclusão temporária com falha/recuperação. ADB não detectou celular; instalação e teste no aparelho não foram realizados.
+- Próximos três ajustes identificados no código: isolar progresso e resultados de operações de backup após troca de conta; preservar um backup novo quando a limpeza do arquivo anterior falhar durante sua substituição; atualizar a orientação dos dados de exemplo em Configurações para os nomes atuais das telas (Home e Disciplinas).
+
+## Entrega: sessão de backup, substituição e orientação dos exemplos
+
+- [x] Estado de backup é separado por conta/prontidão. Progresso, erro, confirmação e conclusão de uma operação anterior não alteram a sessão atual nem liberam seus botões. Arquivos usados por uma operação pendente são liberados após ela terminar, evitando limpeza durante a leitura/gravação.
+- [x] Criar ou escolher outro backup publica o novo arquivo antes de limpar o anterior. Falha nessa limpeza preserva o novo backup e oferece tentativa exclusiva de limpeza; não solicita recriar ou selecionar o arquivo novamente.
+- [x] Orientação após carga explícita de exemplos usa os nomes atuais Home, Atividades e Disciplinas. A carga continua restrita ao desenvolvimento e depende da ação do usuário.
+- Verificação: TypeScript e 10 testes em `BackupsScreen` e `backupFiles` passaram, incluindo progresso/resultado antigos após trocar de conta, bloqueio da operação atual, liberação após salvar e substituição com falha na limpeza anterior. ADB não detectou celular; sem instalação ou teste no aparelho.
+- Próximos três ajustes identificados no código: corrigir o resumo de atividades que ainda diz “Carregando atividades” após falha inicial; indicar leitura em andamento no histórico de uma rotina e ignorar respostas após fechar/trocar a atividade; impedir alterações nos campos da disciplina durante salvamento para não perder alterações digitadas depois do envio.
+
+## Entrega: resumo das atividades, histórico da rotina e campos da disciplina
+
+- [x] Resumo das atividades distingue falha inicial de carregamento em andamento; mantém a nova tentativa existente e não apresenta lista vazia como resultado de erro.
+- [x] Histórico da rotina informa leitura em andamento, bloqueia pedidos repetidos e oferece nova leitura no próprio formulário após falha. Fechar/trocar a atividade invalida a resposta anterior; troca de conta/prontidão inicia uma sessão sem os dados do formulário anterior.
+- [x] Salvamento/arquivamento da disciplina bloqueia edição de texto, tipo, cor e horários e impede submissões concorrentes. Falha de gravação libera os controles com os valores enviados preservados. O seletor compartilhado de cores aceita estado desabilitado.
+- Verificação: TypeScript e 83 testes em `TaskEditor`, `SubjectEditor` e `SubjectNotebook` passaram, incluindo carregamento inicial com falha e repetição, histórico atrasado após troca de atividade, bloqueio de campos e gravação com sucesso/falha. O teste de atividades utiliza o hook real de atualização. ADB não detectou celular; não houve instalação ou teste no aparelho.
+- Próximos três ajustes identificados no código: bloquear também os campos do formulário de atividade durante salvamento; distinguir falha ao solicitar permissão de notificações de permissão negada, mantendo claro que a atividade foi salva; isolar o formulário de disciplinas ao trocar de conta e impedir retornos tardios de gravação/arquivamento na nova sessão.
+
+## Entrega: bloqueio da atividade, permissão e sessão de disciplinas
+
+- [x] Formulário de atividade bloqueia título, descrição, disciplina, datas, horários, recorrência, lembrete e cor durante gravação. Seletores compartilhados aceitam estado desabilitado e popups de configuração não ficam interativos durante a operação. Falha de gravação preserva os valores enviados e libera os campos.
+- [x] Erro ao solicitar/conferir notificações tem aviso próprio e não é apresentado como permissão negada. Ambos os avisos confirmam que a atividade já foi salva; o agendamento não é tentado sem permissão confirmada.
+- [x] Lista e formulário de disciplinas separam estado por conta/prontidão. Troca de conta fecha o formulário anterior; conclusões, erros e confirmações pendentes de salvamento/arquivamento não fecham a nova tela nem exibem avisos da sessão anterior.
+- Verificação: TypeScript e 93 testes em `TaskEditor`, `SubjectEditor` e `SubjectNotebook` passaram. Incluem campos e recorrência bloqueados, falha com rascunho preservado, permissão negada versus API com erro, troca de conta e operações antigas com sucesso/falha. ADB não detectou celular; instalação e teste no aparelho não foram realizados.
+- Próximos três ajustes identificados no código: proteger a conclusão do salvamento de atividades e os avisos de lembretes contra troca de conta/saída da tela; bloquear conclusões repetidas da mesma atividade enquanto a gravação estiver pendente; adequar a confirmação de exclusão de atividade ao modo visitante e ao envio posterior quando houver conta e o app estiver offline.
+
+## Entrega: retornos da atividade, conclusão pendente e exclusão contextual
+
+- [x] Salvamento verifica a sessão de foco antes de pedir permissão, mostrar avisos de lembrete, fechar o formulário ou atualizar a lista. Perda de foco, desmontagem ou troca de conta invalida retornos antigos, preservando a gravação local já iniciada. A ação de abrir configurações de um aviso antigo também verifica a sessão.
+- [x] Concluir/reabrir mantém bloqueio por atividade enquanto grava e atualiza a lista. Toques repetidos não enviam outra operação; conclusão ou falha libera o controle. Falha permite tentar novamente.
+- [x] Confirmação de exclusão informa remoção local no modo visitante; em conta offline, informa envio quando houver conexão; nos demais estados, informa envio na próxima sincronização, sem prometer conclusão remota imediata.
+- Verificação: TypeScript e 32 testes de `TaskEditor` passaram. Incluem gravação e permissão pendentes após perda de foco/troca de conta, conclusão duplicada com sucesso/falha e mensagens de exclusão nos três contextos. ADB não detectou celular; não houve instalação ou teste no aparelho.
+- Próximos três ajustes identificados no código: proteger exclusão/cancelamento e encerramento de recorrência contra confirmações ou conclusões tardias de outra sessão; impedir edição/salvamento da mesma atividade enquanto sua conclusão estiver pendente; invalidar a leitura do histórico da rotina quando a tela perder o foco.
+
+## Entrega: ações de atividade e perda de foco
+
+- [x] Exclusão, cancelamento de ocorrência e encerramento de repetição usam a mesma proteção de sessão e formulário. Confirmações antigas não iniciam gravações após saída/troca; operações já iniciadas não fecham novos formulários nem exibem erros de outra sessão. Submissões repetidas durante essas operações ficam bloqueadas.
+- [x] Conclusão pendente bloqueia a abertura da mesma atividade e seu salvamento. O bloqueio permanece até a gravação e a atualização terminarem, prevenindo que uma edição sobrescreva o estado anterior de conclusão.
+- [x] Perda de foco invalida a leitura do histórico da rotina e libera seu estado de carregamento. Resultado ou erro da leitura anterior não abre o histórico nem mostra aviso fora da sessão.
+- Verificação: TypeScript e 44 testes de `TaskEditor` passaram, incluindo as três operações com confirmações/conclusões antigas, reabertura do formulário, edição bloqueada durante conclusão e histórico com sucesso/falha após perder foco. ADB não detectou celular; sem instalação ou teste no aparelho.
+- Próximos três ajustes identificados no código, dentro de formulários, consistência e segundo plano: proteger também a confirmação de descartar anotação de andamento contra troca de formulário/perda de foco; informar visualmente no card quando a conclusão está sendo gravada, explicando seu bloqueio; aplicar a formatação automática de horário já usada nas atividades também aos horários da disciplina.
+
+## Entrega: descarte de rascunho, andamento da conclusão e horários
+
+- [x] Confirmação de descarte verifica sessão de foco e formulário. Confirmações antigas não fecham outro formulário nem descartam o texto após perda de foco/troca de conta; o descarte atual continua funcionando.
+- [x] Card mostra “Atualizando atividade…” enquanto concluir/reabrir grava e atualiza os dados, explicando o bloqueio temporário de edição. O aviso é removido após sucesso ou falha e usa anúncio educado.
+- [x] Início e fim dos horários da disciplina usam o formatador compartilhado, teclado numérico e limite de cinco caracteres. Digitar `1930` produz `19:30`; correção e exclusão permanecem possíveis. A validação de hora e intervalo continua no salvamento.
+- Verificação: TypeScript e 55 testes em `TaskEditor` e `SubjectEditor` passaram, incluindo descarte atual versus confirmação antiga, aviso durante conclusão e horários formatados enviados ao repositório. APK Android compilado com sucesso em `dist/android/MeuCronograma-1.0.0-arm64.apk`. O ADB detectou aparelho aguardando autorização USB; instalação e teste no aparelho não foram realizados.
+- Próximos três ajustes identificados no código da aparência, dentro de formulários e recuperação de erros: bloquear campos e controles do tema durante salvamento; impedir submissões concorrentes ao salvar/aplicar/excluir temas; oferecer nova tentativa para carregar as cores salvas quando essa leitura falhar.
+
+## Entrega: edição de temas e recuperação das cores salvas
+
+- [x] Nome, cores básicas/avançadas, base, grupos e restauração de cores ficam bloqueados enquanto o tema salva. Popups de cores não ficam interativos durante a operação; falha preserva o rascunho enviado e libera os controles.
+- [x] Operações de salvar, aplicar e excluir temas usam bloqueio imediato por referência, além dos controles desabilitados. Uma nova operação pode ser iniciada após a anterior terminar ou falhar.
+- [x] Falha de leitura das cores salvas tem aviso independente e tentativa própria, com estado ocupado. Recuperar as cores atualiza somente as opções, sem salvar tema ou redefinir o rascunho.
+- Verificação: TypeScript e 5 testes de `AppearanceScreen` passaram, incluindo gravação com sucesso/falha, bloqueio dos controles avançados, operações repetidas e recuperação de cores com rascunho preservado. ADB não detectou celular; não houve compilação de novo APK, instalação ou teste em aparelho nesta entrega.
+- Próximos três ajustes identificados no código: informar falhas na leitura dos temas/preferência de aparência e oferecer recuperação sem assumir silenciosamente o modo Sistema; impedir que uma leitura antiga substitua uma cor personalizada recém-adicionada; oferecer tentativa própria para guardar uma cor personalizada quando essa gravação falhar, preservando a cor aplicada no rascunho.
+
+## Entrega: falhas da aparência e gravação de cores
+
+- [x] Provedor distingue inicialização concluída de preferência lida com sucesso. Falha inicial libera a abertura do app com visual temporário, sem gravar ou marcar Sistema como preferência conhecida. Configurações informa que a aparência precisa de atenção; a tela de aparência oferece nova leitura. Falha de atualização mantém o último tema completo.
+- [x] Guardar uma cor invalida leituras anteriores das opções. Resposta antiga não substitui a lista com a cor recém-adicionada; preferências de contas diferentes continuam separadas.
+- [x] Cor personalizada aplicada ao rascunho, mas não guardada nas opções, tem aviso e tentativa próprios. A tentativa repete apenas a gravação daquela cor, sem reaplicar cores, limpar o nome ou salvar o tema. Pedidos repetidos para a mesma cor ficam bloqueados durante a gravação.
+- Verificação: TypeScript e 12 testes em `AppearanceScreen`, `AppearanceProvider` e `StartupScreen` passaram. Incluem recuperação sem gravar preferência, último tema preservado, resposta antiga de cores, cor com falha/recuperação e regressão da inicialização. ADB não detectou celular; sem novo APK, instalação ou teste no aparelho nesta entrega.
+- Próximos três ajustes identificados no código de anexos, dentro dos pontos ainda parciais da revisão: evitar sincronização quando a falha ocorrer apenas na geração da prévia ou na abertura externa do arquivo; preservar orientações conhecidas, como imagem grande para prévia, sem encobri-las com erro de outra tentativa; tornar explícita a ação de tentar abrir novamente um anexo após falha.
+
+## Entrega: recuperação seletiva e nova tentativa de abertura de anexos
+
+- [x] Recuperação automática ocorre somente quando faltam metadados ou a cópia local. Erros de prévia, acesso ao armazenamento e aplicativo externo não provocam sincronização. A consulta por proprietário é mantida em cada tentativa; recuperação automática ocorre no máximo uma vez por pedido.
+- [x] Mensagens conhecidas explicam imagem grande para prévia, cópia local ausente, formato sem prévia e ausência de aplicativo para abrir. Falha da sincronização não substitui a orientação original de arquivo ausente por detalhes internos. Imagem acima do limite de prévia ainda pode ser aberta como arquivo.
+- [x] O mesmo botão de abertura/transferência mostra “Tentar novamente” após falha, com nome acessível identificando arquivo e ação. Durante a tentativa informa andamento, mantém o nome acessível e bloqueia cliques repetidos. Sucesso remove o erro sem recarregar a prévia ou alterar a estrutura visual.
+- Verificação: TypeScript e 17 testes em `NoteAttachments`, `AttachmentBlock` e `userMessage` passaram. Incluem ausência de sincronização em falhas locais, recuperação única de metadados/bytes, preservação de orientação após falha de recuperação e tentativa explícita de abrir/baixar. DOM exercitado em ambiente simulado; sem navegador real, leitor de tela ou arquivos reais nesta entrega. ADB não detectou celular; sem novo APK, instalação ou teste no aparelho. A categoria Anexos permanece parcial pela validação real pendente.
+- Próximos três ajustes identificados em `TaskNotes`, dentro de formulários e atualização em segundo plano: isolar rascunhos e retornos de gravação/exclusão ao trocar atividade ou conta; bloquear imediatamente gravações e confirmações de exclusão repetidas; impedir que uma leitura em segundo plano anterior à gravação recoloque cards desatualizados após salvar/remover.
+
+## Entrega: sessão e concorrência dos cards de andamento
+
+- [x] Cards, rascunhos e estado de operação ficam separados por conta/prontidão, atividade e histórico da rotina. Leituras, gravações, exclusões e confirmações da sessão anterior não alteram a atual, não limpam seu rascunho nem liberam seus controles. A operação local já iniciada pode terminar, mas não dispara efeitos na interface da nova sessão.
+- [x] Salvar, remover e atualizar após gravação usam bloqueio imediato além dos controles desabilitados. Confirmação de exclusão pode ser consumida apenas uma vez, inclusive depois de a operação terminar. Cancelamento/fechamento libera a confirmação; uma confirmação antiga não executa após troca de sessão ou bloqueio dos controles. Falha de salvamento mantém o texto e libera nova tentativa.
+- [x] Cada leitura verifica sua versão e a sessão ativa antes de publicar resultados/erros. Gravações invalidam leituras anteriores; mudanças de sincronização durante uma operação aguardam sua conclusão, com nova consulta posterior. Falha de leitura preserva cards existentes e não apaga erros de operação. A recuperação de texto de um card removido remotamente só ocorre após leitura concluída com sucesso.
+- Verificação: TypeScript e 67 testes de `TaskNotes` e `TaskEditor` passaram, sem avisos de chamadas `act` sobrepostas. Incluem troca de conta/atividade/prontidão/rotina, gravação e exclusão antigas com sucesso/falha, confirmação repetida/obsoleta, salvamento repetido e sincronização durante salvar/remover e durante a leitura posterior. Layout mantido. ADB não detectou celular; sem novo APK, instalação, navegador real ou teste no aparelho nesta entrega.
+- Próximos três ajustes identificados em `TaskNotes`, dentro de mensagens, recuperação e acessibilidade: distinguir mensagem de falha ao salvar de falha ao remover (ambas ainda usam o retorno genérico de atualizar); oferecer tentativa específica para repetir uma exclusão confirmada que falhou, sem confundi-la com recarregar a lista; informar e anunciar discretamente qual operação dos cards está em andamento, especialmente a exclusão, que hoje apenas desabilita os controles.

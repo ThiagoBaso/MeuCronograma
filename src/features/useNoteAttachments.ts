@@ -5,6 +5,21 @@ import { getNoteAttachment, registerNoteAttachment } from '@/data/noteAttachment
 import { attachmentStorageKey, imageMimeTypes, MAX_IMAGE_BYTES, type AttachmentKind, type AttachmentDescriptor, type AttachmentPresentation } from '@/types/noteAttachments';
 import { pickAttachment, persistAttachment, removeImportedAttachment, imageAttachmentSource, openAttachmentFile } from './noteAttachmentFiles';
 
+// Only absent local metadata/bytes can be repaired by downloading attachments.
+async function withLocalRecovery<T>(operation: () => Promise<T>, recover?: () => Promise<void>): Promise<T> {
+  try { return await operation(); }
+  catch (error) {
+    const missing = error instanceof Error && (
+      error.message === 'Este arquivo não está disponível neste aparelho.' ||
+      error.message === 'A cópia local deste arquivo não foi encontrada.'
+    );
+    if (!missing || !recover) throw error;
+    try { await recover(); }
+    catch { throw error; }
+    return operation();
+  }
+}
+
 export function useNoteAttachments(db: SQLiteDatabase, ownerId: string, ensureNoteId?: () => Promise<string | undefined>, recover?: () => Promise<void>) {
   const [importing, setImporting] = useState(false);
   const importingRef = useRef(false);
@@ -40,8 +55,7 @@ export function useNoteAttachments(db: SQLiteDatabase, ownerId: string, ensureNo
       return { id: file.id, name: file.name, mimeType: file.mimeType, size: file.size,
         ...(imagePreview && imageMimeTypes.includes(file.mimeType) ? { src: await imageAttachmentSource(file.storageKey, file.mimeType) } : {}) };
     }
-    try { return await resolve(); }
-    catch (error) { if (!recover) throw error; await recover(); return resolve(); }
+    return withLocalRecovery(resolve, recover);
   }, [db, ownerId, recover]);
 
   const onOpenAttachment = useCallback(async (id: string): Promise<void> => {
@@ -49,8 +63,7 @@ export function useNoteAttachments(db: SQLiteDatabase, ownerId: string, ensureNo
       const file = await getNoteAttachment(db, ownerId, id);
       await openAttachmentFile(file.storageKey, file.mimeType, file.name);
     }
-    try { await open(); }
-    catch (error) { if (!recover) throw error; await recover(); await open(); }
+    await withLocalRecovery(open, recover);
   }, [db, ownerId, recover]);
   return { importing, onPickAttachment, onResolveAttachment, onOpenAttachment };
 }

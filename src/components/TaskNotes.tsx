@@ -2,7 +2,7 @@ import { userMessage } from '@/features/userMessage';
 import { appAlert as Alert } from '@/features/alert';
 import { usePalette, useThemedStyles } from '@/features/appearance/AppearanceProvider';
 import type { Palette } from '@/features/appearance/palette';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSQLiteContext } from 'expo-sqlite';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
@@ -13,10 +13,17 @@ import { formatDateDisplay } from '@/data/time';
 import { useAuth } from '@/features/auth/AuthProvider';
 import type { RoutineTaskNote, TaskNote } from '@/types/domain';
 
-export function TaskNotes({ taskId, rootId, readOnly: readOnlyProp = false, disabled = false, onBusyChange, onDraftChange }: {
+type TaskNotesProps = {
   taskId?: string; rootId?: string; readOnly?: boolean; disabled?: boolean;
   onBusyChange?: (busy: boolean) => void; onDraftChange?: (hasDraft: boolean) => void;
-}) {
+};
+
+export function TaskNotes(props: TaskNotesProps) {
+  const { ownerId, isReady } = useAuth();
+  return <TaskNotesSession key={JSON.stringify([ownerId, isReady, props.taskId, props.rootId])} {...props} />;
+}
+
+function TaskNotesSession({ taskId, rootId, readOnly: readOnlyProp = false, disabled = false, onBusyChange, onDraftChange }: TaskNotesProps) {
   const palette = usePalette();
   const styles = useThemedStyles(createStyles);
   const db = useSQLiteContext();
@@ -26,14 +33,34 @@ export function TaskNotes({ taskId, rootId, readOnly: readOnlyProp = false, disa
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState('');
   const [busy, setBusy] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [composerExpanded, setComposerExpanded] = useState(false);
   const readOnly = Boolean(rootId) || readOnlyProp;
   const locked = disabled || busy || loading;
+  const active = useRef(true);
+  const busyRef = useRef(false);
+  const readVersion = useRef(0);
+  const refreshQueued = useRef(false);
+  const confirmation = useRef<object | null>(null);
+  const controls = useRef({ disabled, readOnly, loading, editingId });
+  controls.current = { disabled, readOnly, loading, editingId };
+  const callbacks = useRef({ onBusyChange, onDraftChange });
+  callbacks.current = { onBusyChange, onDraftChange };
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+      readVersion.current += 1;
+      confirmation.current = null;
+      callbacks.current.onBusyChange?.(false);
+      callbacks.current.onDraftChange?.(false);
+    };
+  }, []);
 
   const load = useCallback(async () => {
     if (!ownerId) return [];
@@ -42,70 +69,96 @@ export function TaskNotes({ taskId, rootId, readOnly: readOnlyProp = false, disa
   }, [db, ownerId, rootId, taskId]);
 
   useEffect(() => {
-    let active = true;
+    if (busyRef.current) { refreshQueued.current = true; return; }
+    const version = ++readVersion.current;
+    const current = () => active.current && version === readVersion.current;
     setLoading(true);
-    void load().then((values) => { if (active) { setNotes(values); setError(null); setRefreshError(null); setLoadFailed(false); } })
-      .catch((failure) => { if (active) { setError(toMessage(failure)); setLoadFailed(true); } })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
+    void load().then((values) => { if (current()) { setNotes(values); setLoadError(null); setRefreshError(null); setLoadFailed(false); } })
+      .catch((failure) => { if (current()) { setLoadError(toMessage(failure)); setLoadFailed(true); } })
+      .finally(() => { if (current()) setLoading(false); });
+    return () => { if (version === readVersion.current) readVersion.current += 1; };
   }, [load, syncStatus, loadAttempt]);
 
   useEffect(() => {
-    if (!loading && editingId && !notes.some((note) => note.id === editingId)) {
+    if (!loading && !busy && !loadFailed && editingId && !notes.some((note) => note.id === editingId)) {
       setText((draft) => draft.trim() ? `${draft}\n\n${editText}` : editText);
       setEditingId(null);
       setEditText('');
       setComposerExpanded(true);
       setError('Esta anotação foi removida em outro aparelho. Seu texto foi preservado como rascunho de uma nova anotação.');
     }
-  }, [notes, loading, editingId, editText]);
+  }, [notes, loading, busy, loadFailed, editingId, editText]);
 
   useEffect(() => { onDraftChange?.(Boolean(text.trim() || editingId)); }, [text, editingId, onDraftChange]);
-  useEffect(() => () => { onBusyChange?.(false); onDraftChange?.(false); }, [onBusyChange, onDraftChange]);
-
   function setOperationBusy(value: boolean) {
+    busyRef.current = value;
+    if (!active.current) return;
     setBusy(value);
-    onBusyChange?.(value);
+    callbacks.current.onBusyChange?.(value);
+    if (!value && refreshQueued.current) {
+      refreshQueued.current = false;
+      setLoadAttempt((attempt) => attempt + 1);
+    }
+  }
+  function beginOperation(write = false) {
+    const state = controls.current;
+    if (!active.current || busyRef.current || state.disabled || state.loading || (write && state.readOnly)) return false;
+    confirmation.current = null;
+    readVersion.current += 1;
+    setOperationBusy(true);
+    return true;
   }
   async function refreshAfterWrite(message: string) {
-    try { setNotes(await load()); setRefreshError(null); }
-    catch { setRefreshError(message); }
+    const version = ++readVersion.current;
+    const current = () => active.current && version === readVersion.current;
+    try {
+      const values = await load();
+      if (current()) { setNotes(values); setRefreshError(null); setLoadError(null); setLoadFailed(false); }
+    }
+    catch { if (current()) setRefreshError(message); }
   }
   async function retryRefresh() {
-    if (locked) return;
-    setOperationBusy(true);
+    if (!beginOperation()) return;
     try { await refreshAfterWrite('Não foi possível atualizar a lista. Tente novamente.'); }
     finally { setOperationBusy(false); }
   }
 
   async function save(id?: string) {
-    if (!taskId || locked) return;
-    setOperationBusy(true);
+    if (!taskId || !beginOperation(true)) return;
     setError(null);
     setRefreshError(null);
     try {
       await saveTaskNote(db, ownerId, { id, taskId, text: id ? editText : text });
+      if (!active.current) return;
       if (id) { setEditingId(null); setEditText(''); }
       else { setText(''); setComposerExpanded(false); }
-      void syncNow();
+      void syncNow().catch(() => undefined);
       await refreshAfterWrite('Anotação salva. Não foi possível atualizar a lista.');
-    } catch (failure) { setError(toMessage(failure)); }
+    } catch (failure) { if (active.current) setError(toMessage(failure)); }
     finally { setOperationBusy(false); }
   }
 
   function remove(note: TaskNote) {
+    const state = controls.current;
+    if (!active.current || busyRef.current || state.disabled || state.readOnly || state.loading || state.editingId || confirmation.current) return;
+    const token = {};
+    confirmation.current = token;
+    const dismiss = () => { if (confirmation.current === token) confirmation.current = null; };
     Alert.alert('Remover anotação?', 'Este texto será removido do andamento da atividade.', [
-      { text: 'Voltar', style: 'cancel' },
+      { text: 'Voltar', style: 'cancel', onPress: dismiss },
       { text: 'Remover', style: 'destructive', onPress: () => {
-        setOperationBusy(true);
+        if (confirmation.current !== token) return;
+        confirmation.current = null;
+        if (controls.current.editingId || !beginOperation(true)) return;
         void deleteTaskNote(db, ownerId, note.id).then(async () => {
+          if (!active.current) return;
           setError(null);
-          void syncNow();
+          void syncNow().catch(() => undefined);
           await refreshAfterWrite('Anotação removida. Não foi possível atualizar a lista.');
-        }).catch((failure) => setError(toMessage(failure)))
+        }).catch((failure) => { if (active.current) setError(toMessage(failure)); })
           .finally(() => setOperationBusy(false));
       } },
-    ]);
+    ], { onDismiss: dismiss });
   }
 
   return (
@@ -127,6 +180,7 @@ export function TaskNotes({ taskId, rootId, readOnly: readOnlyProp = false, disa
           </Pressable>
         </View>}
         {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
+        {loadError && <Text accessibilityRole="alert" style={styles.error}>{loadError}</Text>}
         {loadFailed && <Pressable accessibilityRole="button" disabled={locked} onPress={() => setLoadAttempt((value) => value + 1)} style={styles.action}>
           <Text style={styles.link}>{loading ? 'Carregando anotações…' : 'Tentar carregar anotações novamente'}</Text>
         </Pressable>}
@@ -135,7 +189,7 @@ export function TaskNotes({ taskId, rootId, readOnly: readOnlyProp = false, disa
           <Pressable accessibilityRole="button" disabled={locked} onPress={() => void retryRefresh()} style={styles.action}><Text style={styles.link}>Atualizar anotações</Text></Pressable>
         </View>}
         {loading && <Text style={styles.muted}>Carregando anotações…</Text>}
-        {!loading && notes.length === 0 && !error && !refreshError && <Text style={styles.muted}>Nenhuma anotação por enquanto.</Text>}
+        {!loading && notes.length === 0 && !error && !loadError && !refreshError && <Text style={styles.muted}>Nenhuma anotação por enquanto.</Text>}
         {notes.map((note) => (
           <View key={note.id} style={styles.card}>
             {'taskTitle' in note && <View style={styles.context}>

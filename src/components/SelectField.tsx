@@ -7,22 +7,22 @@ import { ChoicePopup } from './ChoicePopup';
 
 export type SelectOption<T extends string> = { value: T; label: string };
 
-export function SelectOptionList<T extends string>({ value, options, onChange }: {
-  value: T; options: SelectOption<T>[]; onChange: (value: T) => void;
+export function SelectOptionList<T extends string>({ value, options, onChange, disabled = false }: {
+  value: T; options: SelectOption<T>[]; onChange: (value: T) => void; disabled?: boolean;
 }) {
   const palette = usePalette();
   const styles = useThemedStyles(createStyles);
   return <View style={styles.list}>
     {options.map((option) => <Pressable key={option.value} accessibilityRole="radio"
-      accessibilityState={{ selected: value === option.value }} onPress={() => onChange(option.value)} style={styles.option}>
+      disabled={disabled} accessibilityState={{ selected: value === option.value, disabled }} onPress={() => { if (!disabled) onChange(option.value); }} style={styles.option}>
       <Text style={[styles.optionText, value === option.value && styles.selected]}>{option.label}</Text>
       {value === option.value && <FontAwesome name="check" size={14} color={palette.accent} />}
     </Pressable>)}
   </View>;
 }
 
-export function SelectField<T extends string>({ label, value, options, onChange }: {
-  label: string; value: T; options: SelectOption<T>[]; onChange: (value: T) => void;
+export function SelectField<T extends string>({ label, value, options, onChange, disabled = false }: {
+  label: string; value: T; options: SelectOption<T>[]; onChange: (value: T) => void; disabled?: boolean;
 }) {
   const palette = usePalette();
   const styles = useThemedStyles(createStyles);
@@ -30,12 +30,12 @@ export function SelectField<T extends string>({ label, value, options, onChange 
   const selected = options.find((option) => option.value === value);
   return <View style={styles.field}>
     <Text style={styles.label}>{label}</Text>
-    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ expanded: open }}
-      onPress={() => { Keyboard.dismiss(); setOpen((current) => !current); }} style={styles.control}>
+    <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} accessibilityState={{ expanded: open && !disabled, disabled }}
+      onPress={() => { if (!disabled) { Keyboard.dismiss(); setOpen((current) => !current); } }} style={styles.control}>
       <Text numberOfLines={1} style={styles.value}>{selected?.label ?? 'Selecionar'}</Text>
       <FontAwesome name={open ? 'angle-up' : 'angle-down'} size={19} color={palette.muted} />
     </Pressable>
-    {open && <ChoicePopup title={label} onClose={() => setOpen(false)}>
+    {open && !disabled && <ChoicePopup title={label} onClose={() => setOpen(false)}>
       <SelectOptionList value={value} options={options} onChange={(next) => { onChange(next); setOpen(false); }} />
     </ChoicePopup>}
   </View>;

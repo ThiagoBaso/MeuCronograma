@@ -1,13 +1,18 @@
 import { createElement } from 'react';
 import { Alert } from 'react-native';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import TasksScreen from '@/app/(tabs)/tasks';
-import { listTasks, saveTask } from '@/data/repositories';
-import { saveRecurringTask } from '@/data/recurringTasks';
+import { deleteTask, listTasks, saveTask, setTaskCompleted } from '@/data/repositories';
+import { saveRecurringTask, stopRecurringTask } from '@/data/recurringTasks';
+import { requestReminderPermission, reconcileReminders } from '@/features/reminders';
 import type { TaskWithSubject } from '@/types/domain';
 
 const mockDb = {};
 const mockSyncNow = jest.fn(async () => undefined);
+let mockOwnerId = 'guest';
+let mockGuest = true;
+let mockSyncStatus = 'idle';
+const mockFocusCleanups = new Set<() => void>();
 const mockTask: TaskWithSubject = {
   id: 'task', title: 'Revisar capítulo', description: 'Revisar o capítulo três.', subjectId: null,
   subjectName: 'Sem disciplina', subjectColorId: null, subjectArchivedAt: null,
@@ -24,14 +29,14 @@ jest.mock('@/components/ColorOptions', () => ({ ColorOptions: ({ onChange }: { o
 jest.mock('expo-sqlite', () => ({ useSQLiteContext: () => mockDb }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: require('react-native').View }));
 jest.mock('@/features/auth/AuthProvider', () => ({
-  useAuth: () => ({ ownerId: 'guest', isReady: true, syncStatus: 'idle', syncNow: mockSyncNow }),
+  useAuth: () => ({ ownerId: mockOwnerId, isGuest: mockGuest, isReady: true, syncStatus: mockSyncStatus, syncNow: mockSyncNow }),
 }));
-jest.mock('@/features/useTaskRefresh', () => ({
-  useTaskRefresh: (reload: (isCurrent: () => boolean) => Promise<void>) => {
-    require('react').useEffect(() => { void reload(() => true); }, [reload]);
-    return { loaded: true, error: false, retry: () => reload(() => true).catch(() => undefined), reset: () => undefined };
-  },
-}));
+jest.mock('expo-router', () => ({ useFocusEffect: (effect: () => void | (() => void)) => require('react').useEffect(() => {
+  const cleanup = effect();
+  if (!cleanup) return;
+  mockFocusCleanups.add(cleanup);
+  return () => { mockFocusCleanups.delete(cleanup); cleanup(); };
+}, [effect]) }));
 jest.mock('@/data/repositories', () => ({
   listTasks: jest.fn(async () => [{ ...mockTask }]), listSubjects: jest.fn(async () => []),
   saveTask: jest.fn(async () => 'task'), setTaskCompleted: jest.fn(async () => undefined), deleteTask: jest.fn(async () => undefined),
@@ -46,7 +51,10 @@ jest.mock('@/data/taskNotes', () => ({
   listRoutineNotes: jest.fn(async () => []), saveTaskNote: jest.fn(async () => 'note'), deleteTaskNote: jest.fn(async () => undefined),
 }));
 
-beforeEach(() => { jest.clearAllMocks(); jest.spyOn(Alert, 'alert').mockImplementation(() => undefined); });
+beforeEach(() => {
+  jest.clearAllMocks(); mockOwnerId = 'guest'; mockGuest = true; mockSyncStatus = 'idle'; mockFocusCleanups.clear();
+  jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+});
 afterEach(() => jest.restoreAllMocks());
 
 async function openTask() {
@@ -54,6 +62,135 @@ async function openTask() {
   await fireEvent.press(await screen.findByText('Revisar capítulo'));
   await screen.findByText('Já revisei a primeira parte.');
 }
+
+async function leaveSession(exit: string) {
+  if (exit === 'account') { mockOwnerId = 'other'; mockGuest = false; await screen.rerender(createElement(TasksScreen)); }
+  else await act(async () => { for (const cleanup of [...mockFocusCleanups]) cleanup(); });
+}
+
+async function prepareChange(operation: string) {
+  if (operation !== 'delete') jest.mocked(listTasks).mockResolvedValueOnce([{ ...mockTask, seriesId: 'series', recurrenceRootId: 'root' }]);
+  await openTask();
+  if (operation === 'following') {
+    await fireEvent.press(screen.getByRole('button', { name: 'Configurações da atividade' }));
+    await fireEvent.press(screen.getByText('Encerrar próximas repetições'));
+  } else await fireEvent.press(screen.getByLabelText(operation === 'delete' ? 'Excluir atividade' : 'Cancelar ocorrência'));
+  return jest.mocked(Alert.alert).mock.calls.at(-1)![2]![1].onPress!;
+}
+
+it.each(['delete', 'cancel', 'following'])('ignores an old %s confirmation after leaving the screen', async (operation) => {
+  const confirm = await prepareChange(operation);
+  await leaveSession('blur');
+  await act(async () => { confirm(); });
+  expect(deleteTask).not.toHaveBeenCalled();
+  expect(stopRecurringTask).not.toHaveBeenCalled();
+});
+
+it.each(['delete', 'cancel', 'following'])('ignores a completed %s write after account change without closing the new form', async (operation) => {
+  let finish!: () => void;
+  if (operation === 'delete') jest.mocked(deleteTask).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  else jest.mocked(stopRecurringTask).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const confirm = await prepareChange(operation);
+  await act(async () => { confirm(); confirm(); });
+  expect(operation === 'delete' ? deleteTask : stopRecurringTask).toHaveBeenCalledTimes(1);
+  await leaveSession('account');
+  await fireEvent.press(await screen.findByRole('button', { name: 'Editar atividade Revisar capítulo' }));
+  jest.mocked(Alert.alert).mockClear();
+  await act(async () => { finish(); });
+  expect(screen.getByLabelText('Título da atividade').props.value).toBe(mockTask.title);
+  expect(mockSyncNow).not.toHaveBeenCalled();
+  expect(Alert.alert).not.toHaveBeenCalled();
+});
+
+it.each(['delete', 'cancel', 'following'])('suppresses an old %s error after focus loss', async (operation) => {
+  let fail!: (error: Error) => void;
+  if (operation === 'delete') jest.mocked(deleteTask).mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+  else jest.mocked(stopRecurringTask).mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+  const confirm = await prepareChange(operation);
+  await act(async () => { confirm(); });
+  await leaveSession('blur');
+  jest.mocked(Alert.alert).mockClear();
+  await act(async () => { fail(new Error('old write failure')); });
+  expect(Alert.alert).not.toHaveBeenCalled();
+});
+
+it('ignores a confirmation after closing and reopening the activity form', async () => {
+  const confirm = await prepareChange('delete');
+  await fireEvent.press(screen.getByText('Voltar'));
+  await fireEvent.press(screen.getByRole('button', { name: 'Editar atividade Revisar capítulo' }));
+  await act(async () => { confirm(); });
+  expect(deleteTask).not.toHaveBeenCalled();
+});
+
+it.each([['blur', false], ['blur', true], ['account', false], ['account', true]] as const)('ignores a pending save after %s (failure: %s)', async (exit, failure) => {
+  await openTask();
+  await fireEvent.press(screen.getByRole('button', { name: 'Configurações da atividade' }));
+  await fireEvent.changeText(screen.getByPlaceholderText('HH:MM'), '0800');
+  await fireEvent.press(screen.getByRole('button', { name: 'Lembrete' }));
+  await fireEvent.press(screen.getByRole('radio', { name: 'No horário' }));
+  let finish!: (id: string) => void;
+  let fail!: (error: Error) => void;
+  jest.mocked(saveTask).mockImplementationOnce(() => new Promise((resolve, reject) => { finish = resolve; fail = reject; }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Salvar alterações' }));
+  await leaveSession(exit);
+  await act(async () => { if (failure) fail(new Error('old failure')); else finish('task'); });
+  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(mockSyncNow).not.toHaveBeenCalled();
+  expect(requestReminderPermission).not.toHaveBeenCalled();
+  if (exit === 'blur') expect(screen.getByLabelText('Título da atividade').props.value).toBe(mockTask.title);
+});
+
+it.each([['blur', 'denied'], ['blur', 'error'], ['account', 'denied'], ['account', 'error']])('ignores a reminder permission result after %s (%s)', async (exit, outcome) => {
+  await openTask();
+  await fireEvent.press(screen.getByRole('button', { name: 'Configurações da atividade' }));
+  await fireEvent.changeText(screen.getByPlaceholderText('HH:MM'), '0800');
+  await fireEvent.press(screen.getByRole('button', { name: 'Lembrete' }));
+  await fireEvent.press(screen.getByRole('radio', { name: 'No horário' }));
+  let finish!: (permission: 'denied') => void;
+  let fail!: (error: Error) => void;
+  jest.mocked(requestReminderPermission).mockImplementationOnce(() => new Promise((resolve, reject) => { finish = resolve; fail = reject; }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Salvar alterações' }));
+  await leaveSession(exit);
+  await act(async () => { if (outcome === 'error') fail(new Error('old permission failure')); else finish('denied'); });
+  expect(saveTask).toHaveBeenCalledTimes(1);
+  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(reconcileReminders).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('blocks repeated completion writes and unlocks after finishing (failure: %s)', async (failure) => {
+  await render(createElement(TasksScreen));
+  const checkbox = await screen.findByLabelText('Concluir Revisar capítulo');
+  let finish!: () => void;
+  let fail!: (error: Error) => void;
+  jest.mocked(setTaskCompleted).mockImplementationOnce(() => new Promise((resolve, reject) => { finish = resolve; fail = reject; }));
+  await fireEvent(checkbox, 'valueChange', true);
+  expect(screen.getByText('Atualizando atividade…').props.accessibilityLiveRegion).toBe('polite');
+  expect(screen.getByLabelText('Concluir Revisar capítulo').props.accessibilityState.disabled).toBe(true);
+  expect(screen.getByRole('button', { name: 'Editar atividade Revisar capítulo' }).props.accessibilityState.disabled).toBe(true);
+  await fireEvent.press(screen.getByRole('button', { name: 'Editar atividade Revisar capítulo' }));
+  expect(screen.queryByLabelText('Título da atividade')).toBeNull();
+  await fireEvent(screen.getByLabelText('Concluir Revisar capítulo'), 'valueChange', true);
+  expect(setTaskCompleted).toHaveBeenCalledTimes(1);
+  await act(async () => { if (failure) fail(new Error('write failed')); else finish(); });
+  expect(screen.getByLabelText('Concluir Revisar capítulo').props.accessibilityState.disabled).toBe(false);
+  expect(screen.queryByText('Atualizando atividade…')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Editar atividade Revisar capítulo' }).props.accessibilityState.disabled).toBe(false);
+  if (failure) {
+    await fireEvent(screen.getByLabelText('Concluir Revisar capítulo'), 'valueChange', true);
+    expect(setTaskCompleted).toHaveBeenCalledTimes(2);
+  }
+});
+
+it.each([
+  [true, 'offline', 'Ela será removida deste aparelho.'],
+  [false, 'offline', 'Ela será removida deste aparelho. A exclusão será enviada à sua conta quando houver conexão.'],
+  [false, 'synced', 'Ela será removida deste aparelho. A exclusão será enviada à sua conta na próxima sincronização.'],
+])('explains task deletion for guest=%s, sync=%s', async (guest, status, message) => {
+  mockGuest = Boolean(guest); mockSyncStatus = String(status);
+  await openTask();
+  await fireEvent.press(screen.getByLabelText('Excluir atividade'));
+  expect(jest.mocked(Alert.alert).mock.calls.at(-1)?.slice(0, 2)).toEqual(['Excluir atividade?', message]);
+});
 
 it('offers contextual creation only in the empty pending list and opens the existing form', async () => {
   jest.mocked(listTasks).mockResolvedValueOnce([]).mockResolvedValueOnce([]);
@@ -68,6 +205,61 @@ it('offers contextual creation only in the empty pending list and opens the exis
   expect(screen.queryByRole('button', { name: 'Criar atividade' })).toBeNull();
 });
 
+it('shows initial load failure in the summary instead of indefinite loading and allows retry', async () => {
+  jest.mocked(listTasks).mockRejectedValueOnce(new Error('read failure'));
+  await render(createElement(TasksScreen));
+  expect(await screen.findByText('Não foi possível carregar as atividades')).toBeTruthy();
+  expect(screen.queryByText('Carregando atividades')).toBeNull();
+  expect(screen.queryByText('Nenhuma atividade por enquanto')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Não foi possível atualizar. Tentar novamente' }));
+  expect(await screen.findByText('1 atividade pendente')).toBeTruthy();
+});
+
+it('shows pending routine history, prevents duplicate reads and ignores the result after closing', async () => {
+  jest.mocked(listTasks).mockResolvedValueOnce([{ ...mockTask, seriesId: 'series', recurrenceRootId: 'root' },
+    { ...mockTask, id: 'other', title: 'Outra rotina', seriesId: 'other-series', recurrenceRootId: 'other-root' }]);
+  await openTask();
+  let finish!: (tasks: TaskWithSubject[]) => void;
+  jest.mocked(listTasks).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Ver histórico da rotina' }));
+  expect(screen.getByText('Carregando histórico da rotina…')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Ver histórico da rotina' }).props.accessibilityState.busy).toBe(true);
+  const calls = jest.mocked(listTasks).mock.calls.length;
+  await fireEvent.press(screen.getByRole('button', { name: 'Ver histórico da rotina' }));
+  expect(listTasks).toHaveBeenCalledTimes(calls);
+  await fireEvent.press(screen.getByText('Voltar'));
+  await fireEvent.press(screen.getByText('Outra rotina'));
+  await act(async () => { finish([{ ...mockTask, recurrenceRootId: 'root' }]); });
+  expect(screen.queryByText('Histórico da rotina')).toBeNull();
+  expect(screen.getByLabelText('Título da atividade').props.value).toBe('Outra rotina');
+});
+
+it('allows retrying a failed routine history read without losing the form', async () => {
+  jest.mocked(listTasks).mockResolvedValueOnce([{ ...mockTask, seriesId: 'series', recurrenceRootId: 'root' }]);
+  await openTask();
+  jest.mocked(listTasks).mockRejectedValueOnce(new Error('history read failure'));
+  await fireEvent.press(screen.getByRole('button', { name: 'Ver histórico da rotina' }));
+  expect(await screen.findByText('Não foi possível carregar o histórico da rotina. Tente novamente.')).toBeTruthy();
+  expect(screen.getByLabelText('Título da atividade').props.value).toBe('Revisar capítulo');
+  jest.mocked(listTasks).mockResolvedValueOnce([]);
+  await fireEvent.press(screen.getByRole('button', { name: 'Ver histórico da rotina' }));
+  expect(await screen.findByText('Sem ocorrências anteriores')).toBeTruthy();
+});
+
+it.each([false, true])('invalidates pending routine history after focus loss (failure: %s)', async (failure) => {
+  jest.mocked(listTasks).mockResolvedValueOnce([{ ...mockTask, seriesId: 'series', recurrenceRootId: 'root' }]);
+  await openTask();
+  let finish!: (tasks: TaskWithSubject[]) => void;
+  let fail!: (error: Error) => void;
+  jest.mocked(listTasks).mockImplementationOnce(() => new Promise((resolve, reject) => { finish = resolve; fail = reject; }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Ver histórico da rotina' }));
+  await leaveSession('blur');
+  await act(async () => { if (failure) fail(new Error('old history failure')); else finish([]); });
+  expect(screen.queryByText('Histórico da rotina')).toBeNull();
+  expect(screen.queryByText('Carregando histórico da rotina…')).toBeNull();
+  expect(screen.queryByText('Não foi possível carregar o histórico da rotina. Tente novamente.')).toBeNull();
+});
+
 it('opens editing with title, description and cards visible while settings and composer stay collapsed', async () => {
   await openTask();
   expect(screen.getByText('1 atividade pendente')).toBeTruthy();
@@ -77,6 +269,62 @@ it('opens editing with title, description and cards visible while settings and c
   expect(screen.queryByText('Disciplina (opcional)')).toBeNull();
   expect(screen.queryByLabelText('Nova anotação de andamento')).toBeNull();
   expect(screen.getByRole('button', { name: 'Salvar alterações' })).toBeTruthy();
+});
+
+it.each([false, true])('locks activity fields during a pending save and preserves their values on failure (%s)', async (failure) => {
+  await openTask();
+  await fireEvent.press(screen.getByRole('button', { name: 'Configurações da atividade' }));
+  await fireEvent.changeText(screen.getByLabelText('Título da atividade'), 'Título enviado');
+  let finish!: (id: string) => void;
+  let fail!: (error: Error) => void;
+  jest.mocked(saveTask).mockImplementationOnce(() => new Promise((resolve, reject) => { finish = resolve; fail = reject; }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Salvar alterações' }));
+  expect(screen.getByLabelText('Título da atividade').props.editable).toBe(false);
+  expect(screen.getByLabelText('Descrição da atividade').props.editable).toBe(false);
+  expect(screen.getByPlaceholderText('DD/MM/AAAA').props.editable).toBe(false);
+  expect(screen.getByPlaceholderText('HH:MM').props.editable).toBe(false);
+  for (const label of ['Disciplina (opcional)', 'Lembrete', 'Repetição', 'Escolher cor da atividade']) {
+    expect(screen.getByRole('button', { name: label }).props.accessibilityState.disabled).toBe(true);
+  }
+  await fireEvent.changeText(screen.getByLabelText('Título da atividade'), 'Texto concorrente');
+  await fireEvent.press(screen.getByRole('button', { name: 'Salvar alterações' }));
+  expect(saveTask).toHaveBeenCalledTimes(1);
+  await act(async () => { if (failure) fail(new Error('write failure')); else finish('task'); });
+  if (failure) {
+    expect(screen.getByLabelText('Título da atividade').props.value).toBe('Título enviado');
+    expect(screen.getByLabelText('Título da atividade').props.editable).toBe(true);
+  } else expect(screen.queryByRole('button', { name: 'Salvar alterações' })).toBeNull();
+});
+
+it.each(['denied', 'error'])('distinguishes reminder permission %s after saving the activity', async (result) => {
+  await openTask();
+  await fireEvent.press(screen.getByRole('button', { name: 'Configurações da atividade' }));
+  await fireEvent.changeText(screen.getByPlaceholderText('DD/MM/AAAA'), '15/12/2026');
+  await fireEvent.changeText(screen.getByPlaceholderText('HH:MM'), '0800');
+  await fireEvent.press(screen.getByRole('button', { name: 'Lembrete' }));
+  await fireEvent.press(screen.getByRole('radio', { name: 'No horário' }));
+  if (result === 'denied') jest.mocked(requestReminderPermission).mockResolvedValueOnce('denied');
+  else jest.mocked(requestReminderPermission).mockRejectedValueOnce(new Error('permission API failure'));
+  await fireEvent.press(screen.getByRole('button', { name: 'Salvar alterações' }));
+  expect(saveTask).toHaveBeenCalledTimes(1);
+  expect(reconcileReminders).not.toHaveBeenCalled();
+  expect(jest.mocked(Alert.alert).mock.calls.map((call) => call.slice(0, 2))).toContainEqual([result === 'denied' ? 'Notificações desativadas' : 'Não foi possível verificar as notificações', expect.stringContaining('A atividade foi salva')]);
+  expect(jest.mocked(Alert.alert).mock.calls.some((call) => call[0] === 'Não foi possível salvar')).toBe(false);
+  if (result === 'error') expect(jest.mocked(Alert.alert).mock.calls.some((call) => call[0] === 'Notificações desativadas')).toBe(false);
+});
+
+it('locks recurrence days, end date and missed-occurrence policy while saving', async () => {
+  await openTask();
+  await fireEvent.press(screen.getByRole('button', { name: 'Configurações da atividade' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Repetição' }));
+  await fireEvent.press(screen.getByRole('radio', { name: 'Dias da semana' }));
+  let finish!: () => void;
+  jest.mocked(saveRecurringTask).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Salvar alterações' }));
+  expect(screen.getByRole('checkbox', { name: 'Dom' }).props.accessibilityState.disabled).toBe(true);
+  expect(screen.getByLabelText('Repetir até (opcional)').props.editable).toBe(false);
+  expect(screen.getByRole('button', { name: 'Se não concluir até o fim do dia' }).props.accessibilityState.disabled).toBe(true);
+  await act(async () => { finish(); });
 });
 
 it('preserves changed settings when collapsing and saves them together with the title', async () => {
@@ -169,6 +417,24 @@ it('keeps a note draft when toggling settings and still guards against closing w
   expect(screen.getByLabelText('Nova anotação de andamento').props.value).toBe('Anotação em andamento');
   await fireEvent.press(screen.getByText('Voltar'));
   expect(Alert.alert).toHaveBeenCalledWith('Descartar anotação não salva?', expect.any(String), expect.any(Array));
+});
+
+it.each(['current', 'blur', 'account', 'form'])('limits a draft-discard confirmation to its current form (%s)', async (exit) => {
+  if (exit === 'form') jest.mocked(listTasks).mockResolvedValueOnce([mockTask, { ...mockTask, id: 'other', title: 'Outra atividade' }]);
+  await openTask();
+  await fireEvent.press(screen.getByRole('button', { name: 'Nova anotação' }));
+  await fireEvent.changeText(screen.getByLabelText('Nova anotação de andamento'), 'Rascunho preservado');
+  await fireEvent.press(screen.getByText('Voltar'));
+  const discard = jest.mocked(Alert.alert).mock.calls.at(-1)![2]![1].onPress!;
+  if (exit === 'blur' || exit === 'account') await leaveSession(exit);
+  if (exit === 'account') await fireEvent.press(await screen.findByRole('button', { name: 'Editar atividade Revisar capítulo' }));
+  if (exit === 'form') await fireEvent.press(screen.getByRole('button', { name: 'Editar atividade Outra atividade' }));
+  await act(async () => { discard(); });
+  if (exit === 'current') expect(screen.queryByLabelText('Título da atividade')).toBeNull();
+  else {
+    expect(screen.getByLabelText('Título da atividade').props.value).toBe(exit === 'form' ? 'Outra atividade' : mockTask.title);
+    if (exit === 'blur') expect(screen.getByLabelText('Nova anotação de andamento').props.value).toBe('Rascunho preservado');
+  }
 });
 
 it('keeps the settings initially visible when creating a new activity', async () => {

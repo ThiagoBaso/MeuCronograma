@@ -20,7 +20,7 @@ const STATUS: Record<string, string> = {
 };
 
 export default function ConfigScreen() {
-  const { palette, selection, themes } = useAppearance();
+  const { palette, selection, themes, loadError } = useAppearance();
   const styles = useThemedStyles(createStyles);
   const db = useSQLiteContext();
   const router = useRouter();
@@ -33,7 +33,7 @@ export default function ConfigScreen() {
     try {
       await loadDemoData(db, ownerId);
       setDemoLoaded(true);
-      Alert.alert('Exemplos carregados', 'Abra Início, Atividades ou Matérias para ver os dados.');
+      Alert.alert('Exemplos carregados', 'Abra Home, Atividades ou Disciplinas para ver os dados.');
     } catch (error) {
       Alert.alert('Não foi possível carregar', userMessage(error, 'Tente novamente.'));
     } finally {
@@ -60,7 +60,7 @@ export default function ConfigScreen() {
         <View style={styles.icon}><FontAwesome name="adjust" size={20} color={palette.selectedText} /></View>
         <View style={{ flex: 1 }}>
           <Text style={styles.cardTitle}>Aparência</Text>
-          <Text style={styles.muted}>{selection.mode === 'custom' ? themes.find((theme) => theme.id === selection.id)?.name
+          <Text style={styles.muted}>{loadError ? 'A aparência precisa de atenção' : selection.mode === 'custom' ? themes.find((theme) => theme.id === selection.id)?.name
             : { system: 'Sistema', light: 'Claro', dark: 'Escuro' }[selection.mode]}</Text>
         </View>
         <FontAwesome name="angle-right" size={20} color={palette.muted} />

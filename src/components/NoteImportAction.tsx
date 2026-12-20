@@ -7,9 +7,10 @@ import { usePalette, useThemedStyles } from '@/features/appearance/AppearancePro
 import type { Palette } from '@/features/appearance/palette';
 import { importNotePackage, inspectNotePackage, type InspectedNotePackage } from '@/features/noteShareService';
 import { appAlert } from '@/features/alert';
+import { noteImportMessage } from '@/features/noteImportMessage';
 
 export function NoteImportAction({ db, ownerId, subjectId, disabled, onImported }: {
-  db: SQLiteDatabase; ownerId: string; subjectId: string; disabled: boolean; onImported: (id: string) => void;
+  db: SQLiteDatabase; ownerId: string; subjectId: string; disabled: boolean; onImported: (id: string) => void | Promise<void>;
 }) {
   const palette = usePalette(); const styles = useThemedStyles(createStyles);
   const [archive, setArchive] = useState<InspectedNotePackage | null>(null);
@@ -17,42 +18,72 @@ export function NoteImportAction({ db, ownerId, subjectId, disabled, onImported 
   const current = useRef({ ownerId, subjectId, active: true });
   current.current.ownerId = ownerId; current.current.subjectId = subjectId;
   const held = useRef<InspectedNotePackage | null>(null);
+  const pendingCleanup = useRef(new Set<InspectedNotePackage>());
+  const [cleanupNeeded, setCleanupNeeded] = useState(false);
+  const [importedId, setImportedId] = useState<string | null>(null);
   const running = useRef(false);
   useEffect(() => {
     current.current.active = true;
-    setArchive(null); setError('');
-    return () => { current.current.active = false; if (!running.current) { void held.current?.dispose(); held.current = null; } };
+    setArchive(null); setError(''); setImportedId(null); setCleanupNeeded(false);
+    return () => {
+      current.current.active = false;
+      for (const item of pendingCleanup.current) void item.dispose().catch(() => undefined);
+      pendingCleanup.current.clear();
+      if (!running.current) { void held.current?.dispose().catch(() => undefined); held.current = null; }
+    };
   }, [ownerId, subjectId]);
   const isCurrent = (owner: string, subject: string) => current.current.active && current.current.ownerId === owner && current.current.subjectId === subject;
+  async function disposeSafely(item: InspectedNotePackage, owner: string, subject: string) {
+    try { await item.dispose(); pendingCleanup.current.delete(item); }
+    catch { pendingCleanup.current.add(item); }
+    if (isCurrent(owner, subject)) setCleanupNeeded(pendingCleanup.current.size > 0);
+  }
+  async function retryCleanup() {
+    if (running.current) return;
+    running.current = true; setBusy(true);
+    const owner = ownerId; const subject = subjectId;
+    try { for (const item of [...pendingCleanup.current]) await disposeSafely(item, owner, subject); }
+    finally { running.current = false; if (isCurrent(owner, subject)) setBusy(false); }
+  }
+  async function openImported(id: string, owner: string, subject: string) {
+    try { await onImported(id); if (isCurrent(owner, subject)) { setImportedId(null); setError(''); } }
+    catch { if (isCurrent(owner, subject)) { setImportedId(id); setError('A cópia foi importada, mas não foi possível abrir a anotação. Tente abrir novamente ou acesse o caderno.'); } }
+  }
   async function choose() {
     if (running.current) return;
-    running.current = true; setBusy(true); setError('');
+    running.current = true; setBusy(true); setError(''); setImportedId(null);
     const owner = ownerId; const subject = subjectId;
     try {
       const selected = await inspectNotePackage();
-      if (!isCurrent(owner, subject)) { await selected?.dispose(); return; }
+      if (!isCurrent(owner, subject)) { if (selected) await disposeSafely(selected, owner, subject); return; }
       held.current = selected; setArchive(selected);
-    } catch { if (isCurrent(owner, subject)) appAlert.alert('Não foi possível abrir', 'Escolha um pacote de anotação válido do MeuCronograma.'); }
+    } catch (failure) { if (isCurrent(owner, subject)) appAlert.alert('Não foi possível abrir', noteImportMessage(failure, 'Não foi possível abrir o pacote. Escolha uma cópia editável de anotação do MeuCronograma e tente novamente.')); }
     finally { running.current = false; if (isCurrent(owner, subject)) setBusy(false); }
   }
   async function close() {
     if (running.current) return;
+    running.current = true; setBusy(true);
     const previous = held.current; held.current = null; setArchive(null);
-    await previous?.dispose();
+    try { if (previous) await disposeSafely(previous, ownerId, subjectId); }
+    finally { running.current = false; if (isCurrent(ownerId, subjectId)) setBusy(false); }
   }
   async function confirm() {
     if (!archive || running.current) return;
     const owner = ownerId; const subject = subjectId;
     running.current = true; setBusy(true); setError('');
     try {
-      const id = await importNotePackage(db, owner, subject, archive, () => isCurrent(owner, subject));
-      await archive.dispose().catch(() => undefined); held.current = null;
-      if (isCurrent(owner, subject)) { setArchive(null); onImported(id); }
-    } catch { if (isCurrent(owner, subject)) setError('Não foi possível importar. Os dados anteriores foram preservados; confira o arquivo e o espaço disponível.'); }
+      let id: string;
+      try { id = await importNotePackage(db, owner, subject, archive, () => isCurrent(owner, subject)); }
+      catch (failure) { if (isCurrent(owner, subject)) setError(noteImportMessage(failure, 'Não foi possível importar. Os dados anteriores foram preservados; confira o arquivo e o espaço disponível.')); return; }
+      held.current = null;
+      if (isCurrent(owner, subject)) setArchive(null);
+      await disposeSafely(archive, owner, subject);
+      if (isCurrent(owner, subject)) await openImported(id, owner, subject);
+    }
     finally {
       running.current = false;
       if (isCurrent(owner, subject)) setBusy(false);
-      else { await held.current?.dispose(); held.current = null; }
+      else { const previous = held.current; held.current = null; if (previous) await disposeSafely(previous, owner, subject); }
     }
   }
   const root = archive?.data.tables.subject_notes.find((note) => note.parent_note_id === null);
@@ -60,13 +91,25 @@ export function NoteImportAction({ db, ownerId, subjectId, disabled, onImported 
     <Pressable accessibilityRole="button" accessibilityLabel="Importar anotação" disabled={disabled || busy} onPress={() => void choose()} style={styles.action}>
       <FontAwesome name="download" size={12} color={palette.secondary} /><Text style={styles.link}>{busy && !archive ? 'Abrindo…' : 'Importar'}</Text>
     </Pressable>
+    {importedId && <View>
+      <Text accessibilityRole="alert" style={styles.error}>{error}</Text>
+      <Pressable accessibilityRole="button" disabled={busy} onPress={() => {
+        if (running.current) return;
+        running.current = true; setBusy(true);
+        void openImported(importedId, ownerId, subjectId).finally(() => { running.current = false; if (isCurrent(ownerId, subjectId)) setBusy(false); });
+      }} style={styles.action}><Text style={styles.link}>Abrir anotação importada</Text></Pressable>
+    </View>}
+    {cleanupNeeded && <View>
+      <Text accessibilityLiveRegion="polite" style={styles.detail}>Não foi possível limpar alguns arquivos temporários. Suas anotações foram preservadas.</Text>
+      <Pressable accessibilityRole="button" disabled={busy} onPress={() => void retryCleanup()} style={styles.action}><Text style={styles.link}>Tentar limpar arquivos temporários</Text></Pressable>
+    </View>}
     {archive && <ChoicePopup title="Importar anotação" onClose={() => void close()}>
       <Text style={styles.text}>{String(root?.title ?? 'Anotação')}</Text>
-      <Text style={styles.detail}>{archive.data.tables.subject_notes.length} página(s) · {archive.data.attachments.length} anexo(s)</Text>
+      <Text style={styles.detail}>{archive.data.tables.subject_notes.length} {archive.data.tables.subject_notes.length === 1 ? 'página' : 'páginas'} · {archive.data.attachments.length} {archive.data.attachments.length === 1 ? 'anexo' : 'anexos'}</Text>
       <Text style={styles.detail}>Uma cópia será adicionada nesta disciplina, sem alterar seus dados atuais.</Text>
       {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
-      <Pressable accessibilityRole="button" disabled={busy} onPress={() => void confirm()} style={styles.button}>
-        {busy ? <View style={styles.row}><ActivityIndicator color={palette.onPrimary} /><Text style={styles.buttonText}>Importando…</Text></View> : <Text style={styles.buttonText}>Importar cópia</Text>}
+      <Pressable accessibilityRole="button" accessibilityLabel="Importar cópia" accessibilityState={{ busy, disabled: busy }} disabled={busy} onPress={() => void confirm()} style={styles.button}>
+        {busy ? <View style={styles.row}><ActivityIndicator accessible={false} color={palette.onPrimary} /><Text style={styles.buttonText}>Importando…</Text></View> : <Text style={styles.buttonText}>Importar cópia</Text>}
       </Pressable>
     </ChoicePopup>}
   </>;

@@ -15,6 +15,11 @@ import { SUBJECT_COLORS, type SubjectWithSchedule } from '@/types/domain';
 const WEEKDAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
 export default function SubjectsScreen() {
+  const { ownerId, isReady } = useAuth();
+  return <SubjectSession key={JSON.stringify([ownerId, isReady])} />;
+}
+
+function SubjectSession() {
   const palette = usePalette();
   const styles = useThemedStyles(createStyles);
   const db = useSQLiteContext();

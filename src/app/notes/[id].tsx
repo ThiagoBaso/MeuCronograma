@@ -2,7 +2,7 @@ import { userMessage } from '@/features/userMessage';
 import { usePalette, useThemedStyles } from '@/features/appearance/AppearanceProvider';
 import type { Palette } from '@/features/appearance/palette';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
-import { Stack, useLocalSearchParams, usePreventRemove, useRouter } from 'expo-router';
+import { Stack, useFocusEffect, useLocalSearchParams, usePreventRemove, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View, type AlertButton } from 'react-native';
 import { randomUUID } from 'expo-crypto';
@@ -120,21 +120,29 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
   shareOwner.current.ownerId = ownerId;
   useEffect(() => { shareOwner.current.active = true; return () => { shareOwner.current.active = false; }; }, [ownerId]);
   const [selectedLabels, setSelectedLabels] = useState<NoteLabel[]>([]);
+  const [labelsError, setLabelsError] = useState<string | null>(null);
+  const [labelsLoading, setLabelsLoading] = useState(false);
   const { draft, updateDraft, noteId, saving, dirty, saveError, flush, getNoteId, ensureNoteId, acceptSavedDraft } = useSubjectNoteAutosave({
     db, ownerId, subjectId: subject.id, parentNoteId: initialNote ? undefined : parentId, initialNote, initialDocument, syncNow,
   });
   const { importing, onPickAttachment, onResolveAttachment, onOpenAttachment } = useNoteAttachments(db, ownerId, ensureNoteId, syncNow);
-  const refreshLabels = useCallback(async () => {
-    if (!noteId) { setSelectedLabels([]); return; }
-    try { setSelectedLabels((await listLabels(db, ownerId, noteId)).filter((label) => label.selected)); }
-    catch { setSelectedLabels([]); }
+  const refreshLabels = useCallback(async (isCurrent: () => boolean) => {
+    if (!noteId) { setSelectedLabels([]); setLabelsError(null); return; }
+    setLabelsLoading(true);
+    try {
+      const labels = await listLabels(db, ownerId, noteId);
+      if (isCurrent()) { setSelectedLabels(labels.filter((label) => label.selected)); setLabelsError(null); }
+    }
+    catch { if (isCurrent()) setLabelsError('Não foi possível atualizar as etiquetas desta anotação.'); }
+    finally { if (isCurrent()) setLabelsLoading(false); }
   }, [db, ownerId, noteId, syncStatus]);
-  useTaskRefresh(refreshLabels);
+  const labelsRefresh = useTaskRefresh(refreshLabels, { inline: true, scope: `${ownerId}:${noteId ?? ''}` });
   const updateDocument = useCallback(async (document: NoteDocument) => {
     if (editorGeneration !== editorGenerationRef.current) return;
     updateDraft({ document });
   }, [updateDraft, editorGeneration]);
   const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [notes, setNotes] = useState<SubjectNote[]>([]);
   const [linkTargets, setLinkTargets] = useState<NoteLinkTarget[]>([]);
   const [backlinks, setBacklinks] = useState<NoteLinkTarget[]>([]);
@@ -146,51 +154,75 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [pageFailure, setPageFailure] = useState<{ id: string; message: string } | null>(null);
   const [openingPage, setOpeningPage] = useState(false);
+  const navigationSession = useRef(0);
+  const navigationActive = useRef(true);
+  useFocusEffect(useCallback(() => {
+    navigationActive.current = true;
+    setOpeningPage(false); setOpeningHistory(false);
+    return () => { navigationActive.current = false; navigationSession.current++; };
+  }, []));
+  function captureNavigation() {
+    const session = navigationSession.current;
+    return () => navigationActive.current && shareOwner.current.active && navigationSession.current === session;
+  }
   const [referenceError, setReferenceError] = useState<string | null>(null);
   const [referenceRetry, setReferenceRetry] = useState<string | null>(null);
   const [referencing, setReferencing] = useState(false);
-  const reloadNavigation = useCallback(async () => {
+  const navigationRequest = useRef(0);
+  const favoriteVersion = useRef(0);
+  useEffect(() => () => { navigationRequest.current++; }, [db, ownerId, subject.id, noteId, syncStatus]);
+  const reloadNavigation = useCallback(async (isCurrent: () => boolean = () => true) => {
+    const request = ++navigationRequest.current;
+    const favoriteAtStart = favoriteVersion.current;
+    const canApply = () => request === navigationRequest.current && isCurrent() && shareOwner.current.active;
     try {
       const [pages, targets, references] = await Promise.all([
         listSubjectNotes(db, ownerId, subject.id), listNoteLinkTargets(db, ownerId),
         noteId ? listNoteBacklinks(db, ownerId, noteId) : Promise.resolve([]),
       ]);
+      if (!canApply()) return;
       setNotes(pages);
       setLinkTargets(targets.filter((target) => target.id !== noteId));
       setBacklinks(references);
       const current = pages.find((note) => note.id === noteId);
-      if (current) setFavorite(Boolean(current.favoritedAt));
+      if (current && favoriteAtStart === favoriteVersion.current) setFavorite(Boolean(current.favoritedAt));
       setNavigationError(null);
     } catch {
-      setNavigationError('Não foi possível carregar as páginas. Tente novamente.');
+      if (canApply()) setNavigationError('Não foi possível carregar as páginas. Tente novamente.');
     }
   }, [db, ownerId, subject.id, noteId, syncStatus]);
-  useTaskRefresh(reloadNavigation);
+  useTaskRefresh(reloadNavigation, { inline: true, scope: `${ownerId}:${noteId ?? ''}` });
 
   async function openPage(id: string) {
     if (deleting || importing || openingPage) return;
+    const isCurrent = captureNavigation();
+    if (!isCurrent()) return;
     setOpeningPage(true);
     try {
-      if (!await flush()) return;
+      if (!await flush() || !isCurrent()) return;
       const target = await getSubjectNote(db, ownerId, id);
+      if (!isCurrent()) return;
       if (!target) { setPageFailure({ id, message: 'Esta página foi excluída ou não está disponível nesta conta. Volte ao caderno para escolher outra anotação.' }); return; }
       setPageFailure(null);
       router.push({ pathname: '/notes/[id]', params: { id } });
     } catch {
-      setPageFailure({ id, message: 'Não foi possível abrir a página. Seu texto continua nesta tela.' });
-    } finally { setOpeningPage(false); }
+      if (isCurrent()) setPageFailure({ id, message: 'Não foi possível abrir a página. Seu texto continua nesta tela.' });
+    } finally { if (isCurrent()) setOpeningPage(false); }
   }
 
   async function createChild() {
     if (deleting || importing) return;
+    const isCurrent = captureNavigation();
+    if (!isCurrent()) return;
     if (!getNoteId() && !draft.title.trim()) updateDraft({ title: 'Sem título' });
-    if (!await flush()) return;
+    if (!await flush() || !isCurrent()) return;
     const savedId = getNoteId();
     if (savedId) router.push({ pathname: '/notes/[id]', params: { id: 'new', subjectId: subject.id, parentId: savedId } });
   }
 
   async function toggleFavorite(desired = !favorite) {
     if (deleting || importing || favoriting) return;
+    favoriteVersion.current++;
     setFavoriting(true);
     try {
       if (!getNoteId() && !draft.title.trim()) updateDraft({ title: 'Sem título' });
@@ -198,6 +230,7 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
       const savedId = getNoteId();
       if (!savedId) return;
       await setSubjectNoteFavorite(db, ownerId, savedId, desired);
+      favoriteVersion.current++;
       setFavorite(desired);
       setFavoriteError(null); setFavoriteRetry(null);
       void syncNow();
@@ -209,18 +242,21 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
 
   async function openHistory() {
     if (deleting || importing || favoriting || openingHistory) return;
+    const isCurrent = captureNavigation();
+    if (!isCurrent()) return;
     setOpeningHistory(true);
     try {
-      if (!await flush()) return;
+      if (!await flush() || !isCurrent()) return;
       const savedId = getNoteId();
       if (!savedId) return;
       const current = await getSubjectNote(db, ownerId, savedId);
+      if (!isCurrent()) return;
       if (!current) throw new Error('Esta anotação não está mais disponível.');
       setHistoryError(null);
       setHistory({ noteId: savedId, updatedAt: current.updatedAt });
     } catch (failure) {
-      setHistoryError(userMessage(failure, 'Não foi possível abrir o histórico.'));
-    } finally { setOpeningHistory(false); }
+      if (isCurrent()) setHistoryError(userMessage(failure, 'Não foi possível abrir o histórico.'));
+    } finally { if (isCurrent()) setOpeningHistory(false); }
   }
 
   async function shareNote(format: 'pdf' | 'package', includeChildren: boolean) {
@@ -293,22 +329,28 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
     else router.replace({ pathname: '/subjects/[id]', params: { id: subject.id } });
   }
 
+  async function moveToTrash() {
+    if (!noteId || deleting || importing || openingHistory || history) return;
+    const isCurrent = captureNavigation();
+    if (!isCurrent()) return;
+    setDeleting(true);
+    try {
+      // Finish autosave so a pending write cannot recreate the deleted page.
+      if (!await flush() || !isCurrent()) return;
+      await deleteSubjectNote(db, ownerId, noteId);
+      if (!isCurrent()) return;
+      setDeleteError(null);
+      void syncNow().catch(() => undefined);
+      finish();
+    } catch (failure) { if (shareOwner.current.active) setDeleteError(userMessage(failure, 'Não foi possível mover para a lixeira. Tente novamente.')); }
+    finally { if (shareOwner.current.active) setDeleting(false); }
+  }
+
   function remove() {
-    if (!noteId || deleting) return;
+    if (!noteId || deleting || importing || openingHistory || history) return;
     const buttons: AlertButton[] = [
       { text: 'Cancelar', style: 'cancel' },
-      { text: 'Mover para a lixeira', style: 'destructive', onPress: () => {
-        setDeleting(true);
-        // Wait for autosave before deleting so an in-flight write cannot recreate the page.
-        void (async () => {
-          if (!await flush()) return;
-          await deleteSubjectNote(db, ownerId, noteId);
-          void syncNow();
-          finish();
-        })()
-          .catch((failure) => setNavigationError(userMessage(failure, 'Não foi possível mover para a lixeira. Tente novamente.')))
-          .finally(() => setDeleting(false));
-      } },
+      { text: 'Mover para a lixeira', style: 'destructive', onPress: () => { void moveToTrash(); } },
     ];
     if (Platform.OS === 'web') {
       if (window.confirm('Mover esta anotação para a lixeira? Suas subpáginas continuarão disponíveis no caderno da disciplina.')) buttons[1].onPress?.();
@@ -323,7 +365,7 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
           <Text numberOfLines={1} style={styles.compactTitle}>{subject.name}</Text>
           <View style={styles.headerActions}>
           <Pressable accessibilityRole="button" accessibilityLabel="Nova subpágina" onPress={() => void createChild()} style={styles.headerAction}><FontAwesome name="file-o" size={18} color={palette.onChrome} /></Pressable>
-          <NoteLabels db={db} ownerId={ownerId} ensureNoteId={ensureNoteId} syncNow={syncNow} onChanged={() => void refreshLabels()} />
+          <NoteLabels db={db} ownerId={ownerId} ensureNoteId={ensureNoteId} syncNow={syncNow} onChanged={() => void labelsRefresh.retry()} />
           <Pressable accessibilityRole="button" accessibilityLabel="Mais opções da anotação" onPress={() => setHeaderMenu(true)} style={styles.headerAction}><FontAwesome name="ellipsis-v" size={19} color={palette.onChrome} /></Pressable>
           </View></View></View>,
       }} />
@@ -353,10 +395,22 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
       <View style={styles.document} accessibilityElementsHidden={Boolean(history)}
         importantForAccessibility={history ? 'no-hide-descendants' : 'auto'}>
         <NoteNavigation notes={notes} noteId={noteId} parentId={parentId} subjectName={subject.name} disabled={deleting || importing}
-          onSubject={() => { void flush().then((saved) => {
-            if (saved) router.push({ pathname: '/subjects/[id]', params: { id: subject.id } });
+          onSubject={() => { const isCurrent = captureNavigation(); void flush().then((saved) => {
+            if (saved && isCurrent()) router.push({ pathname: '/subjects/[id]', params: { id: subject.id } });
           }); }}
           onOpen={(id) => { void openPage(id); }} onCreate={() => { void createChild(); }} />
+        {deleteError && <View style={styles.saveFeedback}>
+          <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.saveError}>{deleteError}</Text>
+          <Pressable accessibilityRole="button" disabled={deleting || importing || openingHistory || Boolean(history)} onPress={() => void moveToTrash()}>
+            <Text style={styles.link}>Tentar mover para a lixeira novamente</Text>
+          </Pressable>
+        </View>}
+        {labelsError && <View style={styles.saveFeedback}>
+          <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.saveError}>{labelsError}</Text>
+          <Pressable accessibilityRole="button" disabled={labelsLoading || deleting || importing} onPress={() => void labelsRefresh.retry()}>
+            <Text style={styles.link}>Tentar atualizar etiquetas novamente</Text>
+          </Pressable>
+        </View>}
         {favoriteError && <View style={styles.saveFeedback}>
           <Text accessibilityRole="alert" style={styles.saveError}>{favoriteError}</Text>
           <Pressable accessibilityRole="button" disabled={favoriting || deleting || importing}

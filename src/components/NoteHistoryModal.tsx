@@ -2,7 +2,7 @@ import { userMessage } from '@/features/userMessage';
 import { usePalette, useThemedStyles } from '@/features/appearance/AppearanceProvider';
 import type { Palette } from '@/features/appearance/palette';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useSQLiteContext } from 'expo-sqlite';
@@ -19,10 +19,16 @@ const labels: Record<NoteVersionKind, string> = {
 };
 const noChange = async () => undefined;
 
-export function NoteHistoryModal({ ownerId, noteId, onClose, onRestore }: {
+type NoteHistoryProps = {
   ownerId: string; noteId: string; onClose: () => void;
   onRestore: (versionId: string) => Promise<void>;
-}) {
+};
+
+export function NoteHistoryModal(props: NoteHistoryProps) {
+  return <NoteHistoryContent key={JSON.stringify([props.ownerId, props.noteId])} {...props} />;
+}
+
+function NoteHistoryContent({ ownerId, noteId, onClose, onRestore }: NoteHistoryProps) {
   const palette = usePalette();
   const styles = useThemedStyles(createStyles);
   const db = useSQLiteContext();
@@ -36,12 +42,23 @@ export function NoteHistoryModal({ ownerId, noteId, onClose, onRestore }: {
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [listError, setListError] = useState<string | null>(null);
+  const [createError, setCreateError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const listRequest = useRef(0);
+  const active = useRef(true);
+  useEffect(() => { active.current = true; return () => { active.current = false; listRequest.current++; }; }, []);
   const reload = useCallback(async () => {
+    if (!active.current) return;
+    const request = ++listRequest.current;
+    const canApply = () => active.current && request === listRequest.current;
     setLoading(true);
-    try { setVersions(await listNoteVersions(db, ownerId, noteId)); setError(null); }
-    catch { setError('Não foi possível carregar o histórico. Tente novamente.'); }
-    finally { setLoading(false); }
+    try {
+      const next = await listNoteVersions(db, ownerId, noteId);
+      if (canApply()) { setVersions(next); setListError(null); }
+    }
+    catch { if (canApply()) setListError('Não foi possível carregar o histórico. Tente novamente.'); }
+    finally { if (canApply()) setLoading(false); }
   }, [db, ownerId, noteId]);
   useEffect(() => { void reload(); }, [reload]);
   useEffect(() => {
@@ -58,16 +75,17 @@ export function NoteHistoryModal({ ownerId, noteId, onClose, onRestore }: {
   }, [db, ownerId, noteId, selected, previewAttempt]);
 
   async function createVersion() {
-    if (busy) return;
+    if (busy || loading) return;
     setBusy(true);
     setNotice(null);
     try {
       const created = await checkpointSubjectNote(db, ownerId, noteId);
+      setCreateError(null);
       setNotice(created ? 'Versão guardada no histórico.' : 'O conteúdo atual já está guardado no histórico.');
       void syncNow().catch(() => undefined);
       await reload();
     }
-    catch { setError('Não foi possível criar uma versão. Tente novamente.'); }
+    catch { setCreateError('Não foi possível criar uma versão. Tente novamente.'); }
     finally { setBusy(false); }
   }
   async function restore() {
@@ -77,6 +95,8 @@ export function NoteHistoryModal({ ownerId, noteId, onClose, onRestore }: {
     catch (failure) { setError(userMessage(failure, 'Não foi possível restaurar esta versão.')); }
     finally { setBusy(false); }
   }
+
+  const displayError = selected ? error : listError;
 
   return <Modal visible animationType="slide" onRequestClose={() => { if (!busy) onClose(); }}>
     <SafeAreaView style={styles.screen}>
@@ -88,8 +108,14 @@ export function NoteHistoryModal({ ownerId, noteId, onClose, onRestore }: {
         <Text style={styles.headerTitle}>{selected ? 'Visualizar versão' : 'Histórico de versões'}</Text>
       </View>
       {!selected && notice && <Text accessibilityLiveRegion="polite" style={[styles.description, styles.feedback]}>{notice}</Text>}
-      {error && <View style={styles.feedback}>
-        <Text accessibilityRole="alert" style={styles.error}>{error}</Text>
+      {!selected && createError && <View style={styles.feedback}>
+        <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.error}>{createError}</Text>
+        <Pressable accessibilityRole="button" disabled={busy || loading} onPress={() => void createVersion()}>
+          <Text style={styles.link}>Tentar guardar versão novamente</Text>
+        </Pressable>
+      </View>}
+      {displayError && <View style={styles.feedback}>
+        <Text accessibilityRole="alert" style={styles.error}>{displayError}</Text>
         {!selected && <Pressable accessibilityRole="button" disabled={busy} onPress={() => void reload()}>
           <Text style={styles.link}>Tentar novamente</Text>
         </Pressable>}
@@ -126,7 +152,7 @@ export function NoteHistoryModal({ ownerId, noteId, onClose, onRestore }: {
             <Text style={styles.link}>{busy ? 'Guardando versão…' : 'Guardar versão atual'}</Text>
           </Pressable>
           {loading ? <ActivityIndicator accessibilityLabel="Carregando histórico" color={palette.accent} />
-            : versions.length === 0 ? (error ? null : <EmptyState title="Seu histórico começa aqui" description="Guarde uma versão atual ou continue editando para criar versões automáticas." />)
+            : versions.length === 0 ? (listError || createError ? null : <EmptyState title="Seu histórico começa aqui" description="Guarde uma versão atual ou continue editando para criar versões automáticas." />)
               : versions.map((version) => <Pressable key={version.id} accessibilityRole="button"
                 accessibilityLabel={`Visualizar versão de ${version.title} em ${new Date(version.createdAt).toLocaleString('pt-BR')}`} disabled={busy}
                 onPress={() => setSelected(version.id)} style={styles.version}>

@@ -1,19 +1,23 @@
 import { createElement } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { TaskNotes } from './TaskNotes';
-import { listTaskNotes, saveTaskNote } from '@/data/taskNotes';
+import { deleteTaskNote, listRoutineNotes, listTaskNotes, saveTaskNote } from '@/data/taskNotes';
+import { appAlert } from '@/features/alert';
 import type { TaskNote } from '@/types/domain';
 
 let mockNotes: TaskNote[] = [];
 let mockSyncStatus = 'idle';
+let mockOwner = 'guest';
+let mockReady = true;
 const mockDb = {};
 const mockSyncNow = jest.fn(async () => undefined);
 
 jest.mock('@react-native-vector-icons/fontawesome', () => ({ FontAwesome: () => null }));
 jest.mock('expo-sqlite', () => ({ useSQLiteContext: () => mockDb }));
 jest.mock('@/features/auth/AuthProvider', () => ({
-  useAuth: () => ({ ownerId: 'guest', syncStatus: mockSyncStatus, syncNow: mockSyncNow }),
+  useAuth: () => ({ ownerId: mockOwner, isReady: mockReady, syncStatus: mockSyncStatus, syncNow: mockSyncNow }),
 }));
+jest.mock('@/features/alert', () => ({ appAlert: { alert: jest.fn() } }));
 jest.mock('@/data/taskNotes', () => ({
   listTaskNotes: jest.fn(async () => mockNotes.map((note) => ({ ...note }))),
   listRoutineNotes: jest.fn(async () => []),
@@ -26,7 +30,170 @@ jest.mock('@/data/taskNotes', () => ({
   deleteTaskNote: jest.fn(async () => { mockNotes = []; }),
 }));
 
-beforeEach(() => { mockNotes = []; mockSyncStatus = 'idle'; jest.clearAllMocks(); });
+beforeEach(() => { mockNotes = []; mockSyncStatus = 'idle'; mockOwner = 'guest'; mockReady = true; jest.clearAllMocks(); });
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+const note = (text = 'Texto original'): TaskNote => ({ id: 'note', taskId: 'task', text,
+  createdAt: '2026-12-09T12:00:00.000Z', updatedAt: '2026-12-09T12:00:00.000Z' });
+async function compose(text: string) {
+  await fireEvent.press(screen.getByRole('button', { name: 'Nova anotação' }));
+  await fireEvent.changeText(screen.getByLabelText('Nova anotação de andamento'), text);
+}
+function confirmation() {
+  const buttons = jest.mocked(appAlert.alert).mock.calls.at(-1)![2]!;
+  return buttons.find(button => button.text === 'Remover')!.onPress!;
+}
+
+it.each(['task', 'owner', 'ready', 'routine'])('starts a fresh draft/session after changing %s', async (scope) => {
+  const pending = deferred<TaskNote[]>();
+  await render(createElement(TaskNotes, { taskId: 'task' }));
+  await compose('Rascunho privado');
+  jest.mocked(listTaskNotes).mockReturnValueOnce(pending.promise);
+  mockSyncStatus = 'syncing';
+  await screen.rerender(createElement(TaskNotes, { taskId: 'task' }));
+  if (scope === 'owner') mockOwner = 'other';
+  if (scope === 'ready') mockReady = false;
+  const props = scope === 'routine' ? { rootId: 'routine' } : { taskId: scope === 'task' ? 'other-task' : 'task' };
+  await screen.rerender(createElement(TaskNotes, props));
+  expect(screen.queryByLabelText('Nova anotação de andamento')).toBeNull();
+  await act(async () => pending.resolve([note('Dados da sessão anterior')]));
+  expect(screen.queryByText('Dados da sessão anterior')).toBeNull();
+  if (scope === 'routine') expect(listRoutineNotes).toHaveBeenCalledWith(mockDb, mockOwner, 'routine');
+  else expect(listTaskNotes).toHaveBeenLastCalledWith(mockDb, mockOwner, props.taskId);
+});
+
+it.each([false, true])('ignores old save completion/error without unlocking the current operation (failure=%s)', async (failure) => {
+  const oldWrite = deferred<string>();
+  const newWrite = deferred<string>();
+  const busy = jest.fn();
+  jest.mocked(saveTaskNote).mockReturnValueOnce(oldWrite.promise).mockReturnValueOnce(newWrite.promise);
+  await render(createElement(TaskNotes, { taskId: 'task', onBusyChange: busy }));
+  await compose('Texto antigo');
+  await fireEvent.press(screen.getByRole('button', { name: 'Adicionar anotação' }));
+  mockOwner = 'other';
+  await screen.rerender(createElement(TaskNotes, { taskId: 'task', onBusyChange: busy }));
+  await compose('Texto atual');
+  await fireEvent.press(screen.getByRole('button', { name: 'Adicionar anotação' }));
+  const calls = busy.mock.calls.length;
+  const reads = jest.mocked(listTaskNotes).mock.calls.length;
+  await act(async () => failure ? oldWrite.reject(new Error('old failure')) : oldWrite.resolve('old'));
+  expect(busy).toHaveBeenCalledTimes(calls);
+  expect(busy).toHaveBeenLastCalledWith(true);
+  expect(listTaskNotes).toHaveBeenCalledTimes(reads);
+  expect(mockSyncNow).not.toHaveBeenCalled();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByLabelText('Nova anotação de andamento').props.value).toBe('Texto atual');
+  expect(screen.getByLabelText('Nova anotação de andamento').props.editable).toBe(false);
+  await act(async () => newWrite.reject(new Error('current failure')));
+  expect(busy).toHaveBeenLastCalledWith(false);
+  expect(screen.getByLabelText('Nova anotação de andamento').props.editable).toBe(true);
+});
+
+it('locks repeated submissions immediately and allows a retry with the same draft after failure', async () => {
+  const pending = deferred<string>();
+  jest.mocked(saveTaskNote).mockReturnValueOnce(pending.promise);
+  await render(createElement(TaskNotes, { taskId: 'task' }));
+  await compose('Não duplicar');
+  const button = screen.getByRole('button', { name: 'Adicionar anotação' });
+  await fireEvent.press(button);
+  await fireEvent.press(button);
+  expect(saveTaskNote).toHaveBeenCalledTimes(1);
+  await act(async () => pending.reject(new Error('write failure')));
+  expect(screen.getByLabelText('Nova anotação de andamento').props.value).toBe('Não duplicar');
+  await fireEvent.press(screen.getByRole('button', { name: 'Adicionar anotação' }));
+  expect(saveTaskNote).toHaveBeenCalledTimes(2);
+  expect(await screen.findByText('Não duplicar')).toBeTruthy();
+});
+
+it('consumes a removal confirmation once, even after the removal finishes', async () => {
+  mockNotes = [note()];
+  const pending = deferred<void>();
+  jest.mocked(deleteTaskNote).mockReturnValueOnce(pending.promise);
+  await render(createElement(TaskNotes, { taskId: 'task' }));
+  const remove = screen.getByRole('button', { name: 'Remover anotação' });
+  await fireEvent.press(remove);
+  await fireEvent.press(remove);
+  expect(appAlert.alert).toHaveBeenCalledTimes(1);
+  const confirm = confirmation();
+  await act(async () => { confirm(); confirm(); });
+  expect(deleteTaskNote).toHaveBeenCalledTimes(1);
+  mockNotes = [];
+  await act(async () => pending.resolve());
+  await act(async () => confirm());
+  expect(deleteTaskNote).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText('Texto original')).toBeNull();
+});
+
+it('ignores a removal confirmation from a previous task and after controls become read-only', async () => {
+  mockNotes = [note()];
+  await render(createElement(TaskNotes, { taskId: 'task' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Remover anotação' }));
+  const oldConfirm = confirmation();
+  await screen.rerender(createElement(TaskNotes, { taskId: 'other' }));
+  await act(async () => oldConfirm());
+  expect(deleteTaskNote).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByRole('button', { name: 'Remover anotação' }));
+  const confirm = confirmation();
+  await screen.rerender(createElement(TaskNotes, { taskId: 'other', disabled: true }));
+  await act(async () => confirm());
+  expect(deleteTaskNote).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('ignores old removal results after changing account (failure=%s)', async (failure) => {
+  mockNotes = [note()];
+  const pending = deferred<void>();
+  jest.mocked(deleteTaskNote).mockReturnValueOnce(pending.promise);
+  const busy = jest.fn();
+  await render(createElement(TaskNotes, { taskId: 'task', onBusyChange: busy }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Remover anotação' }));
+  await act(async () => confirmation()());
+  mockOwner = 'other'; mockNotes = [];
+  await screen.rerender(createElement(TaskNotes, { taskId: 'task', onBusyChange: busy }));
+  await compose('Rascunho da nova conta');
+  const count = busy.mock.calls.length;
+  await act(async () => failure ? pending.reject(new Error('late failure')) : pending.resolve());
+  expect(busy).toHaveBeenCalledTimes(count);
+  expect(mockSyncNow).not.toHaveBeenCalled();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByLabelText('Nova anotação de andamento').props.value).toBe('Rascunho da nova conta');
+});
+
+it.each(['save', 'delete'])('defers sync reads until %s finishes and preserves the final cards', async (operation) => {
+  mockNotes = [note()];
+  const write = deferred<string>();
+  const removal = deferred<void>();
+  const afterWrite = deferred<TaskNote[]>();
+  await render(createElement(TaskNotes, { taskId: 'task' }));
+  jest.mocked(listTaskNotes).mockReturnValueOnce(afterWrite.promise);
+  if (operation === 'save') {
+    jest.mocked(saveTaskNote).mockReturnValueOnce(write.promise);
+    await compose('Card novo');
+    await fireEvent.press(screen.getByRole('button', { name: 'Adicionar anotação' }));
+  } else {
+    jest.mocked(deleteTaskNote).mockReturnValueOnce(removal.promise);
+    await fireEvent.press(screen.getByRole('button', { name: 'Remover anotação' }));
+    await act(async () => confirmation()());
+  }
+  mockSyncStatus = 'syncing';
+  await screen.rerender(createElement(TaskNotes, { taskId: 'task' }));
+  expect(listTaskNotes).toHaveBeenCalledTimes(1);
+  mockNotes = operation === 'save' ? [note('Card novo')] : [];
+  await act(async () => operation === 'save' ? write.resolve('new') : removal.resolve());
+  expect(listTaskNotes).toHaveBeenCalledTimes(2);
+  mockSyncStatus = 'synced';
+  await screen.rerender(createElement(TaskNotes, { taskId: 'task' }));
+  expect(listTaskNotes).toHaveBeenCalledTimes(2);
+  await act(async () => afterWrite.resolve(mockNotes));
+  expect(listTaskNotes).toHaveBeenCalledTimes(3);
+  expect(screen.queryByText('Texto original')).toBeNull();
+  if (operation === 'save') expect(screen.getByText('Card novo')).toBeTruthy();
+  else expect(screen.getByText('Nenhuma anotação por enquanto.')).toBeTruthy();
+});
 
 it('keeps an unsaved draft and reports the failure when a local save fails', async () => {
   jest.mocked(saveTaskNote).mockRejectedValueOnce(new Error('Falha ao salvar neste aparelho.'));

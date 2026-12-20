@@ -21,6 +21,12 @@ function normalized(value: string) {
 }
 
 export default function SubjectScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const { ownerId } = useAuth();
+  return <SubjectNotebook key={JSON.stringify([ownerId, id])} />;
+}
+
+function SubjectNotebook() {
   const palette = usePalette();
   const styles = useThemedStyles(createStyles);
   const params = useLocalSearchParams<{ id: string }>();
@@ -31,6 +37,7 @@ export default function SubjectScreen() {
   const [subject, setSubject] = useState<SubjectWithSchedule | null>(null);
   const [notes, setNotes] = useState<SubjectNote[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [query, setQuery] = useState('');
@@ -38,22 +45,24 @@ export default function SubjectScreen() {
   const [labelId, setLabelId] = useState<string | null>(null);
   const [filterOpen, setFilterOpen] = useState(false);
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (isCurrent: () => boolean) => {
     if (!isReady || !ownerId) return;
+    setRefreshing(true);
     try {
       const [nextSubject, nextNotes, nextLabels] = await Promise.all([
         getSubject(db, ownerId, id), listSubjectNotes(db, ownerId, id), listSubjectNoteLabels(db, ownerId, id),
       ]);
+      if (!isCurrent()) return;
       setSubject(nextSubject);
       setNotes(nextNotes);
       setLabels(nextLabels);
       setLabelId((selected) => selected && !nextLabels.some((label) => label.id === selected) ? null : selected);
       setError(null);
     } catch (failure) {
-      setError(userMessage(failure, 'Não foi possível carregar a disciplina.'));
-    } finally { setLoading(false); }
+      if (isCurrent()) setError(userMessage(failure, 'Não foi possível atualizar o caderno. Tente novamente.'));
+    } finally { if (isCurrent()) { setLoading(false); setRefreshing(false); } }
   }, [db, ownerId, isReady, id, syncStatus]);
-  useTaskRefresh(reload);
+  const refresh = useTaskRefresh(reload, { inline: true, ready: isReady && Boolean(ownerId), scope: `${ownerId}:${id}` });
 
   const filtered = useMemo(() => {
     const needle = normalized(query.trim());
@@ -71,13 +80,15 @@ export default function SubjectScreen() {
   return (
     <View style={styles.screen}>
       <Stack.Screen options={{ title: 'Disciplina' }} />
+      {error && <View style={styles.feedback}>
+        <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.muted}>{error}{subject ? ' O conteúdo anterior foi mantido.' : ''}</Text>
+        <Pressable accessibilityRole="button" disabled={refreshing} onPress={() => void refresh.retry()} style={styles.action}><Text style={styles.link}>Tentar novamente</Text></Pressable>
+      </View>}
       {loading ? <ActivityIndicator accessibilityLabel="Carregando disciplina" style={styles.loading} color={palette.accent} />
-        : error ? <View style={styles.feedback}>
-          <EmptyState title="Não foi possível carregar" description={error} />
-          <Pressable accessibilityRole="button" onPress={() => void reload()} style={styles.action}><Text style={styles.link}>Tentar novamente</Text></Pressable>
-        </View> : !subject ? <View style={styles.feedback}>
+        : !subject ? !error && <View style={styles.feedback}>
           <EmptyState title="Disciplina não encontrada" description="Esta disciplina não está disponível nesta conta." />
         </View> : <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+          {refreshing && <Text accessibilityLiveRegion="polite" style={styles.muted}>Atualizando caderno…</Text>}
           <View style={styles.subjectHeader}>
             <View style={[styles.subjectIcon, { backgroundColor: `${color}18` }]}>
               <FontAwesome name={subject.kind === 'academic' ? 'book' : 'folder-open-o'} size={22} color={color} />
@@ -109,12 +120,12 @@ export default function SubjectScreen() {
             <FontAwesome name="filter" size={17} color={labelId ? palette.onPrimary : palette.muted} />
           </Pressable></View>
           {selectedLabel && <Pressable accessibilityRole="button" accessibilityLabel="Limpar filtro de etiqueta" onPress={() => setLabelId(null)} style={styles.activeLabel}><FontAwesome name="tag" size={11} color={palette.accent} /><Text style={styles.activeLabelText}>{selectedLabel.name}  ×</Text></Pressable>}
-          {filtered.length === 0 ? <View style={styles.empty}>
+          {filtered.length === 0 ? (!error && !refreshing && <View style={styles.empty}>
             <Text style={styles.emptyTitle}>{query.trim() || labelId ? 'Nenhuma anotação encontrada' : 'Seu caderno começa aqui'}</Text>
             <Text style={styles.muted}>{query.trim() || labelId ? 'Experimente outra busca ou etiqueta.' : 'Crie páginas para registrar suas aulas, resumos e ideias.'}</Text>
             {Boolean(query.trim() || labelId) && <Pressable accessibilityRole="button" style={styles.action}
               onPress={() => { setQuery(''); setLabelId(null); setFilterOpen(false); }}><Text style={styles.link}>Limpar busca e filtros</Text></Pressable>}
-          </View> : filtered.map((note) => <Pressable key={note.id} accessibilityRole="button" accessibilityLabel={`Abrir anotação ${note.title}`}
+          </View>) : filtered.map((note) => <Pressable key={note.id} accessibilityRole="button" accessibilityLabel={`Abrir anotação ${note.title}`}
             onPress={() => router.push({ pathname: '/notes/[id]', params: { id: note.id } })} style={styles.noteRow}>
             <FontAwesome name="file-text-o" size={19} color={palette.muted} style={styles.noteIcon} />
             <View style={styles.noteInfo}>
@@ -127,7 +138,7 @@ export default function SubjectScreen() {
             <FontAwesome name="angle-right" size={18} color={palette.muted} />
           </Pressable>)}
         </ScrollView>}
-      {editing && subject && <SubjectEditor subject={subject} onClose={() => setEditing(false)} onSaved={reload} />}
+      {editing && subject && <SubjectEditor subject={subject} onClose={() => setEditing(false)} onSaved={refresh.retry} />}
       <Modal visible={filterOpen} transparent animationType="fade" onRequestClose={() => setFilterOpen(false)}>
         <View style={styles.filterBackdrop}><View style={styles.filterPanel}>
           <View style={styles.filterHeader}><Text style={styles.filterTitle}>Filtrar por etiqueta</Text><Pressable accessibilityRole="button" onPress={() => setFilterOpen(false)}><Text style={styles.link}>Fechar</Text></Pressable></View>

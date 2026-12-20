@@ -49,7 +49,13 @@ export const backupIO: BackupIO = {
     catch (error) { if (target.exists) target.delete(); throw error; }
   },
   removeAttachment: removeImportedAttachment,
-  async dispose(key) { if (temporary.delete(key)) { const file = new File(key); if (file.exists) file.delete(); } },
+  async dispose(key) {
+    if (temporary.has(key)) {
+      const file = new File(key);
+      if (file.exists) file.delete();
+      temporary.delete(key);
+    }
+  },
   async pick() {
     const result = await getDocumentAsync({ type: ['application/zip','application/x-zip-compressed','application/octet-stream'],
       copyToCacheDirectory: Platform.OS !== 'android', multiple: false });
