@@ -5,6 +5,7 @@ import type { Palette } from '@/features/appearance/palette';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import { useEffect, useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useSQLiteContext } from 'expo-sqlite';
 import { ColorOptions } from './ColorOptions';
 import { FormField } from './FormField';
@@ -49,17 +50,17 @@ function SubjectEditorForm({ subject, onClose, onSaved }: SubjectEditorProps) {
   async function save() {
     if (!ownerId || !active.current || savingRef.current) return;
     if (!name.trim()) { Alert.alert('Falta o nome', 'Informe o nome da disciplina.'); return; }
-    const invalidTime = kind === 'academic' && slots.some((slot) => !/^([01]\d|2[0-3]):[0-5]\d$/.test(slot.startTime)
+    const invalidTime = slots.some((slot) => !/^([01]\d|2[0-3]):[0-5]\d$/.test(slot.startTime)
       || !/^([01]\d|2[0-3]):[0-5]\d$/.test(slot.endTime) || slot.startTime >= slot.endTime);
     if (invalidTime) { Alert.alert('Horário inválido', 'Use horários HH:MM e confira início e fim.'); return; }
 
     savingRef.current = true; setSaving(true);
     try {
       const keptIds = new Set(slots.flatMap((slot) => slot.id ? [slot.id] : []));
-      const removedIds = editing && kind === 'academic' ? editing.schedule.filter((slot) => !keptIds.has(slot.id)).map((slot) => slot.id) : [];
+      const removedIds = editing?.schedule.filter((slot) => !keptIds.has(slot.id)).map((slot) => slot.id) ?? [];
       await saveSubjectWithSchedule(db, ownerId, {
         id: editing?.id, name, teacher, colorId, kind,
-      }, kind === 'academic' ? slots : [], removedIds);
+      }, slots, removedIds);
       if (!active.current) return;
       void syncNow().catch(() => undefined);
       onClose();
@@ -77,8 +78,8 @@ function SubjectEditorForm({ subject, onClose, onSaved }: SubjectEditorProps) {
     if (!active.current || savingRef.current) return;
     const archived = !subject.archivedAt;
     Alert.alert(archived ? 'Arquivar disciplina?' : 'Restaurar disciplina?',
-      archived ? 'A disciplina e suas aulas saem da rotina ativa. As atividades pendentes e o histórico serão mantidos.'
-        : 'A disciplina volta à lista ativa e seus horários de aula voltam a aparecer.', [
+      archived ? 'A disciplina e seus horários saem da rotina ativa. As atividades pendentes e o histórico serão mantidos.'
+        : 'A disciplina volta à lista ativa e seus horários voltam a aparecer.', [
       { text: 'Cancelar', style: 'cancel' },
       { text: archived ? 'Arquivar' : 'Restaurar', onPress: () => {
         if (!active.current || savingRef.current) return;
@@ -105,14 +106,18 @@ function SubjectEditorForm({ subject, onClose, onSaved }: SubjectEditorProps) {
   return (
       <Modal visible animationType="slide" onRequestClose={() => { if (!saving) onClose(); }}>
         <View style={styles.modal}>
-          <View style={styles.modalHeader}>
-            <Pressable disabled={saving} onPress={onClose}><Text style={styles.cancel}>Cancelar</Text></Pressable>
-            <Text style={styles.modalTitle}>{editing ? 'Editar disciplina' : 'Adicionar disciplina'}</Text>
-            {editing ? <Pressable disabled={saving} accessibilityLabel={editing.archivedAt ? 'Restaurar disciplina' : 'Arquivar disciplina'}
-              onPress={() => changeArchive(editing)} style={styles.archiveAction}>
-              <FontAwesome name={editing.archivedAt ? 'undo' : 'archive'} size={21} color={palette.onChrome} />
-            </Pressable> : <View style={{ width: 50 }} />}
-          </View>
+          <SafeAreaView edges={['top', 'left', 'right']} style={styles.headerSafe}>
+            <View style={styles.modalHeader}>
+              <Pressable accessibilityRole="button" disabled={saving} onPress={onClose} style={[styles.headerAction, styles.cancelAction]}>
+                <Text style={styles.cancel}>Cancelar</Text>
+              </Pressable>
+              <Text accessibilityRole="header" style={styles.modalTitle}>{editing ? 'Editar disciplina' : 'Adicionar disciplina'}</Text>
+              {editing ? <Pressable accessibilityRole="button" disabled={saving} accessibilityLabel={editing.archivedAt ? 'Restaurar disciplina' : 'Arquivar disciplina'}
+                onPress={() => changeArchive(editing)} style={[styles.headerAction, styles.archiveAction]}>
+                <FontAwesome name={editing.archivedAt ? 'undo' : 'archive'} size={21} color={palette.onChrome} />
+              </Pressable> : <View style={styles.headerAction} />}
+            </View>
+          </SafeAreaView>
           <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
             <View style={styles.kindSelector}>
               {(['academic', 'everyday'] as const).map((option) => (
@@ -125,9 +130,9 @@ function SubjectEditorForm({ subject, onClose, onSaved }: SubjectEditorProps) {
             <FormField label="Nome da disciplina" value={name} editable={!saving} onChangeText={(value) => { if (!savingRef.current) setName(value); }} placeholder={kind === 'academic' ? 'Ex.: Engenharia de Software' : 'Ex.: Alimentação, Exercícios, Trabalho'} />
             {kind === 'academic' && <FormField label="Professor (opcional)" value={teacher} editable={!saving} onChangeText={(value) => { if (!savingRef.current) setTeacher(value); }} placeholder="Nome do professor" />}
             <ColorOptions value={colorId} disabled={saving} onChange={(value) => { if (!savingRef.current) setColorId(value); }} />
-            {kind === 'academic' && <><View style={styles.scheduleTitle}>
+            <View style={styles.scheduleTitle}>
               <Text style={styles.heading}>Horários</Text>
-              <Pressable disabled={saving} style={styles.addTime} onPress={() => { if (!savingRef.current) setSlots((current) => [...current, {
+              <Pressable accessibilityRole="button" accessibilityLabel="Adicionar horário" disabled={saving} style={styles.addTime} onPress={() => { if (!savingRef.current) setSlots((current) => [...current, {
                 weekday: 1, startTime: '19:00', endTime: '20:00', room: '',
               }]); }}>
                 <FontAwesome name="plus" size={14} color={palette.secondary} />
@@ -154,7 +159,7 @@ function SubjectEditorForm({ subject, onClose, onSaved }: SubjectEditorProps) {
                   </Pressable>
                 </View>
               </View>
-            ))}</>}
+            ))}
             <PrimaryButton label="Salvar disciplina" onPress={() => void save()} loading={saving} />
           </ScrollView>
         </View>
@@ -165,12 +170,15 @@ function SubjectEditorForm({ subject, onClose, onSaved }: SubjectEditorProps) {
 const createStyles = (palette: Palette) => StyleSheet.create({
   heading: { color: palette.text, fontSize: 20, fontWeight: '700' },
   modal: { flex: 1, backgroundColor: palette.background },
-  modalHeader: { minHeight: 58, backgroundColor: palette.chrome, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  modalTitle: { color: palette.onChrome, fontSize: 17, fontWeight: '700' },
-  cancel: { color: palette.onChrome, width: 58 },
+  headerSafe: { backgroundColor: palette.chrome },
+  modalHeader: { minHeight: 58, paddingHorizontal: 16, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  modalTitle: { flex: 1, minWidth: 0, textAlign: 'center', color: palette.onChrome, fontSize: 17, fontWeight: '700' },
+  headerAction: { width: 64, minHeight: 44, justifyContent: 'center' },
+  cancelAction: { alignItems: 'flex-start' },
+  archiveAction: { alignItems: 'flex-end' },
+  cancel: { color: palette.onChrome },
   form: { padding: 18, gap: 13 },
   label: { color: palette.text, fontSize: 14, fontWeight: '600' },
-  archiveAction: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   kindSelector: { flexDirection: 'row', borderRadius: 12, padding: 4, backgroundColor: palette.raised, gap: 4 },
   kindOption: { flex: 1, alignItems: 'center', paddingVertical: 10, borderRadius: 9 },
   kindSelected: { backgroundColor: palette.primary },

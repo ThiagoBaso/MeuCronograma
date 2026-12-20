@@ -88,10 +88,10 @@ function SubjectSession() {
                 {subject.kind === 'academic' && subject.teacher ? <Text style={styles.teacher}>Prof. {subject.teacher}</Text> : null}
                 <View style={styles.pills}>
                   <Text style={styles.pill}>{subject.kind === 'academic' ? 'Matéria' : 'Cotidiano'}</Text>
-                  {subject.kind === 'academic' && subject.schedule.map((slot) => (
+                  {subject.schedule.map((slot) => (
                     <Text key={slot.id} style={styles.pill}>{WEEKDAYS[slot.weekday]} • {slot.startTime}</Text>
                   ))}
-                  {subject.kind === 'academic' && subject.schedule.length === 0 ? <Text style={styles.noSchedule}>Sem horários cadastrados</Text> : null}
+                  {subject.schedule.length === 0 ? <Text style={styles.noSchedule}>Sem horários cadastrados</Text> : null}
                 </View>
               </View>
             </Pressable>

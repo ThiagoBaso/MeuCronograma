@@ -84,7 +84,7 @@ export default function HomeScreen() {
       {refresh.loaded && <>
       <Text style={styles.sectionTitle}>Disciplinas</Text>
       {schedule.length === 0 ? (
-        <EmptyState title="Sem aulas neste dia" description="Não há aulas programadas para esta data." />
+        <EmptyState title="Sem horários neste dia" description="Nenhuma disciplina tem horário programado para esta data." />
       ) : schedule.map((slot) => {
         const color = SUBJECT_COLORS.find((item) => item.id === slot.subjectColorId)?.value ?? palette.accent;
         return (

@@ -152,6 +152,17 @@ it('opens the notebook from the discipline card instead of opening the editor', 
   expect(screen.queryByText('Editar disciplina')).toBeNull();
 });
 
+it('shows weekly times on everyday discipline cards without exposing their former teacher', async () => {
+  jest.mocked(listSubjects).mockResolvedValueOnce([{
+    ...mockSubject, kind: 'everyday', name: 'Treino',
+    schedule: [{ id: 'slot', subjectId: mockSubject.id, weekday: 1, startTime: '07:00', endTime: '08:00', room: null, updatedAt: mockSubject.updatedAt }],
+  }]);
+  await render(createElement(SubjectsScreen));
+  expect(await screen.findByRole('button', { name: 'Abrir disciplina Treino' })).toBeEnabled();
+  expect(screen.getByText('Seg • 07:00')).toBeTruthy();
+  expect(screen.queryByText('Prof. Ana')).toBeNull();
+});
+
 it('offers creation in the empty active disciplines list without changing the archived empty state', async () => {
   jest.mocked(listSubjects).mockResolvedValue([]);
   await render(createElement(SubjectsScreen));
@@ -232,7 +243,7 @@ it('announces a home read failure separately and keeps its retry busy until the 
   const error = await screen.findByRole('alert');
   expect(error).toHaveTextContent('Não foi possível carregar a rotina deste dia.');
   expect(error).toHaveProp('accessibilityLiveRegion', 'assertive');
-  expect(screen.queryByText('Sem aulas neste dia')).toBeNull();
+  expect(screen.queryByText('Sem horários neste dia')).toBeNull();
   await fireEvent.press(screen.getByRole('button', { name: 'Tentar novamente' }));
   const retry = screen.getByRole('button', { name: 'Tentar novamente', busy: true });
   expect(retry).toBeDisabled();

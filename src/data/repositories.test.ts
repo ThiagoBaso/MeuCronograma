@@ -942,14 +942,21 @@ it('archives/restores without touching activities, schedules or their historical
   expect(sqlite.prepare('SELECT * FROM tasks').get()).toEqual(taskBefore);
 });
 
-it('keeps hidden academic schedules when switching a discipline to everyday and back', async () => {
+it('keeps schedules visible when switching discipline kind and only shows teachers for academic subjects', async () => {
   await migrateDatabase(db);
-  const id = await saveSubject(db, ownerId, { name: 'Estudos', colorId: 'purple' });
-  await saveScheduleSlot(db, ownerId, { subjectId: id, weekday: 2, startTime: '10:00', endTime: '11:00' });
-  await saveSubject(db, ownerId, { id, name: 'Estudos', colorId: 'purple', kind: 'everyday' });
-  expect(await listDaySchedule(db, ownerId, 2)).toEqual([]);
-  await saveSubject(db, ownerId, { id, name: 'Estudos', colorId: 'purple', kind: 'academic' });
-  expect(await listDaySchedule(db, ownerId, 2)).toHaveLength(1);
+  const input = { name: 'Estudos', teacher: 'Ana', colorId: 'purple' as const };
+  const id = await saveSubject(db, ownerId, input);
+  const slotId = await saveScheduleSlot(db, ownerId, { subjectId: id, weekday: 2, startTime: '10:00', endTime: '11:00' });
+  await saveSubject(db, ownerId, { ...input, id, kind: 'everyday' });
+  const everydayId = await saveSubjectWithSchedule(db, ownerId, { name: 'Treino', colorId: 'green', kind: 'everyday' },
+    [{ weekday: 2, startTime: '12:00', endTime: '13:00' }], []);
+  expect(await listDaySchedule(db, ownerId, 2)).toEqual([
+    expect.objectContaining({ id: slotId, subjectId: id, teacher: null }),
+    expect.objectContaining({ subjectId: everydayId, startTime: '12:00' }),
+  ]);
+  await setSubjectArchived(db, ownerId, everydayId, true);
+  await saveSubject(db, ownerId, { ...input, id, kind: 'academic' });
+  expect(await listDaySchedule(db, ownerId, 2)).toEqual([expect.objectContaining({ id: slotId, teacher: 'Ana' })]);
 });
 
 it('prevents assigning new tasks to archived or other users disciplines, while allowing existing tasks to be edited', async () => {

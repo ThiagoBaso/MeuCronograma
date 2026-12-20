@@ -73,7 +73,7 @@ Construir o MeuCronograma como um organizador pessoal simples de usar, confiáve
 - Para cada rotina recorrente, a pessoa poderá escolher o que fazer com uma ocorrência não concluída: mantê-la pendente/atrasada ou marcá-la como não concluída e seguir para a próxima ocorrência.
 - Cada data prevista deve ter uma ocorrência própria com estado e histórico, independentemente dessa preferência. Isso permite relatórios futuros de conclusão e evita sobrescrever ocorrências anteriores.
 - A ampliação foi autorizada e implementada em etapas: disciplinas e atividades opcionais; recorrência e histórico por ocorrência; cards de anotações livres de andamento.
-- Manter o nome **Disciplina** para os dois usos. No topo do cadastro, o seletor entre **Matéria** e **Cotidiano** define os campos apresentados. Matéria inclui professor e horários de aula; Cotidiano usa nome e cor, para exemplos como Trabalho, Saúde, Casa e Alimentação.
+- Manter o nome **Disciplina** para os dois usos. **Matéria** e **Cotidiano** aceitam horários semanais no cadastro. O campo de professor é exclusivo de Matéria. Trabalho, Saúde, Casa e Alimentação são exemplos de disciplinas do Cotidiano.
 - A escolha de disciplina no cadastro de atividade será opcional. Atividades sem vínculo devem aparecer no agrupamento **Sem disciplina**.
 - **Decidido:** atividades sem disciplina devem armazenar `subject_id = null`. "Sem disciplina" será um agrupamento da interface, sem criar uma disciplina especial no banco.
 - **Decidido:** oferecer arquivamento de disciplinas para ocultá-las da lista principal, preservando os registros e seus vínculos com atividades e ocorrências para relatórios futuros. Arquivamento não deve apagar nem converter o histórico em "Sem disciplina". Permitir consultar e restaurar disciplinas arquivadas, manter atividades pendentes visíveis e interromper novas ocorrências e aulas futuras durante o arquivamento. O arquivamento não deve alterar retroativamente a taxa de conclusão. Ao restaurar, retomar aulas e recorrências a partir da restauração, sem gerar atrasos referentes ao período arquivado.
@@ -81,7 +81,7 @@ Construir o MeuCronograma como um organizador pessoal simples de usar, confiáve
 
 ## MVP atual e ampliação planejada
 
-- Cadastro e edição de disciplinas dos tipos Matéria e Cotidiano, com professor e vários horários semanais para matérias.
+- Cadastro e edição de disciplinas do tipo Matéria ou Cotidiano, com vários horários semanais para ambos e professor opcional em Matéria.
 - Agenda inicial por dia, com navegação entre datas e exibição das aulas e atividades daquele dia.
 - Cadastro, edição, conclusão, reabertura, exclusão e filtro de atividades, com disciplina e data opcionais. Horário opcional quando houver data.
 - Arquivamento e restauração de disciplinas, mantendo atividades e seus vínculos.
@@ -197,7 +197,7 @@ A verificação passou em TypeScript, **115 testes** e exportação dos bundles 
 - Atividades canceladas com anotações saem das pendências e permanecem no histórico para leitura dos textos. Adicionar uma anotação não altera a conclusão; protege a ocorrência contra descarte automático. Uma conversão de atividade pontual em recorrente transfere as notas apenas para a primeira ocorrência, sem duplicá-las.
 - Ocorrências com encerramento automático são classificadas como não concluídas após o dia previsto, inclusive ao reabrir o app offline. O histórico distingue concluídas, pendentes e não concluídas.
 - Arquivamento preserva pendências até o próprio dia e suspende as datas posteriores. Na restauração, os dias inteiros arquivados não viram pendências. Conclusões e edições individuais explícitas são preservadas.
-- Aulas ficam ocultas quando a disciplina está arquivada ou é do tipo Cotidiano. Trocar o tipo preserva professor e horários anteriores para uma eventual volta a Matéria.
+- Os horários de disciplinas ativas aparecem na tela inicial para os dois tipos. Arquivar oculta os horários da rotina. Trocar o tipo preserva os horários e, ao voltar para Matéria, o professor cadastrado pode voltar a aparecer.
 - Atividades sem data permanecem na lista de atividades, depois das datadas; não aparecem na agenda de um dia específico.
 - A estrutura de autenticação, sincronização e migration do Supabase está preparada; falta configurar um projeto Supabase para validar a conexão real.
 - Existe uma ação de desenvolvimento para carregar dados de exemplo sem inseri-los automaticamente em instalações normais.
@@ -315,7 +315,7 @@ Antes de iniciar uma nova funcionalidade, registrar o problema do usuário que e
 
 As regras abaixo estão implementadas; a validação no aparelho e na nuvem real continua pendente:
 
-- **Cadastro Cotidiano:** nome e cor; horários definidos nas atividades.
+- **Cadastro Cotidiano:** nome, cor e horários semanais opcionais. Atividades vinculadas continuam com seus próprios horários.
 - **Data e hora de atividades:** tarefas pontuais podem ficar sem data; horário opcional. Recorrentes precisam de data inicial.
 - **Repetição:** diária, dias da semana e mensal, com término opcional. Datas como dia 31 usam o último dia disponível em meses menores.
 - **Encerramento de ocorrências:** quando a rotina estiver configurada para encerramento automático, marcar a ocorrência como não concluída ao fim do dia previsto. A opção de manter pendente continua disponível.

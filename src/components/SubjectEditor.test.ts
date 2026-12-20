@@ -8,6 +8,7 @@ import type { SubjectWithSchedule } from '@/types/domain';
 jest.mock('@react-native-vector-icons/fontawesome', () => ({ FontAwesome: () => null }));
 jest.mock('react-native-reanimated', () => ({ getUseOfValueInStyleWarning: () => '' }));
 jest.mock('expo-sqlite', () => ({ useSQLiteContext: () => ({}) }));
+jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: require('react-native').View }));
 let mockOwnerId = 'guest';
 const mockSyncNow = jest.fn(async () => undefined);
 jest.mock('@/features/auth/AuthProvider', () => ({ useAuth: () => ({ ownerId: mockOwnerId, isReady: true, syncNow: mockSyncNow }) }));
@@ -31,6 +32,37 @@ it('formats discipline start and end times while typing and saves HH:MM values',
   await fireEvent.press(screen.getByRole('button', { name: 'Salvar disciplina' }));
   expect(saveSubjectWithSchedule).toHaveBeenLastCalledWith(expect.anything(), 'guest', expect.objectContaining({ id: 'subject' }),
     [expect.objectContaining({ startTime: '19:30', endTime: '20:15' })], []);
+});
+
+it('validates and saves slots when creating an everyday discipline', async () => {
+  jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  jest.mocked(saveSubjectWithSchedule).mockResolvedValueOnce('everyday');
+  await render(createElement(SubjectEditor, { onClose: jest.fn(), onSaved: jest.fn() }));
+  await fireEvent.press(screen.getByRole('radio', { name: 'Cotidiano' }));
+  await fireEvent.changeText(screen.getByPlaceholderText('Ex.: Alimentação, Exercícios, Trabalho'), 'Treino');
+  expect(screen.queryByPlaceholderText('Nome do professor')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Adicionar horário' }));
+  await fireEvent.changeText(screen.getByLabelText('Início'), '2030');
+  await fireEvent.press(screen.getByRole('button', { name: 'Salvar disciplina' }));
+  expect(jest.mocked(Alert.alert).mock.calls.at(-1)?.[0]).toBe('Horário inválido');
+  expect(saveSubjectWithSchedule).not.toHaveBeenCalled();
+
+  await fireEvent.changeText(screen.getByLabelText('Fim'), '2145');
+  await fireEvent.press(screen.getByRole('button', { name: 'Salvar disciplina' }));
+  expect(saveSubjectWithSchedule).toHaveBeenCalledWith(expect.anything(), 'guest', expect.objectContaining({ kind: 'everyday', name: 'Treino' }),
+    [{ weekday: 1, startTime: '20:30', endTime: '21:45', room: '' }], []);
+});
+
+it('keeps the slots when switching discipline kind and removes only those explicitly deleted', async () => {
+  const second = { ...subject.schedule[0], id: 'second', weekday: 3 };
+  jest.mocked(saveSubjectWithSchedule).mockResolvedValueOnce(subject.id);
+  await render(createElement(SubjectEditor, { subject: { ...subject, schedule: [subject.schedule[0], second] }, onClose: jest.fn(), onSaved: jest.fn() }));
+  await fireEvent.press(screen.getByRole('radio', { name: 'Cotidiano' }));
+  expect(screen.getAllByLabelText('Início')).toHaveLength(2);
+  await fireEvent.press(screen.getAllByLabelText('Remover horário')[1]);
+  await fireEvent.press(screen.getByRole('button', { name: 'Salvar disciplina' }));
+  expect(saveSubjectWithSchedule).toHaveBeenCalledWith(expect.anything(), 'guest', expect.objectContaining({ kind: 'everyday', teacher: 'Ana' }),
+    [expect.objectContaining({ id: 'slot' })], ['second']);
 });
 
 it.each([false, true])('locks discipline fields during a pending save and preserves input on failure (%s)', async (failure) => {

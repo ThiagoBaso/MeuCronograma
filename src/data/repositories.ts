@@ -316,12 +316,12 @@ export async function listDaySchedule(
 ): Promise<Array<ScheduleSlot & { subjectName: string; subjectColorId: ColorId; teacher: string | null }>> {
   const rows = await db.getAllAsync<ScheduleRow & { subject_name: string; subject_color_id: ColorId; teacher: string | null }>(
     `SELECT schedule_slots.*, subjects.name AS subject_name, subjects.color_id AS subject_color_id,
-       subjects.teacher AS teacher
+       CASE WHEN subjects.kind='academic' THEN subjects.teacher END AS teacher
      FROM schedule_slots JOIN subjects ON subjects.id = schedule_slots.subject_id
        AND subjects.owner_id = schedule_slots.owner_id
      WHERE schedule_slots.owner_id=? AND schedule_slots.weekday=?
        AND schedule_slots.deleted_at IS NULL AND subjects.deleted_at IS NULL
-       AND subjects.archived_at IS NULL AND subjects.kind='academic'
+       AND subjects.archived_at IS NULL
      ORDER BY schedule_slots.start_time`, ownerId, weekday,
   );
   return rows.map((row) => ({
