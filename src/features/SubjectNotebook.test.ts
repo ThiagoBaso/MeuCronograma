@@ -9,12 +9,13 @@ import NotebooksScreen from '@/app/notebooks';
 import NoteTrashScreen from '@/app/note-trash';
 import { NoteHistoryModal } from '@/components/NoteHistoryModal';
 import { NoteImportAction } from '@/components/NoteImportAction';
-import { getSubject, listSubjects, saveSubjectWithSchedule } from '@/data/repositories';
+import { getSubject, listDaySchedule, listSubjects, listTasks, saveSubjectWithSchedule } from '@/data/repositories';
 import { listLabels, noteIdsForLabel, listSubjectNoteLabels } from '@/data/noteLabels';
 import { appendIncomingNoteReference, deleteSubjectNote, getSubjectNote, listSubjectNotes, saveSubjectNote, listNotebookNotes, listTrashedNotes, restoreTrashedNote, setSubjectNoteFavorite, listNoteLinkTargets } from '@/data/subjectNotes';
 import { checkpointSubjectNote, getNoteVersion, listNoteVersions, restoreNoteVersion, type NoteVersionDocument } from '@/data/noteVersions';
 import { exportNotePdf, importNotePackage, inspectNotePackage } from '@/features/noteShareService';
-import type { SubjectNote, SubjectWithSchedule } from '@/types/domain';
+import { localDateKey } from '@/data/time';
+import type { SubjectNote, SubjectWithSchedule, TaskWithSubject } from '@/types/domain';
 import { noteDocumentText, textNoteDocument } from '@/types/noteDocument';
 import type { NoteBodyEditorProps } from '@/components/blocks/NoteBodyEditor';
 
@@ -37,6 +38,9 @@ const mockSubject: SubjectWithSchedule = {
   id: 'subject', name: 'Matemática', teacher: 'Ana', kind: 'academic', archivedAt: null,
   colorId: 'blue', updatedAt: '2026-12-12T12:00:00.000Z', schedule: [],
 };
+const mockSchedule: Awaited<ReturnType<typeof listDaySchedule>> = [{ id: 'slot', subjectId: 'subject', subjectName: 'Matemática',
+  subjectColorId: 'blue', startTime: '08:00', endTime: '09:00', teacher: 'Ana', room: null,
+  weekday: 1, updatedAt: mockSubject.updatedAt }];
 const mockNotes: SubjectNote[] = [
   { id: 'note-1', subjectId: 'subject', title: 'Funções', content: 'Resumo sobre funções.',
     createdAt: '2026-12-12T12:00:00.000Z', updatedAt: '2026-12-12T12:00:00.000Z' },
@@ -95,8 +99,7 @@ jest.mock('@/data/repositories', () => ({
   getSubject: jest.fn(async () => ({ ...mockSubject })), listSubjects: jest.fn(async () => [{ ...mockSubject }]),
   saveSubjectWithSchedule: jest.fn(async () => 'subject'), saveScheduleSlot: jest.fn(), deleteScheduleSlot: jest.fn(), setSubjectArchived: jest.fn(),
   listTasks: jest.fn(async () => []),
-  listDaySchedule: jest.fn(async () => [{ id: 'slot', subjectId: 'subject', subjectName: 'Matemática',
-    subjectColorId: 'blue', startTime: '08:00', endTime: '09:00', teacher: 'Ana', room: null }]),
+  listDaySchedule: jest.fn(async () => mockSchedule),
 }));
 jest.mock('@/data/subjectNotes', () => ({
   listSubjectNotes: jest.fn(async () => mockNotes.map((note) => ({ ...note }))),
@@ -130,6 +133,8 @@ beforeEach(() => {
   jest.mocked(listLabels).mockReset().mockResolvedValue([]);
   jest.mocked(noteIdsForLabel).mockReset().mockResolvedValue([]);
   jest.mocked(listSubjects).mockReset().mockResolvedValue([{ ...mockSubject }]);
+  jest.mocked(listDaySchedule).mockReset().mockResolvedValue(mockSchedule);
+  jest.mocked(listTasks).mockReset().mockResolvedValue([]);
   jest.mocked(listNoteVersions).mockReset().mockResolvedValue([mockVersion]);
   jest.mocked(appendIncomingNoteReference).mockReset().mockResolvedValue(true);
   jest.mocked(saveSubjectNote).mockReset().mockResolvedValue('note-1');
@@ -215,6 +220,62 @@ it('opens the same discipline page from a class on the Home screen', async () =>
   await render(createElement(HomeScreen));
   await fireEvent.press(await screen.findByRole('button', { name: 'Abrir disciplina Matemática' }));
   expect(mockPush).toHaveBeenCalledWith({ pathname: '/subjects/[id]', params: { id: 'subject' } });
+});
+
+it('announces a home read failure separately and keeps its retry busy until the read finishes', async () => {
+  let finish!: (schedule: typeof mockSchedule) => void;
+  const pending = new Promise<typeof mockSchedule>((resolve) => { finish = resolve; });
+  const read = jest.mocked(listDaySchedule);
+  read.mockRejectedValueOnce(new Error('falha')).mockReturnValueOnce(pending);
+
+  await render(createElement(HomeScreen));
+  const error = await screen.findByRole('alert');
+  expect(error).toHaveTextContent('Não foi possível carregar a rotina deste dia.');
+  expect(error).toHaveProp('accessibilityLiveRegion', 'assertive');
+  expect(screen.queryByText('Sem aulas neste dia')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Tentar novamente' }));
+  const retry = screen.getByRole('button', { name: 'Tentar novamente', busy: true });
+  expect(retry).toBeDisabled();
+  await fireEvent.press(retry);
+  expect(read).toHaveBeenCalledTimes(2);
+
+  await act(async () => { finish(mockSchedule); });
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Abrir disciplina Matemática' })).toBeEnabled();
+});
+
+it('keeps the current routine visible during refresh and ignores its late results after changing the day', async () => {
+  const today = new Date();
+  const tomorrow = new Date(today);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const task: TaskWithSubject = {
+    id: 'task', subjectId: 'subject', title: 'Exercícios de hoje', description: '', dueDate: localDateKey(today),
+    dueTime: null, reminderMinutes: null, colorId: 'blue', completed: false, completedAt: null,
+    seriesId: null, recurrenceRootId: null, occurrenceDate: null, isOverride: false, missedPolicy: 'carry',
+    updatedAt: today.toISOString(), subjectName: 'Matemática', subjectColorId: 'blue', subjectArchivedAt: null,
+    status: 'pending', recurrence: null,
+  };
+  jest.mocked(listTasks).mockResolvedValue([task, { ...task, id: 'tomorrow', title: 'Exercícios de amanhã', dueDate: localDateKey(tomorrow) }]);
+  let finishOld!: (schedule: typeof mockSchedule) => void;
+  const pending = new Promise<typeof mockSchedule>((resolve) => { finishOld = resolve; });
+  jest.mocked(listDaySchedule).mockResolvedValueOnce(mockSchedule)
+    .mockReturnValueOnce(pending).mockResolvedValueOnce([{ ...mockSchedule[0], subjectName: 'História' }]);
+
+  await render(createElement(HomeScreen));
+  await screen.findByText('Exercícios de hoje');
+  mockSyncStatus = 'synced';
+  await screen.rerender(createElement(HomeScreen));
+  expect(screen.getByText('Atualizando rotina…')).toHaveProp('accessibilityLiveRegion', 'polite');
+  expect(screen.getByRole('button', { name: 'Abrir disciplina Matemática' })).toBeEnabled();
+  expect(screen.getByText('Exercícios de hoje')).toBeTruthy();
+
+  await fireEvent.press(screen.getByLabelText('Próximo dia'));
+  await screen.findByText('Exercícios de amanhã');
+  await act(async () => { finishOld(mockSchedule); });
+  expect(screen.getByRole('button', { name: 'Abrir disciplina História' })).toBeEnabled();
+  expect(screen.queryByText('Exercícios de hoje')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Abrir disciplina Matemática' })).toBeNull();
+  expect(screen.queryByText('Atualizando rotina…')).toBeNull();
 });
 
 it('lists and searches class notes and opens both existing and new pages with the correct subject', async () => {

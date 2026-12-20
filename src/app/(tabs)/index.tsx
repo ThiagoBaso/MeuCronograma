@@ -67,7 +67,19 @@ export default function HomeScreen() {
         </Pressable>
       </View>
 
-      {refresh.error && <Pressable accessibilityRole="button" onPress={() => void refresh.retry()}><Text style={styles.dateText}>Não foi possível atualizar. Tentar novamente</Text></Pressable>}
+      {refresh.error && <View style={styles.readFailure}>
+        <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.status}>
+          {refresh.loaded ? 'Não foi possível atualizar a rotina deste dia.' : 'Não foi possível carregar a rotina deste dia.'}
+        </Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Tentar novamente"
+          accessibilityState={{ busy: refresh.loading, disabled: refresh.loading }} disabled={refresh.loading}
+          onPress={refresh.retryIfIdle} style={styles.retryAction}>
+          <Text style={refresh.loading ? styles.status : styles.retryText}>
+            {refresh.loading && !refresh.loaded ? 'Tentando novamente…' : 'Tentar novamente'}
+          </Text>
+        </Pressable>
+      </View>}
+      {refresh.loaded && refresh.loading && <Text accessibilityLiveRegion="polite" style={styles.status}>Atualizando rotina…</Text>}
       {!refresh.loaded && !refresh.error && <ActivityIndicator accessibilityLabel="Carregando rotina" color={palette.accent} />}
       {refresh.loaded && <>
       <Text style={styles.sectionTitle}>Disciplinas</Text>
@@ -125,6 +137,10 @@ const createStyles = (palette: Palette) => StyleSheet.create({
   dateCard: { minHeight: 58, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: palette.card, borderRadius: 14, elevation: 1 },
   dateButton: { width: 54, height: 54, alignItems: 'center', justifyContent: 'center' },
   dateText: { color: palette.accent, fontWeight: '700', fontSize: 17, textTransform: 'capitalize' },
+  readFailure: { gap: 2 },
+  retryAction: { alignSelf: 'flex-start', justifyContent: 'center', minHeight: 44 },
+  retryText: { color: palette.link, fontWeight: '600' },
+  status: { color: palette.muted },
   sectionTitle: { color: palette.text, fontSize: 19, fontWeight: '700', marginTop: 6 },
   classCard: { minHeight: 88, flexDirection: 'row', backgroundColor: palette.card, borderRadius: 13, overflow: 'hidden', elevation: 1 },
   classAccent: { width: 6 },

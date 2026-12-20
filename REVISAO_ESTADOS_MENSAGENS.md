@@ -299,3 +299,11 @@ Atualização: as descrições abaixo registram a revisão original e não devem
 - [x] A lista anuncia “Atualizando atividades…” enquanto carrega dados em segundo plano. Os cards e o resumo que já estavam visíveis continuam disponíveis durante a leitura e após falha.
 - Verificação automatizada com TypeScript e 391 testes em 37 suítes. Os testes cobrem recuperação após falha inicial, repetição bloqueada e preservação de cards e resumo durante uma atualização com falha. A validação no Android permanece pendente.
 - Próximos três ajustes na tela inicial (`src/app/(tabs)/index.tsx`). Separar o alerta de leitura da ação de tentar novamente, indicar que a nova tentativa está em andamento e bloquear toques repetidos, e anunciar a atualização da rotina mantendo as aulas e atividades do dia disponíveis. Ao trocar de data, a tela deve exibir apenas informações daquela seleção.
+
+## Entrega: carregamento e recuperação da rotina na tela inicial
+
+- [x] A primeira leitura e a atualização têm alertas próprios. “Tentar novamente” é uma ação separada com nome acessível estável.
+- [x] A nova tentativa indica andamento e fica desabilitada durante a leitura. O bloqueio imediato evita toques repetidos.
+- [x] “Atualizando rotina…” anuncia a atualização em segundo plano sem esconder as aulas e atividades do dia. Ao trocar de data, os dados anteriores ficam ocultos e respostas atrasadas não alteram a nova seleção.
+- Verificação automatizada com TypeScript e 393 testes em 37 suítes. Os testes cobrem falha inicial, bloqueio de nova tentativa, manutenção dos cards e mudança de data durante a leitura. A validação no Android permanece pendente.
+- Próximos três ajustes na busca global de anotações (`src/app/notebooks.tsx`). Informar e bloquear nova tentativa enquanto a consulta estiver em andamento, associar o erro à etiqueta consultada para evitar avisos de um filtro anterior e esclarecer quando a lista continua mostrando resultados do filtro anterior após uma falha.
