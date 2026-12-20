@@ -698,15 +698,61 @@ it('keeps a trashed page available to retry when restoring it fails', async () =
   jest.mocked(listTrashedNotes).mockResolvedValueOnce([{
     ...mockNotes[0], subjectName: 'Matemática', subjectArchivedAt: null, deletedAt: '2026-12-16T12:00:00.000Z',
   }]);
-  jest.mocked(restoreTrashedNote).mockRejectedValueOnce(new Error('Falha de gravação local.'));
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => { finish = resolve; });
+  jest.mocked(restoreTrashedNote).mockRejectedValueOnce(new Error('Falha de gravação local.')).mockReturnValueOnce(pending);
   await render(createElement(NoteTrashScreen));
   await fireEvent.press(await screen.findByRole('button', { name: 'Restaurar anotação Funções' }));
   expect(screen.getByRole('alert').props.children).toBe('Não foi possível restaurar. Tente novamente.');
   expect(screen.getByText('Funções')).toBeTruthy();
   expect(mockPush).not.toHaveBeenCalled();
   await fireEvent.press(screen.getByRole('button', { name: 'Tentar restaurar Funções novamente' }));
+  const retry = screen.getByRole('button', { name: 'Tentar restaurar Funções novamente', busy: true });
+  expect(retry).toBeDisabled();
+  await fireEvent.press(retry);
+  expect(restoreTrashedNote).toHaveBeenCalledTimes(2);
+  await act(async () => { finish(); });
   expect(mockPush).toHaveBeenCalledTimes(1);
   expect(restoreTrashedNote).toHaveBeenLastCalledWith(mockDb, 'guest', 'note-1');
+});
+
+it('distinguishes trash opening and refresh failures and blocks repeated read retries', async () => {
+  const trashed = { ...mockNotes[0], subjectName: 'Matemática', subjectArchivedAt: null, deletedAt: '2026-12-16T12:00:00.000Z' };
+  let finish!: (notes: typeof trashed[]) => void;
+  const pending = new Promise<typeof trashed[]>((resolve) => { finish = resolve; });
+  const read = jest.mocked(listTrashedNotes);
+  read.mockRejectedValueOnce(new Error('opening failure')).mockReturnValueOnce(pending).mockRejectedValueOnce(new Error('refresh failure'));
+
+  await render(createElement(NoteTrashScreen));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Não foi possível abrir a lixeira.');
+  expect(screen.queryByText('Sua lixeira está vazia')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Tentar novamente' }));
+  const retry = screen.getByRole('button', { name: 'Tentar novamente', busy: true });
+  expect(retry).toBeDisabled();
+  await fireEvent.press(retry);
+  expect(read).toHaveBeenCalledTimes(2);
+  await act(async () => { finish([trashed]); });
+
+  mockSyncStatus = 'synced';
+  await screen.rerender(createElement(NoteTrashScreen));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Não foi possível atualizar a lixeira. A lista anterior foi mantida.');
+  expect(screen.getByText('Funções')).toBeTruthy();
+});
+
+it('finishes restoring a note after the trash loses focus without navigating', async () => {
+  jest.mocked(listTrashedNotes).mockResolvedValueOnce([{
+    ...mockNotes[0], subjectName: 'Matemática', subjectArchivedAt: null, deletedAt: '2026-12-16T12:00:00.000Z',
+  }]);
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => { finish = resolve; });
+  jest.mocked(restoreTrashedNote).mockReturnValueOnce(pending);
+  await render(createElement(NoteTrashScreen));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Restaurar anotação Funções' }));
+  await act(async () => { mockBlurEditor(); });
+  await act(async () => { finish(); });
+  expect(mockPush).not.toHaveBeenCalled();
+  expect(mockSyncNow).toHaveBeenCalledTimes(1);
+  expect(screen.getByText('Sua lixeira está vazia')).toBeTruthy();
 });
 
 it('ignores a late discipline read after switching to another notebook', async () => {

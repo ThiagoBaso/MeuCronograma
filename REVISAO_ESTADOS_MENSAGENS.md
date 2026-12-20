@@ -323,3 +323,11 @@ Atualização: as descrições abaixo registram a revisão original e não devem
 - [x] O indicador acompanha a consulta ativa e termina ao perder o foco ou trocar de caderno. Respostas atrasadas não alteram a tela, e o conteúdo já aberto continua disponível durante a atualização.
 - Verificação automatizada com TypeScript e 396 testes em 37 suítes. Os testes cobrem falha inicial, nova tentativa, disciplina ausente, falha na atualização e respostas antigas após troca de caderno ou perda de foco. A validação no Android permanece pendente.
 - Próximos três ajustes na lixeira de anotações (`src/app/note-trash.tsx`). Indicar e bloquear novas tentativas de leitura e de restauração enquanto estiverem em andamento, distinguir falha inicial de falha ao atualizar uma lista já carregada e impedir que uma restauração concluída depois de sair da lixeira abra a anotação automaticamente.
+
+## Entrega: leitura e restauração na lixeira de anotações
+
+- [x] Os botões de nova tentativa de leitura e de restauração mantêm nomes acessíveis, indicam estado ocupado e bloqueiam toques repetidos.
+- [x] A falha inicial e a falha de atualização têm alertas próprios. Uma atualização com falha preserva a lista carregada. O estado vazio só aparece após uma leitura concluída.
+- [x] Uma restauração iniciada na lixeira pode terminar depois que a tela perde o foco. A anotação é removida da lista e pode ser sincronizada, mas a abertura automática só ocorre se a sessão de foco original ainda estiver ativa.
+- Verificação automatizada com TypeScript e 398 testes em 37 suítes. Os testes incluem tentativas repetidas, falhas de leitura e restauração concluída após perda de foco, sem redirecionamento. A validação no Android permanece pendente.
+- Próximos três ajustes em Configurações (`src/app/(tabs)/config.tsx`). Anunciar mudanças de status da sincronização, indicar o estado ocupado e bloquear pedidos repetidos de saída da conta, e substituir a instrução técnica de configuração do Supabase por orientação para continuar usando o app offline.
