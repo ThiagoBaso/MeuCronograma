@@ -1080,16 +1080,44 @@ it('keeps the complete prior results after a filter refresh fails and recovers w
   await screen.findByText('Geometria');
   // A partial read must not replace the last complete list.
   jest.mocked(listNotebookNotes).mockResolvedValueOnce([]);
-  jest.mocked(noteIdsForLabel).mockRejectedValueOnce(new Error('read failure')).mockResolvedValueOnce(['note-2']);
+  let finishRetry!: (ids: string[]) => void;
+  const pending = new Promise<string[]>((resolve) => { finishRetry = resolve; });
+  jest.mocked(noteIdsForLabel).mockRejectedValueOnce(new Error('read failure')).mockReturnValueOnce(pending);
   await fireEvent.press(screen.getByRole('button', { name: 'Prova' }));
   expect(await screen.findByRole('alert')).toBeTruthy();
   expect(screen.getByText('Funções')).toBeTruthy();
   expect(screen.getByText('Geometria')).toBeTruthy();
-  expect(screen.getByText('Exibindo os resultados do filtro anterior até atualizar a consulta.')).toBeTruthy();
+  expect(screen.getByText('A consulta falhou. A lista ainda mostra os resultados do filtro anterior.')).toBeTruthy();
   await fireEvent.press(screen.getByRole('button', { name: 'Tentar novamente' }));
+  const retry = screen.getByRole('button', { name: 'Tentar novamente', busy: true });
+  expect(retry).toBeDisabled();
+  await fireEvent.press(retry);
+  expect(noteIdsForLabel).toHaveBeenCalledTimes(2);
+  expect(screen.getByText('Exibindo os resultados do filtro anterior até atualizar a consulta.')).toBeTruthy();
+  await act(async () => { finishRetry(['note-2']); });
   expect(screen.queryByRole('alert')).toBeNull();
   expect(screen.queryByText('Funções')).toBeNull();
   expect(screen.getByText('Geometria')).toBeTruthy();
+});
+
+it('clears the previous label failure while a newly selected label is loading', async () => {
+  jest.mocked(listNotebookNotes).mockResolvedValue(mockNotes.map((note) => ({ ...note, subjectName: 'Matemática', subjectArchivedAt: null })));
+  jest.mocked(listLabels).mockResolvedValue([{ id: 'a', name: 'Prova', selected: false }, { id: 'b', name: 'Revisão', selected: false }]);
+  let finish!: (ids: string[]) => void;
+  const pending = new Promise<string[]>((resolve) => { finish = resolve; });
+  jest.mocked(noteIdsForLabel).mockRejectedValueOnce(new Error('read failure')).mockReturnValueOnce(pending);
+
+  await render(createElement(NotebooksScreen));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Prova' }));
+  await screen.findByRole('alert');
+  await fireEvent.press(screen.getByRole('button', { name: 'Revisão' }));
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Tentar novamente' })).toBeNull();
+  expect(screen.getByText('Exibindo os resultados do filtro anterior até atualizar a consulta.')).toBeTruthy();
+
+  await act(async () => { finish(['note-1']); });
+  expect(screen.getByText('Funções')).toBeTruthy();
+  expect(screen.queryByText('Geometria')).toBeNull();
 });
 
 it('does not show an empty notebook after an initial read failure', async () => {

@@ -307,3 +307,11 @@ Atualização: as descrições abaixo registram a revisão original e não devem
 - [x] “Atualizando rotina…” anuncia a atualização em segundo plano sem esconder as aulas e atividades do dia. Ao trocar de data, os dados anteriores ficam ocultos e respostas atrasadas não alteram a nova seleção.
 - Verificação automatizada com TypeScript e 393 testes em 37 suítes. Os testes cobrem falha inicial, bloqueio de nova tentativa, manutenção dos cards e mudança de data durante a leitura. A validação no Android permanece pendente.
 - Próximos três ajustes na busca global de anotações (`src/app/notebooks.tsx`). Informar e bloquear nova tentativa enquanto a consulta estiver em andamento, associar o erro à etiqueta consultada para evitar avisos de um filtro anterior e esclarecer quando a lista continua mostrando resultados do filtro anterior após uma falha.
+
+## Entrega: nova tentativa e resultados da busca global de anotações
+
+- [x] A nova tentativa oferece nome acessível estável, informa estado ocupado durante a consulta e bloqueia toques repetidos imediatamente.
+- [x] O erro de leitura pertence à conta e à etiqueta consultada. Trocar de etiqueta limpa o aviso anterior e invalida a consulta antiga. Os últimos resultados completos continuam disponíveis durante a transição.
+- [x] O aviso distingue resultados do filtro anterior mantidos durante uma consulta daqueles mantidos após uma falha. A consulta bem-sucedida retira o aviso e mostra os resultados da etiqueta atual.
+- Verificação automatizada com TypeScript e 394 testes em 37 suítes. Os testes cobrem tentativa pendente, troca de etiqueta após falha e recuperação com resultados completos. A validação no Android permanece pendente.
+- Próximos três ajustes no caderno da disciplina (`src/app/subjects/[id].tsx`). Informar o estado ocupado e bloquear novas tentativas repetidas, distinguir falha na abertura inicial de falha na atualização de um caderno já aberto e usar o estado da consulta ativa para encerrar o indicador ao sair ou trocar de caderno.
