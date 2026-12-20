@@ -4,6 +4,10 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { supabase } from '@/data/supabase';
+import { PrimaryButton } from '@/components/PrimaryButton';
+import { userMessage } from '@/features/userMessage';
+
+const invalidLink = 'Não foi possível validar este link. Abra o link mais recente no aparelho em que você o solicitou.';
 
 export default function AuthCallbackScreen() {
   const palette = usePalette();
@@ -12,25 +16,28 @@ export default function AuthCallbackScreen() {
   const { code, error_description, type } = useLocalSearchParams<{
     code?: string; error_description?: string; type?: string;
   }>();
-  const [message, setMessage] = useState('Confirmando sua conta…');
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
+    setErrorMessage(null);
     async function finish() {
       if (error_description) {
-        setMessage('Não foi possível validar este link. Solicite outro e abra o mais recente neste aparelho.');
+        setErrorMessage('Não foi possível validar este link. Solicite outro e abra o mais recente neste aparelho.');
         return;
       }
       if (typeof code !== 'string' || !code || !supabase) {
-        setMessage('Não foi possível validar este link. Abra o link mais recente no aparelho em que você o solicitou.');
+        setErrorMessage(invalidLink);
         return;
       }
-      const { error } = await supabase.auth.exchangeCodeForSession(code);
-      if (error) {
-        if (active) setMessage('Não foi possível validar este link. Abra o link mais recente no aparelho em que você o solicitou.');
-        return;
+      try {
+        const { error } = await supabase.auth.exchangeCodeForSession(code);
+        if (!active) return;
+        if (error) { setErrorMessage(invalidLink); return; }
+        router.replace(type === 'recovery' ? '/auth?mode=reset' : '/(tabs)/config');
+      } catch (failure) {
+        if (active) setErrorMessage(userMessage(failure, invalidLink));
       }
-      if (active) router.replace(type === 'recovery' ? '/auth?mode=reset' : '/(tabs)/config');
     }
     void finish();
     return () => { active = false; };
@@ -38,8 +45,13 @@ export default function AuthCallbackScreen() {
 
   return (
     <View style={styles.screen}>
-      <ActivityIndicator color={palette.accent} />
-      <Text style={styles.message}>{message}</Text>
+      {errorMessage ? <>
+        <Text accessibilityRole="alert" style={styles.message}>{errorMessage}</Text>
+        <PrimaryButton label="Voltar para entrar" onPress={() => router.replace('/auth')} />
+      </> : <>
+        <ActivityIndicator accessible={false} color={palette.accent} />
+        <Text accessibilityLiveRegion="polite" style={styles.message}>Confirmando sua conta…</Text>
+      </>}
     </View>
   );
 }

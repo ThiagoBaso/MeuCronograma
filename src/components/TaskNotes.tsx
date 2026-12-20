@@ -17,6 +17,8 @@ type TaskNotesProps = {
   taskId?: string; rootId?: string; readOnly?: boolean; disabled?: boolean;
   onBusyChange?: (busy: boolean) => void; onDraftChange?: (hasDraft: boolean) => void;
 };
+type NoteOperation = 'save' | 'remove' | 'refresh';
+type RemovalFailure = { id: string; message: string };
 
 export function TaskNotes(props: TaskNotesProps) {
   const { ownerId, isReady } = useAuth();
@@ -32,13 +34,16 @@ function TaskNotesSession({ taskId, rootId, readOnly: readOnlyProp = false, disa
   const [text, setText] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [operation, setOperation] = useState<NoteOperation | null>(null);
+  const busy = operation !== null;
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [removalError, setRemovalError] = useState<RemovalFailure | null>(null);
+  const removalFailure = useRef<RemovalFailure | null>(null);
   const [composerExpanded, setComposerExpanded] = useState(false);
   const readOnly = Boolean(rootId) || readOnlyProp;
   const locked = disabled || busy || loading;
@@ -90,25 +95,27 @@ function TaskNotesSession({ taskId, rootId, readOnly: readOnlyProp = false, disa
   }, [notes, loading, busy, loadFailed, editingId, editText]);
 
   useEffect(() => { onDraftChange?.(Boolean(text.trim() || editingId)); }, [text, editingId, onDraftChange]);
-  function setOperationBusy(value: boolean) {
+  function setOperationBusy(value: boolean, kind: NoteOperation = 'refresh') {
     busyRef.current = value;
     if (!active.current) return;
-    setBusy(value);
+    setOperation(value ? kind : null);
     callbacks.current.onBusyChange?.(value);
     if (!value && refreshQueued.current) {
       refreshQueued.current = false;
       setLoadAttempt((attempt) => attempt + 1);
     }
   }
-  function beginOperation(write = false) {
+  function beginOperation(kind: NoteOperation = 'refresh') {
     const state = controls.current;
-    if (!active.current || busyRef.current || state.disabled || state.loading || (write && state.readOnly)) return false;
+    if (!active.current || busyRef.current || state.disabled || state.loading || (kind !== 'refresh' && state.readOnly)) return false;
     confirmation.current = null;
     readVersion.current += 1;
-    setOperationBusy(true);
+    setOperationBusy(true, kind);
     return true;
   }
   async function refreshAfterWrite(message: string) {
+    if (!active.current) return;
+    setOperation('refresh');
     const version = ++readVersion.current;
     const current = () => active.current && version === readVersion.current;
     try {
@@ -124,7 +131,7 @@ function TaskNotesSession({ taskId, rootId, readOnly: readOnlyProp = false, disa
   }
 
   async function save(id?: string) {
-    if (!taskId || !beginOperation(true)) return;
+    if (!taskId || !beginOperation('save')) return;
     setError(null);
     setRefreshError(null);
     try {
@@ -134,8 +141,29 @@ function TaskNotesSession({ taskId, rootId, readOnly: readOnlyProp = false, disa
       else { setText(''); setComposerExpanded(false); }
       void syncNow().catch(() => undefined);
       await refreshAfterWrite('Anotação salva. Não foi possível atualizar a lista.');
-    } catch (failure) { if (active.current) setError(toMessage(failure)); }
+    } catch (failure) { if (active.current) setError(userMessage(failure, 'Não foi possível salvar a anotação. Seu texto foi preservado. Tente novamente.')); }
     finally { setOperationBusy(false); }
+  }
+
+  async function removeConfirmed(id: string, retry = false) {
+    if (retry && removalFailure.current?.id !== id) return;
+    if (controls.current.editingId || !beginOperation('remove')) return;
+    try {
+      await deleteTaskNote(db, ownerId, id);
+      if (!active.current) return;
+      if (removalFailure.current?.id === id) {
+        removalFailure.current = null;
+        setRemovalError(null);
+      }
+      void syncNow().catch(() => undefined);
+      await refreshAfterWrite('Anotação removida. Não foi possível atualizar a lista.');
+    } catch (failure) {
+      if (active.current) {
+        const error = { id, message: userMessage(failure, 'Não foi possível remover a anotação. Tente novamente.') };
+        removalFailure.current = error;
+        setRemovalError(error);
+      }
+    } finally { setOperationBusy(false); }
   }
 
   function remove(note: TaskNote) {
@@ -149,14 +177,7 @@ function TaskNotesSession({ taskId, rootId, readOnly: readOnlyProp = false, disa
       { text: 'Remover', style: 'destructive', onPress: () => {
         if (confirmation.current !== token) return;
         confirmation.current = null;
-        if (controls.current.editingId || !beginOperation(true)) return;
-        void deleteTaskNote(db, ownerId, note.id).then(async () => {
-          if (!active.current) return;
-          setError(null);
-          void syncNow().catch(() => undefined);
-          await refreshAfterWrite('Anotação removida. Não foi possível atualizar a lista.');
-        }).catch((failure) => { if (active.current) setError(toMessage(failure)); })
-          .finally(() => setOperationBusy(false));
+        void removeConfirmed(note.id);
       } },
     ], { onDismiss: dismiss });
   }
@@ -174,12 +195,20 @@ function TaskNotesSession({ taskId, rootId, readOnly: readOnlyProp = false, disa
         {!readOnly && !editingId && composerExpanded && <View style={styles.composer}>
           <FormField label="Nova anotação" accessibilityLabel="Nova anotação de andamento" value={text}
             onChangeText={setText} multiline editable={!locked} placeholder="O que você fez ou gostaria de registrar?" />
-          <PrimaryButton label="Adicionar anotação" onPress={() => void save()} disabled={locked || !text.trim()} loading={busy} />
+          <PrimaryButton label="Adicionar anotação" onPress={() => void save()} disabled={locked || !text.trim()} loading={operation === 'save'} />
           <Pressable accessibilityRole="button" disabled={locked} style={styles.action} onPress={() => { setText(''); setComposerExpanded(false); }}>
             <Text style={styles.link}>{text.trim() ? 'Descartar rascunho' : 'Cancelar'}</Text>
           </Pressable>
         </View>}
         {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
+        {removalError && <View>
+          <Text accessibilityRole="alert" style={styles.error}>{removalError.message}</Text>
+          {!readOnly && <Pressable accessibilityRole="button" accessibilityLabel="Tentar remover anotação novamente"
+            accessibilityState={{ disabled: locked || Boolean(editingId), busy: operation === 'remove' }}
+            disabled={locked || Boolean(editingId)} onPress={() => void removeConfirmed(removalError.id, true)} style={styles.action}>
+            <Text style={styles.link}>Tentar remover novamente</Text>
+          </Pressable>}
+        </View>}
         {loadError && <Text accessibilityRole="alert" style={styles.error}>{loadError}</Text>}
         {loadFailed && <Pressable accessibilityRole="button" disabled={locked} onPress={() => setLoadAttempt((value) => value + 1)} style={styles.action}>
           <Text style={styles.link}>{loading ? 'Carregando anotações…' : 'Tentar carregar anotações novamente'}</Text>
@@ -188,8 +217,10 @@ function TaskNotesSession({ taskId, rootId, readOnly: readOnlyProp = false, disa
           <Text accessibilityRole="alert" style={styles.error}>{refreshError}</Text>
           <Pressable accessibilityRole="button" disabled={locked} onPress={() => void retryRefresh()} style={styles.action}><Text style={styles.link}>Atualizar anotações</Text></Pressable>
         </View>}
-        {loading && <Text style={styles.muted}>Carregando anotações…</Text>}
-        {!loading && notes.length === 0 && !error && !loadError && !refreshError && <Text style={styles.muted}>Nenhuma anotação por enquanto.</Text>}
+        {(loading || operation) && <Text accessibilityLiveRegion="polite" style={styles.muted}>
+          {operation === 'save' ? 'Salvando anotação…' : operation === 'remove' ? 'Removendo anotação…' : operation === 'refresh' ? 'Atualizando anotações…' : 'Carregando anotações…'}
+        </Text>}
+        {!loading && !busy && notes.length === 0 && !error && !loadError && !refreshError && !removalError && <Text style={styles.muted}>Nenhuma anotação por enquanto.</Text>}
         {notes.map((note) => (
           <View key={note.id} style={styles.card}>
             {'taskTitle' in note && <View style={styles.context}>
@@ -211,7 +242,7 @@ function TaskNotesSession({ taskId, rootId, readOnly: readOnlyProp = false, disa
             {editingId === note.id ? <>
               <FormField label="Editar anotação" accessibilityLabel="Texto da anotação" value={editText}
                 onChangeText={setEditText} multiline editable={!locked} style={styles.editInput} />
-              <PrimaryButton label="Salvar anotação" onPress={() => void save(note.id)} disabled={locked || !editText.trim()} loading={busy} />
+              <PrimaryButton label="Salvar anotação" onPress={() => void save(note.id)} disabled={locked || !editText.trim()} loading={operation === 'save'} />
               <Pressable accessibilityRole="button" disabled={busy} style={styles.action} onPress={() => { setEditingId(null); setEditText(''); }}>
                 <Text style={styles.link}>Cancelar edição</Text>
               </Pressable>

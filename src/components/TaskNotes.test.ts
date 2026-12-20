@@ -203,7 +203,7 @@ it('keeps an unsaved draft and reports the failure when a local save fails', asy
   await fireEvent.press(screen.getByRole('button', { name: 'Nova anotação' }));
   await fireEvent.changeText(screen.getByLabelText('Nova anotação de andamento'), 'Texto que não pode sumir.');
   await fireEvent.press(screen.getByRole('button', { name: 'Adicionar anotação' }));
-  await waitFor(() => expect(screen.getByText('Não foi possível atualizar as anotações. Tente novamente.')).toBeTruthy());
+  await waitFor(() => expect(screen.getByText('Não foi possível salvar a anotação. Seu texto foi preservado. Tente novamente.')).toBeTruthy());
   expect(screen.getByLabelText('Nova anotação de andamento').props.value).toBe('Texto que não pode sumir.');
   expect(onDraftChange).toHaveBeenLastCalledWith(true);
   expect(onBusyChange).toHaveBeenCalledWith(true);
@@ -272,4 +272,100 @@ it('allows retrying the first read in read-only mode without creating a card', a
   expect(await screen.findByText('Registro preservado')).toBeTruthy();
   expect(screen.queryByRole('alert')).toBeNull();
   expect(saveTaskNote).not.toHaveBeenCalled();
+});
+
+it('retries only the failed confirmed removal, preserves the draft and blocks repeated attempts', async () => {
+  mockNotes = [note()];
+  const retry = deferred<void>();
+  jest.mocked(deleteTaskNote).mockRejectedValueOnce(new Error('private database details')).mockReturnValueOnce(retry.promise);
+  await render(createElement(TaskNotes, { taskId: 'task' }));
+  await compose('Meu rascunho');
+  await fireEvent.press(screen.getByRole('button', { name: 'Remover anotação' }));
+  await act(async () => confirmation()());
+  expect(screen.getByRole('alert').props.children).toBe('Não foi possível remover a anotação. Tente novamente.');
+  expect(screen.getByText('Texto original')).toBeTruthy();
+  expect(screen.getByLabelText('Nova anotação de andamento').props.value).toBe('Meu rascunho');
+  // A successful background read must not erase the failed write or its retry.
+  mockSyncStatus = 'synced';
+  await screen.rerender(createElement(TaskNotes, { taskId: 'task' }));
+  const button = screen.getByRole('button', { name: 'Tentar remover anotação novamente' });
+  const reads = jest.mocked(listTaskNotes).mock.calls.length;
+  await fireEvent.press(button);
+  await fireEvent.press(button);
+  expect(deleteTaskNote).toHaveBeenCalledTimes(2);
+  expect(deleteTaskNote).toHaveBeenLastCalledWith(mockDb, 'guest', 'note');
+  expect(appAlert.alert).toHaveBeenCalledTimes(1);
+  expect(listTaskNotes).toHaveBeenCalledTimes(reads);
+  expect(screen.getByRole('button', { name: 'Tentar remover anotação novamente' }).props.accessibilityState).toEqual({ disabled: true, busy: true });
+  expect(screen.getByText('Removendo anotação…').props.accessibilityLiveRegion).toBe('polite');
+  mockNotes = [];
+  await act(async () => retry.resolve());
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Tentar remover anotação novamente' })).toBeNull();
+  expect(screen.queryByText('Texto original')).toBeNull();
+  expect(screen.getByLabelText('Nova anotação de andamento').props.value).toBe('Meu rascunho');
+  expect(saveTaskNote).not.toHaveBeenCalled();
+});
+
+it('keeps failed removal retry in its account and hides it in read-only mode', async () => {
+  mockNotes = [note()];
+  jest.mocked(deleteTaskNote).mockRejectedValueOnce(new Error('delete failure'));
+  await render(createElement(TaskNotes, { taskId: 'task' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Remover anotação' }));
+  await act(async () => confirmation()());
+  expect(screen.getByRole('button', { name: 'Tentar remover anotação novamente' })).toBeTruthy();
+  await screen.rerender(createElement(TaskNotes, { taskId: 'task', readOnly: true }));
+  expect(screen.queryByRole('button', { name: 'Tentar remover anotação novamente' })).toBeNull();
+  mockOwner = 'other';
+  await screen.rerender(createElement(TaskNotes, { taskId: 'task' }));
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Tentar remover anotação novamente' })).toBeNull();
+  expect(deleteTaskNote).toHaveBeenCalledTimes(1);
+});
+
+it('retries only the list after removal succeeds but its refresh fails', async () => {
+  mockNotes = [note()];
+  await render(createElement(TaskNotes, { taskId: 'task' }));
+  jest.mocked(listTaskNotes).mockRejectedValueOnce(new Error('read failure'));
+  await fireEvent.press(screen.getByRole('button', { name: 'Remover anotação' }));
+  await act(async () => confirmation()());
+  expect(screen.getByText('Anotação removida. Não foi possível atualizar a lista.')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Tentar remover anotação novamente' })).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Atualizar anotações' }));
+  expect(deleteTaskNote).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText('Texto original')).toBeNull();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('announces loading, saving and refresh separately and removes progress on failure', async () => {
+  const initial = deferred<TaskNote[]>();
+  const saving = deferred<string>();
+  const reading = deferred<TaskNote[]>();
+  jest.mocked(listTaskNotes).mockReturnValueOnce(initial.promise).mockReturnValueOnce(reading.promise);
+  jest.mocked(saveTaskNote).mockReturnValueOnce(saving.promise);
+  await render(createElement(TaskNotes, { taskId: 'task' }));
+  expect(screen.getByText('Carregando anotações…').props.accessibilityLiveRegion).toBe('polite');
+  await act(async () => initial.resolve([]));
+  await compose('Texto salvo');
+  await fireEvent.press(screen.getByRole('button', { name: 'Adicionar anotação' }));
+  expect(screen.getByText('Salvando anotação…').props.accessibilityLiveRegion).toBe('polite');
+  await act(async () => saving.resolve('note'));
+  expect(screen.queryByText('Salvando anotação…')).toBeNull();
+  expect(screen.getByText('Atualizando anotações…').props.accessibilityLiveRegion).toBe('polite');
+  await act(async () => reading.reject(new Error('refresh failure')));
+  expect(screen.queryByText('Atualizando anotações…')).toBeNull();
+  expect(screen.getByText('Anotação salva. Não foi possível atualizar a lista.')).toBeTruthy();
+  expect(screen.queryByText(/Não foi possível salvar a anotação/)).toBeNull();
+});
+
+it('retains the edited text and uses actionable safe validation errors', async () => {
+  mockNotes = [note()];
+  jest.mocked(saveTaskNote).mockRejectedValueOnce(new Error('Esta anotação não está mais disponível. Atualize a lista.'));
+  await render(createElement(TaskNotes, { taskId: 'task' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Editar anotação' }));
+  await fireEvent.changeText(screen.getByLabelText('Texto da anotação'), 'Edição preservada');
+  await fireEvent.press(screen.getByRole('button', { name: 'Salvar anotação' }));
+  expect(screen.getByRole('alert').props.children).toBe('Esta anotação não está mais disponível. Atualize a lista.');
+  expect(screen.getByLabelText('Texto da anotação').props.value).toBe('Edição preservada');
+  expect(screen.queryByText('Salvando anotação…')).toBeNull();
 });
