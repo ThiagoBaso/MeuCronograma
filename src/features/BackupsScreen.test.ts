@@ -104,12 +104,59 @@ it('presents a requested cancellation as a normal result and allows another atte
   expect(screen.getByText('Preparando…').props.accessibilityLiveRegion).toBe('polite');
   expect(screen.queryByRole('alert')).toBeNull();
   await fireEvent.press(screen.getByRole('button', { name: 'Cancelar operação' }));
+  expect(screen.getByText('Cancelamento solicitado. Aguarde…')).toHaveProp('accessibilityLiveRegion', 'polite');
+  const cancel = screen.getByRole('button', { name: 'Cancelar operação' });
+  expect(cancel).toBeDisabled();
+  await fireEvent.press(cancel);
   await act(async () => { finish(); });
   const notice = screen.getByText('Operação cancelada. Seus dados foram preservados. Você pode tentar novamente.');
   expect(notice.props.accessibilityLiveRegion).toBe('polite');
   expect(screen.queryByRole('alert')).toBeNull();
   expect(screen.queryByText('Não foi possível concluir. Tente novamente.')).toBeNull();
   expect(screen.getByRole('button', { name: 'Criar backup completo' }).props.accessibilityState.disabled).toBe(false);
+});
+
+it('reports a canceled file selection and keeps the previous preview available', async () => {
+  const preview = created('prévia-anterior.zip') as unknown as InspectedBackup;
+  jest.mocked(inspectLocalBackup).mockResolvedValueOnce(preview).mockResolvedValueOnce(null);
+  await render(createElement(BackupsScreen));
+  await fireEvent.press(screen.getByRole('button', { name: 'Escolher backup para restaurar' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Escolher backup para restaurar' }));
+
+  expect(screen.getByText('Seleção de arquivo cancelada. Você pode escolher um backup novamente.')).toHaveProp('accessibilityLiveRegion', 'polite');
+  expect(screen.getByText('prévia-anterior.zip')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Adicionar dados deste backup' })).toBeEnabled();
+  expect(preview.dispose).not.toHaveBeenCalled();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('announces temporary cleanup in progress, a remaining failure and eventual success', async () => {
+  const previous = created('anterior.zip');
+  const dispose = jest.mocked(previous.dispose);
+  let fail!: (error: Error) => void;
+  const pending = new Promise<void>((_resolve, reject) => { fail = reject; });
+  dispose.mockRejectedValueOnce(new Error('cleanup failed')).mockReturnValueOnce(pending);
+  jest.mocked(createLocalBackup).mockResolvedValueOnce(previous).mockResolvedValueOnce(created('novo.zip'));
+  await render(createElement(BackupsScreen));
+  await fireEvent.press(screen.getByRole('button', { name: 'Criar backup completo' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Criar backup completo' }));
+
+  const name = 'Tentar limpar arquivos temporários';
+  await fireEvent.press(screen.getByRole('button', { name }));
+  expect(screen.getByText('Limpando arquivos temporários…')).toHaveProp('accessibilityLiveRegion', 'polite');
+  const cleanup = screen.getByRole('button', { name, busy: true });
+  expect(cleanup).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Cancelar operação' })).toBeNull();
+  await fireEvent.press(cleanup);
+  expect(dispose).toHaveBeenCalledTimes(2);
+
+  await act(async () => { fail(new Error('cleanup failed again')); });
+  expect(screen.getByText('Ainda há arquivos temporários para remover. Seus dados estão preservados. Você pode tentar limpar novamente.')).toBeTruthy();
+  expect(screen.getByText('novo.zip')).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name }));
+  expect(screen.getByText('Arquivos temporários removidos.')).toHaveProp('accessibilityLiveRegion', 'polite');
+  expect(screen.queryByRole('button', { name })).toBeNull();
+  expect(dispose).toHaveBeenCalledTimes(3);
 });
 
 it('still presents an unexpected backup failure as an error', async () => {

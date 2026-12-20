@@ -339,3 +339,11 @@ Atualização: as descrições abaixo registram a revisão original e não devem
 - [x] Quando a nuvem está indisponível para o visitante, Configurações orienta continuar offline e explica onde os dados ficam. A entrada na conta permanece desabilitada nesse estado.
 - Verificação automatizada com TypeScript e 401 testes em 38 suítes. Os testes incluem transições de sincronização, saída com falha e nova tentativa, e orientação offline. A validação no Android e com leitor de tela permanece pendente.
 - Próximos três ajustes em Backup e restauração (`src/app/backups.tsx`). Indicar quando um cancelamento já foi solicitado e bloquear repetições do pedido, informar quando a seleção de um arquivo foi cancelada e preservar a prévia anterior, e informar o andamento e o resultado ao tentar limpar arquivos temporários novamente.
+
+## Entrega: cancelamento e limpeza em Backup e restauração
+
+- [x] O pedido de cancelamento tem um aviso de andamento e o botão fica desabilitado até a operação terminar. O cancelamento concluído continua sendo um resultado normal.
+- [x] Fechar a seleção sem escolher um arquivo gera um aviso e preserva a prévia ou o backup já preparado.
+- [x] A nova tentativa de limpeza informa seu progresso, bloqueia outra tentativa e distingue a remoção concluída de arquivos que ainda precisam ser removidos. A limpeza não volta a importar dados nem substitui o backup atual.
+- Verificação automatizada com TypeScript e 403 testes em 38 suítes. Os testes cobrem cancelamento pendente, prévia preservada e limpeza com falha e recuperação. A validação no Android permanece pendente.
+- Próximos três ajustes em Backup e restauração. Identificar a ação desde o início (criar, escolher, salvar ou restaurar), controlar quando o cancelamento é possível pela etapa da operação, e explicar qual ação falhou e pode ser repetida sem refazer uma etapa concluída.

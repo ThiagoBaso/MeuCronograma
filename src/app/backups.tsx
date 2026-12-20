@@ -34,6 +34,8 @@ function BackupSession() {
   const db = useSQLiteContext();
   const { ownerId, isReady, syncNow } = useAuth();
   const [busy, setBusy] = useState(false);
+  const [cancelRequested, setCancelRequested] = useState(false);
+  const [retryingCleanup, setRetryingCleanup] = useState(false);
   const running = useRef(false);
   const canceled = useRef(false);
   const active = useRef(true);
@@ -74,10 +76,12 @@ function BackupSession() {
     progress(message) { if (active.current && !canceled.current) setProgress(message); },
   };
 
-  async function run(action: () => Promise<void>) {
+  async function run(action: () => Promise<void>, kind: 'backup' | 'cleanup' = 'backup') {
     if (!active.current || !isReady || !ownerId || running.current) return;
     running.current = true; canceled.current = false;
-    setBusy(true); setError(null); setNotice(null); setProgress('Preparando…');
+    setBusy(true); setCancelRequested(false); setError(null); setNotice(null);
+    setRetryingCleanup(kind === 'cleanup');
+    setProgress(kind === 'cleanup' ? 'Limpando arquivos temporários…' : 'Preparando…');
     try { await action(); }
     catch (failure) {
       if (!active.current) return;
@@ -86,9 +90,15 @@ function BackupSession() {
     }
     finally {
       running.current = false;
-      if (active.current) { setBusy(false); setProgress(''); }
+      if (active.current) { setBusy(false); setCancelRequested(false); setRetryingCleanup(false); setProgress(''); }
       else cleanupOnExit();
     }
+  }
+
+  function requestCancel() {
+    if (!active.current || !running.current || canceled.current) return;
+    canceled.current = true;
+    setCancelRequested(true);
   }
 
   async function create() {
@@ -101,7 +111,11 @@ function BackupSession() {
   }
   async function choose() {
     const backup = await inspectLocalBackup(job);
-    if (!backup) return;
+    if (!backup) {
+      job.check();
+      setNotice('Seleção de arquivo cancelada. Você pode escolher um backup novamente.');
+      return;
+    }
     try { job.check(); } catch (failure) { await backup.dispose().catch(() => undefined); throw failure; }
     const previous = [createdRef.current, previewRef.current];
     previewRef.current = backup; createdRef.current = null;
@@ -141,7 +155,11 @@ function BackupSession() {
     for (const item of [...pendingCleanup.current]) {
       try { await item.dispose(); pendingCleanup.current.delete(item); } catch { /* Keep it available for retry. */ }
     }
-    if (active.current) setCleanupNeeded(pendingCleanup.current.size > 0);
+    if (!active.current) return;
+    const remaining = pendingCleanup.current.size > 0;
+    setCleanupNeeded(remaining);
+    if (remaining) setCleanupMessage('Ainda há arquivos temporários para remover. Seus dados estão preservados. Você pode tentar limpar novamente.');
+    else setNotice('Arquivos temporários removidos.');
   }
 
   return <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
@@ -152,15 +170,17 @@ function BackupSession() {
     <PrimaryButton label="Escolher backup para restaurar" disabled={busy || !isReady} onPress={() => void run(choose)} />
     {busy && <View style={styles.feedback}>
       <ActivityIndicator accessible={false} color={palette.accent} />
-      <Text accessibilityLiveRegion="polite" style={styles.description}>{progress}</Text>
-      {!progress.startsWith('Gravando') && !progress.startsWith('Salvando') && <Pressable accessibilityRole="button"
-        onPress={() => { canceled.current = true; }} style={styles.action}><Text style={styles.link}>Cancelar operação</Text></Pressable>}
+      <Text accessibilityLiveRegion="polite" style={styles.description}>{cancelRequested ? 'Cancelamento solicitado. Aguarde…' : progress}</Text>
+      {!retryingCleanup && !progress.startsWith('Gravando') && !progress.startsWith('Salvando') && <Pressable accessibilityRole="button"
+        accessibilityState={{ disabled: cancelRequested }} disabled={cancelRequested}
+        onPress={requestCancel} style={styles.action}><Text style={styles.link}>Cancelar operação</Text></Pressable>}
     </View>}
     {error && <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.error}>{error}</Text>}
     {notice && <Text accessibilityLiveRegion="polite" style={styles.description}>{notice}</Text>}
     {cleanupNeeded && <View style={styles.feedback}>
       <Text accessibilityLiveRegion="polite" style={styles.description}>{cleanupMessage}</Text>
-      <Pressable accessibilityRole="button" disabled={busy} onPress={() => void run(retryCleanup)} style={styles.action}><Text style={styles.link}>Tentar limpar arquivos temporários</Text></Pressable>
+      <Pressable accessibilityRole="button" accessibilityState={{ busy: retryingCleanup, disabled: busy }}
+        disabled={busy} onPress={() => void run(retryCleanup, 'cleanup')} style={styles.action}><Text style={styles.link}>Tentar limpar arquivos temporários</Text></Pressable>
     </View>}
     {created && <View style={styles.section}>
       <Text accessibilityLiveRegion="polite" style={styles.title}>Backup preparado</Text>
