@@ -4,7 +4,7 @@ import { useAppearance, useThemedStyles } from '@/features/appearance/Appearance
 import type { Palette } from '@/features/appearance/palette';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import { useRouter } from 'expo-router';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSQLiteContext } from 'expo-sqlite';
 import { PrimaryButton } from '@/components/PrimaryButton';
@@ -25,11 +25,14 @@ export default function ConfigScreen() {
   const db = useSQLiteContext();
   const router = useRouter();
   const { email, ownerId, isGuest, isConfigured, syncStatus, syncMessage, syncNow, signOut } = useAuth();
-  const [busy, setBusy] = useState(false);
+  const [loadingExamples, setLoadingExamples] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const leavePending = useRef(false);
   const [demoLoaded, setDemoLoaded] = useState(false);
+  const cloudUnavailable = isGuest && !isConfigured;
 
   async function loadExamples() {
-    setBusy(true);
+    setLoadingExamples(true);
     try {
       await loadDemoData(db, ownerId);
       setDemoLoaded(true);
@@ -37,12 +40,14 @@ export default function ConfigScreen() {
     } catch (error) {
       Alert.alert('Não foi possível carregar', userMessage(error, 'Tente novamente.'));
     } finally {
-      setBusy(false);
+      setLoadingExamples(false);
     }
   }
 
   async function exitAccount() {
-    setBusy(true);
+    if (isGuest || leavePending.current) return;
+    leavePending.current = true;
+    setLeaving(true);
     try {
       const result = await signOut();
       if (result.cleanupComplete) Alert.alert('Você saiu da conta', 'Seus dados sincronizados foram removidos deste aparelho.');
@@ -50,7 +55,8 @@ export default function ConfigScreen() {
     } catch (error) {
       Alert.alert('Não foi possível sair', userMessage(error, 'Tente novamente.'));
     } finally {
-      setBusy(false);
+      leavePending.current = false;
+      setLeaving(false);
     }
   }
 
@@ -77,24 +83,28 @@ export default function ConfigScreen() {
       <View style={styles.card}>
         <View style={styles.icon}><FontAwesome name={syncStatus === 'error' ? 'exclamation-triangle' : 'refresh'} size={19} color={syncStatus === 'error' ? palette.danger : palette.accent} /></View>
         <View style={{ flex: 1 }}>
-          <Text style={styles.cardTitle}>{STATUS[syncStatus]}</Text>
-          <Text style={styles.muted}>{syncMessage ?? (isGuest ? 'Entre ou crie uma conta para ativar a nuvem.' : 'A sincronização acontece automaticamente quando há conexão.')}</Text>
+          <Text role="status" accessibilityLiveRegion="polite" style={styles.cardTitle}>
+            {cloudUnavailable ? 'Nuvem indisponível' : STATUS[syncStatus]}
+          </Text>
+          <Text style={styles.muted}>{syncMessage ?? (cloudUnavailable
+            ? 'Você pode continuar usando o app offline. Seus dados ficam neste aparelho.'
+            : isGuest ? 'Entre ou crie uma conta para ativar a nuvem.' : 'A sincronização acontece automaticamente quando há conexão.')}</Text>
         </View>
       </View>
 
       {isGuest ? (
         <>
-          {!isConfigured ? <Text style={styles.warning}>A conexão com a nuvem será ativada depois de configurar as variáveis do Supabase.</Text> : null}
           <PrimaryButton label="Entrar ou criar conta" onPress={() => router.push('/auth')} disabled={!isConfigured} />
           {__DEV__ && !demoLoaded ? (
-            <PrimaryButton label="Carregar dados de exemplo" onPress={() => void loadExamples()} loading={busy} />
+            <PrimaryButton label="Carregar dados de exemplo" onPress={() => void loadExamples()} loading={loadingExamples} />
           ) : null}
         </>
       ) : (
         <>
           <PrimaryButton label="Sincronizar agora" onPress={() => void syncNow()} loading={syncStatus === 'syncing'} />
-          <Pressable onPress={() => void exitAccount()} disabled={busy} style={styles.logout}>
-            <Text style={styles.logoutText}>{busy ? 'Saindo…' : 'Sair da conta'}</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="Sair da conta" accessibilityState={{ busy: leaving, disabled: leaving }}
+            onPress={() => void exitAccount()} disabled={leaving} style={styles.logout}>
+            <Text style={styles.logoutText}>{leaving ? 'Saindo…' : 'Sair da conta'}</Text>
           </Pressable>
         </>
       )}
@@ -118,7 +128,6 @@ const createStyles = (palette: Palette) => StyleSheet.create({
   icon: { width: 42, height: 42, borderRadius: 21, backgroundColor: palette.selected, alignItems: 'center', justifyContent: 'center' },
   cardTitle: { color: palette.text, fontSize: 15, fontWeight: '700' },
   muted: { color: palette.muted, fontSize: 13, lineHeight: 18, marginTop: 4 },
-  warning: { color: palette.warning, backgroundColor: palette.warningFill, padding: 13, borderRadius: 10, lineHeight: 19 },
   logout: { minHeight: 48, borderRadius: 12, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: palette.danger },
   logoutText: { color: palette.danger, fontSize: 15, fontWeight: '700' },
   privacy: { color: palette.muted, fontSize: 13, lineHeight: 19, marginTop: 5 },

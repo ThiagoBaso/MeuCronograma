@@ -331,3 +331,11 @@ Atualização: as descrições abaixo registram a revisão original e não devem
 - [x] Uma restauração iniciada na lixeira pode terminar depois que a tela perde o foco. A anotação é removida da lista e pode ser sincronizada, mas a abertura automática só ocorre se a sessão de foco original ainda estiver ativa.
 - Verificação automatizada com TypeScript e 398 testes em 37 suítes. Os testes incluem tentativas repetidas, falhas de leitura e restauração concluída após perda de foco, sem redirecionamento. A validação no Android permanece pendente.
 - Próximos três ajustes em Configurações (`src/app/(tabs)/config.tsx`). Anunciar mudanças de status da sincronização, indicar o estado ocupado e bloquear pedidos repetidos de saída da conta, e substituir a instrução técnica de configuração do Supabase por orientação para continuar usando o app offline.
+
+## Entrega: acessibilidade da sincronização e saída da conta
+
+- [x] O status da sincronização fica em uma região de anúncio educado, incluindo progresso e conclusão.
+- [x] “Sair da conta” mantém seu nome acessível durante a operação, indica estado ocupado e bloqueia pedidos repetidos imediatamente. Uma falha permite tentar novamente e as mensagens de resultado da saída são preservadas.
+- [x] Quando a nuvem está indisponível para o visitante, Configurações orienta continuar offline e explica onde os dados ficam. A entrada na conta permanece desabilitada nesse estado.
+- Verificação automatizada com TypeScript e 401 testes em 38 suítes. Os testes incluem transições de sincronização, saída com falha e nova tentativa, e orientação offline. A validação no Android e com leitor de tela permanece pendente.
+- Próximos três ajustes em Backup e restauração (`src/app/backups.tsx`). Indicar quando um cancelamento já foi solicitado e bloquear repetições do pedido, informar quando a seleção de um arquivo foi cancelada e preservar a prévia anterior, e informar o andamento e o resultado ao tentar limpar arquivos temporários novamente.
