@@ -107,7 +107,7 @@ jest.mock('@/data/subjectNotes', () => ({
 jest.mock('@/data/noteVersions', () => ({
   listNoteVersions: jest.fn(async () => [mockVersion]),
   getNoteVersion: jest.fn(async () => mockVersion),
-  checkpointSubjectNote: jest.fn(async () => undefined),
+  checkpointSubjectNote: jest.fn(async () => true),
   restoreNoteVersion: jest.fn(async () => mockVersion),
 }));
 
@@ -391,6 +391,7 @@ it('flushes before history, previews read-only blocks and adopts restored conten
     expect(saveSubjectNote).toHaveBeenCalledTimes(1);
     await fireEvent.press(screen.getByRole('button', { name: 'Guardar versão atual' }));
     expect(checkpointSubjectNote).toHaveBeenCalledWith(mockDb, 'guest', 'note-1');
+    expect(screen.getByText('Versão guardada no histórico.')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: /^Visualizar versão de Funções anteriores/ }));
     await screen.findByText('Restaurar esta versão');
     expect(screen.getAllByLabelText('Conteúdo da anotação').every((input) => input.props.editable === false)).toBe(true);
@@ -448,6 +449,16 @@ it('allows retrying a failed version preview without leaving history', async () 
   expect(screen.queryByLabelText('Carregando versão')).toBeNull();
   await fireEvent.press(screen.getByRole('button', { name: 'Tentar abrir versão novamente' }));
   expect(await screen.findByText('Restaurar esta versão')).toBeTruthy();
+});
+
+it('explains when the current content already has a history snapshot', async () => {
+  mockParams = { id: 'note-1' };
+  jest.mocked(checkpointSubjectNote).mockResolvedValueOnce(false);
+  await render(createElement(SubjectNoteScreen));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Mais opções da anotação' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Abrir histórico de versões' }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Guardar versão atual' }));
+  expect(await screen.findByText('O conteúdo atual já está guardado no histórico.')).toBeTruthy();
 });
 
 it('reports an unavailable preview instead of leaving a spinner indefinitely', async () => {

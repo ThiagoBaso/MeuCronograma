@@ -112,6 +112,16 @@ it('rejects schedule IDs belonging to another subject or owner without changing 
 
 afterEach(() => { sqlite.close(); jest.useRealTimers(); });
 
+it('reports whether a manual checkpoint created a new snapshot or reused unchanged content', async () => {
+  await migrateDatabase(db);
+  const subjectId = await saveSubject(db, ownerId, { name: 'Teste', colorId: 'blue' });
+  const id = await saveSubjectNote(db, ownerId, { subjectId, title: 'Aula', content: 'Inicial' });
+  expect(await checkpointSubjectNote(db, ownerId, id)).toBe(false);
+  sqlite.prepare('UPDATE subject_notes SET content=? WHERE id=?').run('Mudança', id);
+  expect(await checkpointSubjectNote(db, ownerId, id)).toBe(true);
+  expect(await checkpointSubjectNote(db, ownerId, id)).toBe(false);
+});
+
 it('exports selected pages and attachments, then imports an independent copy into the chosen discipline', async () => {
   await migrateDatabase(db);
   const subjectId = await saveSubject(db, ownerId, { name: 'Privada', colorId: 'blue' });

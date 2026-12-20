@@ -28,8 +28,17 @@ export default function AuthScreen() {
   const titles: Record<Mode, string> = {
     signIn: 'Entre na sua conta', signUp: 'Crie sua conta', reset: 'Nova senha',
   };
+  function validateEmail() {
+    const value = email.trim();
+    if (!value || value.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
+      Alert.alert('Confira seu e-mail', 'Informe um endereço válido, como voce@exemplo.com.');
+      return false;
+    }
+    return true;
+  }
 
   async function submit() {
+    if (busy || (mode !== 'reset' && !validateEmail())) return;
     setBusy(true);
     try {
       if (mode === 'signIn') {
@@ -68,6 +77,7 @@ export default function AuthScreen() {
       return;
     }
     if (busy) return;
+    if (!validateEmail()) return;
     setBusy(true);
     try {
       await requestPasswordReset(email);

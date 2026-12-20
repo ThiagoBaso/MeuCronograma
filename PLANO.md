@@ -157,6 +157,8 @@ A verificação passou em TypeScript, **115 testes** e exportação dos bundles 
 
 ## Próximos passos
 
+**Versões, autenticação e andamento:** versão manual informa criação ou conteúdo já preservado; e-mail é validado antes de solicitar autenticação/recuperação; cards distinguem escrita concluída de falha de atualização, com repetição apenas da leitura. TypeScript e 201 testes passaram. Validações reais de e-mail continuam adiadas.
+
 **Revisão de cancelamento e mensagens:** cancelamento de backup é um resultado normal; o resumo das atividades usa singular/plural; erro de favorito permite repetir a alteração solicitada. TypeScript e 197 testes passaram. Os demais pontos continuam em `REVISAO_ESTADOS_MENSAGENS.md`.
 
 **Revisão de busca e histórico:** limpeza conjunta de busca e filtros implementada nos resultados vazios das listas de anotações. A busca global orienta sobre o uso de etiquetas pelos filtros. A prévia do histórico permite repetir uma falha e apresenta erro para versão indisponível; TypeScript e 194 testes passaram. Os demais ajustes permanecem discriminados em `REVISAO_ESTADOS_MENSAGENS.md`.

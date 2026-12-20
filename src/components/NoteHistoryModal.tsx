@@ -36,6 +36,7 @@ export function NoteHistoryModal({ ownerId, noteId, onClose, onRestore }: {
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const reload = useCallback(async () => {
     setLoading(true);
     try { setVersions(await listNoteVersions(db, ownerId, noteId)); setError(null); }
@@ -59,8 +60,10 @@ export function NoteHistoryModal({ ownerId, noteId, onClose, onRestore }: {
   async function createVersion() {
     if (busy) return;
     setBusy(true);
+    setNotice(null);
     try {
-      await checkpointSubjectNote(db, ownerId, noteId);
+      const created = await checkpointSubjectNote(db, ownerId, noteId);
+      setNotice(created ? 'Versão guardada no histórico.' : 'O conteúdo atual já está guardado no histórico.');
       void syncNow().catch(() => undefined);
       await reload();
     }
@@ -84,6 +87,7 @@ export function NoteHistoryModal({ ownerId, noteId, onClose, onRestore }: {
         </Pressable>
         <Text style={styles.headerTitle}>{selected ? 'Visualizar versão' : 'Histórico de versões'}</Text>
       </View>
+      {!selected && notice && <Text accessibilityLiveRegion="polite" style={[styles.description, styles.feedback]}>{notice}</Text>}
       {error && <View style={styles.feedback}>
         <Text accessibilityRole="alert" style={styles.error}>{error}</Text>
         {!selected && <Pressable accessibilityRole="button" disabled={busy} onPress={() => void reload()}>

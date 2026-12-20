@@ -28,6 +28,7 @@ export function TaskNotes({ taskId, rootId, readOnly: readOnlyProp = false, disa
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
   const [composerExpanded, setComposerExpanded] = useState(false);
   const readOnly = Boolean(rootId) || readOnlyProp;
   const locked = disabled || busy || loading;
@@ -41,7 +42,7 @@ export function TaskNotes({ taskId, rootId, readOnly: readOnlyProp = false, disa
   useEffect(() => {
     let active = true;
     setLoading(true);
-    void load().then((values) => { if (active) { setNotes(values); setError(null); } })
+    void load().then((values) => { if (active) { setNotes(values); setError(null); setRefreshError(null); } })
       .catch((failure) => { if (active) setError(toMessage(failure)); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
@@ -64,17 +65,28 @@ export function TaskNotes({ taskId, rootId, readOnly: readOnlyProp = false, disa
     setBusy(value);
     onBusyChange?.(value);
   }
+  async function refreshAfterWrite(message: string) {
+    try { setNotes(await load()); setRefreshError(null); }
+    catch { setRefreshError(message); }
+  }
+  async function retryRefresh() {
+    if (locked) return;
+    setOperationBusy(true);
+    try { await refreshAfterWrite('Não foi possível atualizar a lista. Tente novamente.'); }
+    finally { setOperationBusy(false); }
+  }
 
   async function save(id?: string) {
     if (!taskId || locked) return;
     setOperationBusy(true);
     setError(null);
+    setRefreshError(null);
     try {
       await saveTaskNote(db, ownerId, { id, taskId, text: id ? editText : text });
       if (id) { setEditingId(null); setEditText(''); }
       else { setText(''); setComposerExpanded(false); }
-      setNotes(await load());
       void syncNow();
+      await refreshAfterWrite('Anotação salva. Não foi possível atualizar a lista.');
     } catch (failure) { setError(toMessage(failure)); }
     finally { setOperationBusy(false); }
   }
@@ -85,9 +97,9 @@ export function TaskNotes({ taskId, rootId, readOnly: readOnlyProp = false, disa
       { text: 'Remover', style: 'destructive', onPress: () => {
         setOperationBusy(true);
         void deleteTaskNote(db, ownerId, note.id).then(async () => {
-          setNotes(await load());
           setError(null);
           void syncNow();
+          await refreshAfterWrite('Anotação removida. Não foi possível atualizar a lista.');
         }).catch((failure) => setError(toMessage(failure)))
           .finally(() => setOperationBusy(false));
       } },
@@ -113,6 +125,10 @@ export function TaskNotes({ taskId, rootId, readOnly: readOnlyProp = false, disa
           </Pressable>
         </View>}
         {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
+        {refreshError && <View>
+          <Text accessibilityRole="alert" style={styles.error}>{refreshError}</Text>
+          <Pressable accessibilityRole="button" disabled={locked} onPress={() => void retryRefresh()} style={styles.action}><Text style={styles.link}>Atualizar anotações</Text></Pressable>
+        </View>}
         {loading && <Text style={styles.muted}>Carregando anotações…</Text>}
         {!loading && notes.length === 0 && !error && <Text style={styles.muted}>Nenhuma anotação por enquanto.</Text>}
         {notes.map((note) => (

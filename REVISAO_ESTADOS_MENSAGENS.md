@@ -65,3 +65,11 @@ Atualização: as descrições abaixo registram a revisão original e não devem
 - [x] Falha ao alterar favorito tem ação própria de repetição e preserva o valor solicitado; atualização das páginas não apaga esse erro.
 - Verificação: TypeScript e 197 testes passaram. Incluem cancelamento de backup, erro inesperado, singular no resumo e repetição do favorito após falha. Não houve nova validação manual no aparelho.
 - Próximos três ajustes propostos: confirmar o resultado ao guardar versão manual; validar formato de e-mail antes de enviar autenticação/recuperação; distinguir gravação de card de andamento de falha posterior ao recarregar a lista.
+
+## Entrega: versões, e-mail e cards
+
+- [x] Versão manual informa se um registro foi criado ou se o conteúdo atual já estava no histórico; o retorno é obtido na transação local.
+- [x] Formato de e-mail verificado antes de login, cadastro e recuperação, mantendo a confirmação real a cargo do serviço. O fluxo de nova senha não exige informar e-mail novamente.
+- [x] Cards de andamento distinguem falha de gravação de falha posterior na leitura. A repetição atualiza somente a lista, sem inserir outro card. A remoção também distingue esses resultados.
+- Verificação: TypeScript e 201 testes passaram, incluindo versão sem alterações, e-mail malformado e recuperação da lista após card gravado. Não houve nova validação manual no aparelho nem recuperação real de senha.
+- Próximos três ajustes propostos: preservar rótulo acessível do botão principal durante carregamento; anunciar erros de navegação das notas para leitores de tela; oferecer nova tentativa após falha inicial de leitura dos cards de andamento.

@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { TaskNotes } from './TaskNotes';
-import { saveTaskNote } from '@/data/taskNotes';
+import { listTaskNotes, saveTaskNote } from '@/data/taskNotes';
 import type { TaskNote } from '@/types/domain';
 
 let mockNotes: TaskNote[] = [];
@@ -79,4 +79,17 @@ it('shows cancelled activity notes for reading without offering changes to the h
   expect(screen.queryByLabelText('Nova anotação de andamento')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Editar anotação' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Remover anotação' })).toBeNull();
+});
+
+it('retries only reading after a card was saved and the subsequent reload failed', async () => {
+  await render(createElement(TaskNotes, { taskId: 'task' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Nova anotação' }));
+  await fireEvent.changeText(screen.getByLabelText('Nova anotação de andamento'), 'Card salvo');
+  jest.mocked(listTaskNotes).mockRejectedValueOnce(new Error('read failure'));
+  await fireEvent.press(screen.getByRole('button', { name: 'Adicionar anotação' }));
+  expect(await screen.findByText('Anotação salva. Não foi possível atualizar a lista.')).toBeTruthy();
+  expect(screen.queryByLabelText('Nova anotação de andamento')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Atualizar anotações' }));
+  expect(await screen.findByText('Card salvo')).toBeTruthy();
+  expect(saveTaskNote).toHaveBeenCalledTimes(1);
 });

@@ -69,10 +69,12 @@ export async function getNoteVersion(db: SQLiteDatabase, ownerId: string, noteId
     ? readNoteDocument(row.document_json) : textNoteDocument(row.content, randomUUID) };
 }
 
-export async function checkpointSubjectNote(db: SQLiteDatabase, ownerId: string, noteId: string): Promise<void> {
-  await localTransaction(db, async () => {
+export async function checkpointSubjectNote(db: SQLiteDatabase, ownerId: string, noteId: string): Promise<boolean> {
+  return localTransaction(db, async () => {
     const note = await availableNote(db, ownerId, noteId);
-    await recordNoteVersion(db, ownerId, note, 'manual', true);
+    const previous = await db.getFirstAsync<{ id: string }>('SELECT id FROM subject_note_versions WHERE owner_id=? AND note_id=? AND deleted_at IS NULL ORDER BY created_at DESC,id DESC LIMIT 1', ownerId, noteId);
+    const id = await recordNoteVersion(db, ownerId, note, 'manual', true);
+    return Boolean(id && id !== previous?.id);
   });
 }
 
