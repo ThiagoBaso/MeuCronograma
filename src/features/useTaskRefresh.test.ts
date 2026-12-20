@@ -27,6 +27,23 @@ it('keeps existing data visible on refresh failure', async () => {
   expect(hook.result.current).toMatchObject({ loaded: true, error: true });
 });
 
+it('immediately blocks repeated manual retries while a read is pending', async () => {
+  const pending = deferred<void>();
+  const reload = jest.fn().mockRejectedValueOnce(new Error('falha')).mockReturnValueOnce(pending.promise);
+  const hook = await renderHook(() => useTaskRefresh(reload, { inline: true, scope: 'lista' }));
+  await waitFor(() => expect(hook.result.current.error).toBe(true));
+
+  await act(async () => {
+    hook.result.current.retryIfIdle();
+    hook.result.current.retryIfIdle();
+  });
+  expect(reload).toHaveBeenCalledTimes(2);
+  expect(hook.result.current.loading).toBe(true);
+
+  await act(async () => { pending.resolve(); });
+  expect(hook.result.current).toMatchObject({ loaded: true, error: false, loading: false });
+});
+
 it('ignores a late result from the previous selection', async () => {
   const first = deferred<string>();
   const second = deferred<string>();

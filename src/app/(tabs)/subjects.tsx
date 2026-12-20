@@ -53,7 +53,19 @@ function SubjectSession() {
           <FontAwesome name="search" size={14} color={palette.secondary} /><Text style={styles.link}>Anotações</Text>
         </Pressable>
         </View>
-        {refresh.error && <Pressable accessibilityRole="button" onPress={() => void refresh.retry()}><Text style={styles.link}>Não foi possível atualizar. Tentar novamente</Text></Pressable>}
+        {refresh.error && <View style={styles.readFailure}>
+          <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.status}>
+            {refresh.loaded ? 'Não foi possível atualizar as disciplinas.' : 'Não foi possível carregar as disciplinas.'}
+          </Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="Tentar novamente"
+            accessibilityState={{ busy: refresh.loading, disabled: refresh.loading }} disabled={refresh.loading}
+            onPress={refresh.retryIfIdle} style={styles.retryAction}>
+            <Text style={refresh.loading ? styles.status : styles.link}>
+              {refresh.loading && !refresh.loaded ? 'Tentando novamente…' : 'Tentar novamente'}
+            </Text>
+          </Pressable>
+        </View>}
+        {refresh.loaded && refresh.loading && <Text accessibilityLiveRegion="polite" style={styles.status}>Atualizando disciplinas…</Text>}
         {!refresh.loaded && !refresh.error ? <ActivityIndicator accessibilityLabel="Carregando disciplinas" color={palette.accent} /> :
         !refresh.loaded ? null : subjects.length === 0 ? (
           <View>
@@ -114,5 +126,8 @@ const createStyles = (palette: Palette) => StyleSheet.create({
   notebookActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   notesAction: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 },
   firstSubjectAction: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingHorizontal: 8 },
+  readFailure: { gap: 2 },
+  retryAction: { alignSelf: 'flex-start', justifyContent: 'center', minHeight: 44 },
+  status: { color: palette.muted },
   link: { color: palette.link, fontWeight: '600' },
 });

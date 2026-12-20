@@ -283,3 +283,11 @@ Atualização: as descrições abaixo registram a revisão original e não devem
 - [x] Falhas oferecem “Voltar para entrar”, usando o botão compartilhado e destino fixo `/auth`. A pessoa pode continuar pelo login ou pedir recuperação, sem repetir automaticamente a troca de um código já usado. Confirmação válida e recuperação válida mantêm seus destinos existentes.
 - Verificação: TypeScript e 40 testes em `AuthCallback`, `AuthScreen` e `AuthProvider` passaram. Incluem código ausente/inválido, descrição de erro, falta de configuração, rejeição inesperada/rede, navegação de saída, destinos de sucesso e respostas antigas após troca de código/desmontagem. ADB não detectou celular; sem novo APK, instalação, navegador real, leitor de tela ou envio de e-mail real nesta entrega.
 - Próximos três ajustes identificados em `src/app/(tabs)/subjects.tsx`, dentro de acessibilidade e atualização em segundo plano: anunciar falha de leitura como erro separado da ação de repetir; informar estado ocupado e bloquear a ação de nova tentativa durante sua leitura; mostrar atualização discreta ao recarregar disciplinas já exibidas, mantendo os cards disponíveis. Recuperação com e-mail real e testes entre dois clientes continuam adiados.
+
+## Entrega: carregamento e recuperação da lista de disciplinas
+
+- [x] A falha da primeira leitura e a falha de atualização têm mensagens próprias com anúncio de alerta. A ação “Tentar novamente” fica em um botão separado.
+- [x] O botão preserva seu nome acessível durante a leitura e informa que está ocupado e desabilitado. O bloqueio imediato impede uma nova tentativa antes de a interface atualizar.
+- [x] A atualização anuncia “Atualizando disciplinas…” de forma discreta. Os cards carregados continuam disponíveis durante a leitura e após falha.
+- Verificação automatizada com TypeScript e 390 testes em 37 suítes. Os testes novos cobrem falha inicial, tentativa repetida e preservação dos cards durante e após uma atualização com falha.
+- [ ] Gerar um APK atualizado e validar no Android os fluxos de atividades, recorrências, notas, anexos, backup e uso offline. Conferir também os anúncios com leitor de tela. Validações de e-mail real, sincronização entre dois clientes e lembretes após reinício continuam adiadas.

@@ -27,7 +27,10 @@ const mockDisablePrevention = jest.fn();
 const mockSyncNow = jest.fn(async () => undefined);
 let mockOwnerId = 'guest';
 let mockSyncStatus = 'idle';
-let mockBlurEditor: (() => void) | undefined;
+const mockFocusCleanups = new Set<() => void>();
+function mockBlurEditor() {
+  for (const cleanup of mockFocusCleanups) cleanup();
+}
 let mockParams: { id: string; subjectId?: string } = { id: 'subject' };
 let mockPrevention: { enabled: boolean; callback: (options: { repeat: () => void }) => void };
 const mockSubject: SubjectWithSchedule = {
@@ -69,7 +72,12 @@ jest.mock('@/components/blocks/NoteBodyEditor', () => ({
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: require('react-native').View, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 jest.mock('expo-sqlite', () => ({ useSQLiteContext: () => mockDb }));
 jest.mock('expo-router', () => ({
-  useFocusEffect: (effect: () => (() => void)) => require('react').useEffect(() => { mockBlurEditor = effect(); return mockBlurEditor; }, [effect]),
+  useFocusEffect: (effect: () => (() => void) | void) => require('react').useEffect(() => {
+    const cleanup = effect();
+    if (!cleanup) return;
+    mockFocusCleanups.add(cleanup);
+    return () => { if (mockFocusCleanups.delete(cleanup)) cleanup(); };
+  }, [effect]),
   Stack: { Screen: ({ options }: { options: { header?: () => unknown; headerRight?: () => unknown } }) => options.header?.() ?? options.headerRight?.() ?? null },
   useRouter: () => ({ push: mockPush, back: mockBack, replace: mockReplace, setParams: mockSetParams, canGoBack: () => true }),
   useLocalSearchParams: () => mockParams,
@@ -82,12 +90,6 @@ jest.mock('@/features/auth/AuthProvider', () => ({
   useAuth: () => ({ ownerId: mockOwnerId, isReady: true, syncStatus: mockSyncStatus, syncNow: mockSyncNow }),
 }));
 jest.mock('@/features/noteShareService', () => ({ createNotePackage: jest.fn(), exportNotePdf: jest.fn(), inspectNotePackage: jest.fn(), importNotePackage: jest.fn() }));
-jest.mock('@/features/useTaskRefresh', () => ({
-  useTaskRefresh: (reload: (isCurrent: () => boolean) => Promise<void>) => {
-    require('react').useEffect(() => { let active = true; void reload(() => active); return () => { active = false; }; }, [reload]);
-    return { loaded: true, error: false, retry: () => reload(() => true).catch(() => undefined), reset: () => undefined };
-  },
-}));
 jest.mock('@/data/recurringTasks', () => ({ refreshRecurringTasks: jest.fn(async () => undefined) }));
 jest.mock('@/data/repositories', () => ({
   getSubject: jest.fn(async () => ({ ...mockSubject })), listSubjects: jest.fn(async () => [{ ...mockSubject }]),
@@ -121,7 +123,6 @@ jest.mock('@/data/noteVersions', () => ({
 beforeEach(() => {
   jest.clearAllMocks();
   mockOwnerId = 'guest'; mockSyncStatus = 'idle';
-  mockBlurEditor = undefined;
   jest.mocked(getSubject).mockReset().mockResolvedValue({ ...mockSubject });
   jest.mocked(listSubjectNotes).mockReset().mockResolvedValue(mockNotes.map((note) => ({ ...note })));
   jest.mocked(listSubjectNoteLabels).mockReset().mockResolvedValue([]);
@@ -156,6 +157,48 @@ it('offers creation in the empty active disciplines list without changing the ar
   await fireEvent.press(screen.getByText('Ver arquivadas'));
   expect(await screen.findByText('Nenhuma disciplina arquivada')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Criar primeira disciplina' })).toBeNull();
+});
+
+it('announces a separate discipline read error and disables retry until the read ends', async () => {
+  let resolveRetry!: (subjects: SubjectWithSchedule[]) => void;
+  const pending = new Promise<SubjectWithSchedule[]>((resolve) => { resolveRetry = resolve; });
+  const read = jest.mocked(listSubjects);
+  read.mockRejectedValueOnce(new Error('falha')).mockReturnValueOnce(pending);
+
+  await render(createElement(SubjectsScreen));
+  const error = await screen.findByRole('alert');
+  expect(error).toHaveTextContent('Não foi possível carregar as disciplinas.');
+  expect(error).toHaveProp('accessibilityLiveRegion', 'assertive');
+  expect(screen.queryByText('Sua rotina começa aqui')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Tentar novamente' }));
+  const retry = screen.getByRole('button', { name: 'Tentar novamente', busy: true });
+  expect(retry).toBeDisabled();
+  await fireEvent.press(retry);
+  expect(read).toHaveBeenCalledTimes(2);
+
+  await act(async () => { resolveRetry([mockSubject]); });
+  expect(screen.getByRole('button', { name: 'Abrir disciplina Matemática' })).toBeEnabled();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('keeps disciplines available while a background refresh is in progress or fails', async () => {
+  let rejectRefresh!: (reason: Error) => void;
+  const pending = new Promise<SubjectWithSchedule[]>((_resolve, reject) => { rejectRefresh = reject; });
+  const read = jest.mocked(listSubjects);
+  read.mockResolvedValueOnce([mockSubject]).mockReturnValueOnce(pending);
+
+  await render(createElement(SubjectsScreen));
+  await screen.findByRole('button', { name: 'Abrir disciplina Matemática' });
+  mockSyncStatus = 'synced';
+  await screen.rerender(createElement(SubjectsScreen));
+  expect(screen.getByText('Atualizando disciplinas…')).toHaveProp('accessibilityLiveRegion', 'polite');
+  expect(screen.getByRole('button', { name: 'Abrir disciplina Matemática' })).toBeEnabled();
+
+  await act(async () => { rejectRefresh(new Error('falha')); });
+  expect(screen.queryByText('Atualizando disciplinas…')).toBeNull();
+  expect(screen.getByRole('alert')).toHaveTextContent('Não foi possível atualizar as disciplinas.');
+  expect(screen.getByRole('button', { name: 'Abrir disciplina Matemática' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Tentar novamente' })).toBeEnabled();
 });
 
 it('closes the previous discipline creation form when the account changes', async () => {
