@@ -5,7 +5,7 @@ import { backupHash, MAX_BACKUP_BYTES, MAX_BACKUP_FILES, MAX_MANIFEST_BYTES, rec
 import type { BackupIO, BinaryWriter } from './backupFiles.types';
 
 export const hashBackupText = (text: string) => digestStringAsync(CryptoDigestAlgorithm.SHA256, text);
-export type BackupJob = { check: () => void; progress: (message: string) => void };
+export type BackupJob = { check: () => void; progress: (message: string, options?: { cancelable: boolean }) => void };
 export class BackupCancelledError extends Error {
   constructor() { super('Operação cancelada.'); this.name = 'BackupCancelledError'; }
 }

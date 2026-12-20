@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import BackupsScreen from '@/app/backups';
 import { backupSummary, createLocalBackup, inspectLocalBackup, restoreLocalBackup, saveLocalBackup, type CreatedBackup, type InspectedBackup } from './backupService';
 import type { BackupJob } from './backupArchive';
+import { confirmBackupSaved } from '@/data/backups';
 
 const mockDb = {};
 const mockSyncNow = jest.fn(async () => undefined);
@@ -11,6 +12,7 @@ jest.mock('expo-sqlite', () => ({ useSQLiteContext: () => mockDb }));
 jest.mock('expo-router', () => ({ Stack: { Screen: () => null }, usePreventRemove: jest.fn() }));
 jest.mock('@/features/auth/AuthProvider', () => ({ useAuth: () => ({ ownerId: mockOwnerId, isReady: true, syncNow: mockSyncNow }) }));
 jest.mock('@/features/backupService', () => ({ createLocalBackup: jest.fn(), inspectLocalBackup: jest.fn(), restoreLocalBackup: jest.fn(), saveLocalBackup: jest.fn(), backupSummary: jest.fn() }));
+jest.mock('@/data/backups', () => ({ confirmBackupSaved: jest.fn() }));
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -101,7 +103,7 @@ it('presents a requested cancellation as a normal result and allows another atte
   }));
   await render(createElement(BackupsScreen));
   await fireEvent.press(screen.getByRole('button', { name: 'Criar backup completo' }));
-  expect(screen.getByText('Preparando…').props.accessibilityLiveRegion).toBe('polite');
+  expect(screen.getByText('Criando backup…').props.accessibilityLiveRegion).toBe('polite');
   expect(screen.queryByRole('alert')).toBeNull();
   await fireEvent.press(screen.getByRole('button', { name: 'Cancelar operação' }));
   expect(screen.getByText('Cancelamento solicitado. Aguarde…')).toHaveProp('accessibilityLiveRegion', 'polite');
@@ -112,7 +114,6 @@ it('presents a requested cancellation as a normal result and allows another atte
   const notice = screen.getByText('Operação cancelada. Seus dados foram preservados. Você pode tentar novamente.');
   expect(notice.props.accessibilityLiveRegion).toBe('polite');
   expect(screen.queryByRole('alert')).toBeNull();
-  expect(screen.queryByText('Não foi possível concluir. Tente novamente.')).toBeNull();
   expect(screen.getByRole('button', { name: 'Criar backup completo' }).props.accessibilityState.disabled).toBe(false);
 });
 
@@ -163,9 +164,60 @@ it('still presents an unexpected backup failure as an error', async () => {
   jest.mocked(createLocalBackup).mockRejectedValueOnce(new Error('I/O failure'));
   await render(createElement(BackupsScreen));
   await fireEvent.press(screen.getByRole('button', { name: 'Criar backup completo' }));
-  const error = await screen.findByText('Não foi possível concluir. Tente novamente.');
+  const error = await screen.findByText('Não foi possível criar o backup. Use “Criar backup completo” para tentar novamente.');
   expect(error.props.accessibilityRole).toBe('alert');
   expect(error.props.accessibilityLiveRegion).toBe('assertive');
+});
+
+it('uses explicit cancellation stages while choosing and restoring a backup', async () => {
+  const preview = created('selecionado.zip') as unknown as InspectedBackup;
+  let chooseJob!: BackupJob;
+  let restoreJob!: BackupJob;
+  let finishChoice!: (value: InspectedBackup) => void;
+  let finishRestore!: (value: { alreadyImported: boolean }) => void;
+  jest.mocked(inspectLocalBackup).mockImplementationOnce((job) => {
+    chooseJob = job!;
+    return new Promise((resolve) => { finishChoice = resolve; });
+  });
+  jest.mocked(restoreLocalBackup).mockImplementationOnce((_db, _owner, _backup, job) => {
+    restoreJob = job!;
+    return new Promise((resolve) => { finishRestore = resolve; });
+  });
+  await render(createElement(BackupsScreen));
+  await fireEvent.press(screen.getByRole('button', { name: 'Escolher backup para restaurar' }));
+  expect(screen.getByText('Escolhendo arquivo de backup…')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Cancelar operação' })).toBeNull();
+  await act(async () => { chooseJob.progress('Conferindo o backup…', { cancelable: true }); });
+  expect(screen.getByRole('button', { name: 'Cancelar operação' })).toBeEnabled();
+  await act(async () => { finishChoice(preview); });
+
+  await fireEvent.press(screen.getByRole('button', { name: 'Adicionar dados deste backup' }));
+  expect(screen.getByText('Restaurando backup…')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Cancelar operação' })).toBeEnabled();
+  await act(async () => { restoreJob.progress('Etapa final da restauração', { cancelable: false }); });
+  expect(screen.queryByRole('button', { name: 'Cancelar operação' })).toBeNull();
+  await act(async () => { finishRestore({ alreadyImported: false }); });
+  expect(screen.getByText('Backup restaurado. Os dados foram adicionados e seus registros anteriores foram mantidos.')).toBeTruthy();
+});
+
+it('retries external copy confirmation without saving the file again', async () => {
+  jest.mocked(createLocalBackup).mockResolvedValueOnce(created('criado.zip'));
+  jest.mocked(saveLocalBackup).mockResolvedValueOnce('saved-unconfirmed');
+  jest.mocked(confirmBackupSaved).mockRejectedValueOnce(new Error('write failure')).mockResolvedValueOnce(undefined);
+  await render(createElement(BackupsScreen));
+  await fireEvent.press(screen.getByRole('button', { name: 'Criar backup completo' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Salvar arquivo de backup' }));
+  expect(screen.getByText('O arquivo foi salvo, mas a confirmação não foi registrada. Confirme a cópia abaixo sem salvar novamente.')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Salvar arquivo de backup' })).toBeNull();
+
+  const confirm = 'Confirmei que o backup foi salvo';
+  await fireEvent.press(screen.getByRole('button', { name: confirm }));
+  expect(screen.getByRole('alert')).toHaveTextContent(/Não foi possível registrar a confirmação/);
+  await fireEvent.press(screen.getByRole('button', { name: confirm }));
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByText('Cópia externa confirmada. Seus anexos estão incluídos neste backup.')).toBeTruthy();
+  expect(saveLocalBackup).toHaveBeenCalledTimes(1);
+  expect(confirmBackupSaved).toHaveBeenCalledTimes(2);
 });
 
 it.each([false, true])('preserves the completed restore when temporary cleanup fails (already imported: %s)', async (alreadyImported) => {

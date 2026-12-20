@@ -347,3 +347,11 @@ Atualização: as descrições abaixo registram a revisão original e não devem
 - [x] A nova tentativa de limpeza informa seu progresso, bloqueia outra tentativa e distingue a remoção concluída de arquivos que ainda precisam ser removidos. A limpeza não volta a importar dados nem substitui o backup atual.
 - Verificação automatizada com TypeScript e 403 testes em 38 suítes. Os testes cobrem cancelamento pendente, prévia preservada e limpeza com falha e recuperação. A validação no Android permanece pendente.
 - Próximos três ajustes em Backup e restauração. Identificar a ação desde o início (criar, escolher, salvar ou restaurar), controlar quando o cancelamento é possível pela etapa da operação, e explicar qual ação falhou e pode ser repetida sem refazer uma etapa concluída.
+
+## Entrega: etapas e recuperação de erros em Backup e restauração
+
+- [x] A interface identifica a ação em andamento mesmo quando o texto de progresso da etapa muda. Criação, seleção, cópia, restauração, confirmação e limpeza têm mensagens próprias.
+- [x] A ação de cancelar acompanha a etapa. O seletor nativo é encerrado por seus próprios controles. A conferência e a preparação permitem cancelar. A gravação definitiva, a confirmação da cópia e a limpeza não oferecem essa ação.
+- [x] Falhas indicam qual ação repetir. Se a cópia externa já foi salva e só o registro local falhou, a tela permite repetir apenas a confirmação, sem gravar outro arquivo.
+- Verificação automatizada com TypeScript e 405 testes em 38 suítes. Os testes cobrem a mudança entre etapas canceláveis, a recuperação da confirmação sem nova cópia e a preservação do estado de anexos quando o registro local falha.
+- Próxima etapa recomendada para a versão de testes. Gerar e instalar um APK assinado com a chave original, validar atividades, recorrências, notas e anexos offline, e conferir backup, restauração e os anúncios de andamento no Android com leitor de tela.

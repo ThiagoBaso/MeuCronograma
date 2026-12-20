@@ -510,7 +510,18 @@ it('confirms only files included in a saved backup and keeps new attachments pro
   expect(sqlite.prepare('SELECT backed_up_at FROM local_note_attachments WHERE id=?').get('new')!.backed_up_at).toBeNull();
   await expect(clearOwnerData(db, ownerId)).rejects.toThrow('sem backup confirmado');
   const latest = await createLocalBackup(db, ownerId, undefined, store.io);
-  await saveLocalBackup(db, ownerId, latest);
+  const run = db.runAsync.bind(db);
+  const update = jest.spyOn(db, 'runAsync').mockImplementation(async (sql, ...params) => {
+    if (sql.startsWith('UPDATE local_note_attachments SET backed_up_at')) throw new Error('disco cheio');
+    return run(sql, ...params);
+  });
+  try {
+    await expect(saveLocalBackup(db, ownerId, latest)).resolves.toBe('saved-unconfirmed');
+  } finally {
+    update.mockRestore();
+  }
+  expect(sqlite.prepare('SELECT backed_up_at FROM local_note_attachments WHERE id=?').get('new')!.backed_up_at).toBeNull();
+  await confirmBackupSaved(db, ownerId, latest.data.attachments.map((file) => file.id));
   await clearOwnerData(db, ownerId);
   expect(sqlite.prepare('SELECT * FROM local_note_attachments').all()).toEqual([]);
   expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);

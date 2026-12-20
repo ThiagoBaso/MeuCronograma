@@ -30,7 +30,10 @@ export type CreatedBackup = Awaited<ReturnType<typeof createLocalBackup>>;
 
 export async function saveLocalBackup(db: SQLiteDatabase, ownerId: string, backup: CreatedBackup) {
   const result = await backup.io.save(backup.key, backup.name);
-  if (result === 'saved') await confirmBackupSaved(db, ownerId, backup.data.attachments.map((asset) => asset.id));
+  if (result === 'saved') {
+    try { await confirmBackupSaved(db, ownerId, backup.data.attachments.map((asset) => asset.id)); }
+    catch { return 'saved-unconfirmed' as const; }
+  }
   return result;
 }
 
@@ -38,7 +41,7 @@ export async function inspectLocalBackup(job = silentBackupJob, io: BackupIO = b
   const selected = await io.pick();
   if (!selected) return null;
   try {
-    job.progress('Conferindo o backup…');
+    job.progress('Conferindo o backup…', { cancelable: true });
     const archive = await readBackupArchive(io, selected.key, job);
     return { ...archive, name: selected.name, io,
       dispose: async () => { await archive.dispose(); await io.dispose(selected.key); } };
@@ -47,7 +50,9 @@ export async function inspectLocalBackup(job = silentBackupJob, io: BackupIO = b
 export type InspectedBackup = NonNullable<Awaited<ReturnType<typeof inspectLocalBackup>>>;
 
 export async function restoreLocalBackup(db: SQLiteDatabase, ownerId: string, backup: InspectedBackup, job: BackupJob = silentBackupJob) {
-  if (await backupAlreadyImported(db, ownerId, backup.data.id, backup.fingerprint)) return { alreadyImported: true };
+  const alreadyImported = await backupAlreadyImported(db, ownerId, backup.data.id, backup.fingerprint);
+  job.check();
+  if (alreadyImported) return { alreadyImported: true };
   const plan = await planBackupRestore(backup.data);
   const copied: string[] = [];
   let committed = false;
@@ -61,7 +66,7 @@ export async function restoreLocalBackup(db: SQLiteDatabase, ownerId: string, ba
       const copiedFile = backup.io.attachmentKey(asset.storage_key);
       if (await backup.io.size(copiedFile) !== asset.byte_size || await backup.io.hash(copiedFile) !== asset.sha256) throw new Error('Uma cópia restaurada não passou na conferência. Seus dados anteriores foram preservados.');
     }
-    job.check(); job.progress('Gravando os dados restaurados…');
+    job.check(); job.progress('Gravando os dados restaurados…', { cancelable: false });
     await commitBackupRestore(db, ownerId, backup.data, backup.fingerprint, plan); committed = true;
     return { alreadyImported: false };
   } finally {
