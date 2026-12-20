@@ -206,13 +206,42 @@ it('offers contextual creation only in the empty pending list and opens the exis
 });
 
 it('shows initial load failure in the summary instead of indefinite loading and allows retry', async () => {
-  jest.mocked(listTasks).mockRejectedValueOnce(new Error('read failure'));
+  let finish!: (tasks: TaskWithSubject[]) => void;
+  const pending = new Promise<TaskWithSubject[]>((resolve) => { finish = resolve; });
+  jest.mocked(listTasks).mockRejectedValueOnce(new Error('read failure')).mockReturnValueOnce(pending);
   await render(createElement(TasksScreen));
-  expect(await screen.findByText('Não foi possível carregar as atividades')).toBeTruthy();
+  const error = await screen.findByRole('alert');
+  expect(error).toHaveTextContent('Não foi possível carregar as atividades');
+  expect(error).toHaveProp('accessibilityLiveRegion', 'assertive');
   expect(screen.queryByText('Carregando atividades')).toBeNull();
   expect(screen.queryByText('Nenhuma atividade por enquanto')).toBeNull();
-  await fireEvent.press(screen.getByRole('button', { name: 'Não foi possível atualizar. Tentar novamente' }));
-  expect(await screen.findByText('1 atividade pendente')).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Tentar novamente' }));
+  const retry = screen.getByRole('button', { name: 'Tentar novamente', busy: true });
+  expect(retry).toBeDisabled();
+  await fireEvent.press(retry);
+  expect(listTasks).toHaveBeenCalledTimes(2);
+  await act(async () => { finish([mockTask]); });
+  expect(screen.getByText('1 atividade pendente')).toBeTruthy();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('keeps the activity cards and summary available during a background refresh and after a read failure', async () => {
+  let fail!: (reason: Error) => void;
+  const pending = new Promise<TaskWithSubject[]>((_resolve, reject) => { fail = reject; });
+  jest.mocked(listTasks).mockResolvedValueOnce([mockTask]).mockReturnValueOnce(pending);
+  await render(createElement(TasksScreen));
+  await screen.findByText('1 atividade pendente');
+  mockSyncStatus = 'synced';
+  await screen.rerender(createElement(TasksScreen));
+  expect(screen.getByText('Atualizando atividades…')).toHaveProp('accessibilityLiveRegion', 'polite');
+  expect(screen.getByText(mockTask.title)).toBeTruthy();
+  expect(screen.getByText('1 atividade pendente')).toBeTruthy();
+
+  await act(async () => { fail(new Error('read failure')); });
+  expect(screen.queryByText('Atualizando atividades…')).toBeNull();
+  expect(screen.getByRole('alert')).toHaveTextContent('Não foi possível atualizar as atividades.');
+  expect(screen.getByText(mockTask.title)).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Tentar novamente' })).toBeEnabled();
 });
 
 it('shows pending routine history, prevents duplicate reads and ignores the result after closing', async () => {

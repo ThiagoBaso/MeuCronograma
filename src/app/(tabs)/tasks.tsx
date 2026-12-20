@@ -327,13 +327,27 @@ function TaskSession() {
       <View style={styles.summary}>
         <View>
           <Text style={styles.summaryTitle}>Status geral</Text>
-          <Text style={styles.summaryText}>{refresh.loaded ? `${tasks.length} ${tasks.length === 1 ? 'atividade' : 'atividades'} ${showCompleted ? 'no histórico' : tasks.length === 1 ? 'pendente' : 'pendentes'}` : refresh.error ? 'Não foi possível carregar as atividades' : 'Carregando atividades'}</Text>
+          {refresh.loaded || !refresh.error ? (
+            <Text style={styles.summaryText}>{refresh.loaded ? `${tasks.length} ${tasks.length === 1 ? 'atividade' : 'atividades'} ${showCompleted ? 'no histórico' : tasks.length === 1 ? 'pendente' : 'pendentes'}` : 'Carregando atividades'}</Text>
+          ) : (
+            <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.summaryText}>Não foi possível carregar as atividades</Text>
+          )}
         </View>
         <View style={styles.summaryIcon}><FontAwesome name="list-alt" size={22} color={palette.danger} /></View>
       </View>
 
       <ScrollView contentContainerStyle={styles.list}>
-        {refresh.error && <Pressable accessibilityRole="button" onPress={() => void refresh.retry()}><Text style={styles.secondaryText}>Não foi possível atualizar. Tentar novamente</Text></Pressable>}
+        {refresh.error && <View>
+          {refresh.loaded && <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.description}>Não foi possível atualizar as atividades.</Text>}
+          <Pressable accessibilityRole="button" accessibilityLabel="Tentar novamente"
+            accessibilityState={{ busy: refresh.loading, disabled: refresh.loading }} disabled={refresh.loading}
+            onPress={refresh.retryIfIdle} style={styles.retryAction}>
+            <Text style={refresh.loading ? styles.description : styles.secondaryText}>
+              {refresh.loading && !refresh.loaded ? 'Tentando novamente…' : 'Tentar novamente'}
+            </Text>
+          </Pressable>
+        </View>}
+        {refresh.loaded && refresh.loading && <Text accessibilityLiveRegion="polite" style={styles.description}>Atualizando atividades…</Text>}
         {!refresh.loaded && !refresh.error ? <ActivityIndicator accessibilityLabel="Carregando atividades" color={palette.accent} /> :
         !refresh.loaded ? null : tasks.length === 0 ? (
           <View>
@@ -559,6 +573,7 @@ const createStyles = (palette: Palette) => StyleSheet.create({
   footer: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingTop: 7, paddingBottom: 4 },
   secondaryButton: { flex: 1, minHeight: 48, borderWidth: 1, borderColor: palette.inputBorder, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   secondaryText: { color: palette.secondary, fontSize: 15, fontWeight: '600' },
+  retryAction: { alignSelf: 'flex-start', justifyContent: 'center', minHeight: 44 },
   addButton: { width: 52, height: 52, borderRadius: 16, backgroundColor: palette.primary, alignItems: 'center', justifyContent: 'center', elevation: 2 },
   modal: { flex: 1, backgroundColor: palette.background },
   headerSafe: { backgroundColor: palette.chrome },

@@ -291,3 +291,11 @@ Atualização: as descrições abaixo registram a revisão original e não devem
 - [x] A atualização anuncia “Atualizando disciplinas…” de forma discreta. Os cards carregados continuam disponíveis durante a leitura e após falha.
 - Verificação automatizada com TypeScript e 390 testes em 37 suítes. Os testes novos cobrem falha inicial, tentativa repetida e preservação dos cards durante e após uma atualização com falha.
 - [ ] Gerar um APK atualizado e validar no Android os fluxos de atividades, recorrências, notas, anexos, backup e uso offline. Conferir também os anúncios com leitor de tela. Validações de e-mail real, sincronização entre dois clientes e lembretes após reinício continuam adiadas.
+
+## Entrega: carregamento e recuperação da lista de atividades
+
+- [x] Falha inicial aparece como alerta no resumo. Falha de atualização aparece como alerta na lista e preserva a contagem. A ação de nova tentativa fica em um botão separado nos dois casos.
+- [x] O botão “Tentar novamente” preserva seu nome acessível e informa que está ocupado e desabilitado até a leitura terminar. O bloqueio imediato é compartilhado com Disciplinas.
+- [x] A lista anuncia “Atualizando atividades…” enquanto carrega dados em segundo plano. Os cards e o resumo que já estavam visíveis continuam disponíveis durante a leitura e após falha.
+- Verificação automatizada com TypeScript e 391 testes em 37 suítes. Os testes cobrem recuperação após falha inicial, repetição bloqueada e preservação de cards e resumo durante uma atualização com falha. A validação no Android permanece pendente.
+- Próximos três ajustes na tela inicial (`src/app/(tabs)/index.tsx`). Separar o alerta de leitura da ação de tentar novamente, indicar que a nova tentativa está em andamento e bloquear toques repetidos, e anunciar a atualização da rotina mantendo as aulas e atividades do dia disponíveis. Ao trocar de data, a tela deve exibir apenas informações daquela seleção.
