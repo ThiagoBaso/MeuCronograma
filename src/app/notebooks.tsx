@@ -70,7 +70,7 @@ export default function NotebooksScreen() {
         <Pressable accessibilityRole="button" onPress={() => void reload()}><Text style={styles.retry}>Tentar novamente</Text></Pressable>
       </View> : <ScrollView contentContainerStyle={styles.results} keyboardShouldPersistTaps="handled">
         {results.length === 0 ? <EmptyState title={labelId || query.trim() ? 'Nenhuma anotação encontrada' : favoritesOnly ? 'Nenhuma anotação favorita' : 'Seus cadernos começam nas disciplinas'}
-          description={labelId ? 'Experimente outra etiqueta ou altere os filtros.' : query.trim() ? 'Busque por título, trecho ou disciplina. Para etiquetas, use os filtros acima.' : favoritesOnly ? 'Marque a estrela no topo de uma anotação para encontrá-la aqui.' : 'Crie uma anotação dentro de uma disciplina.'} />
+          description={labelId ? 'Experimente outra etiqueta ou altere os filtros.' : query.trim() ? 'Busque por título, trecho ou disciplina. Para etiquetas, use os filtros acima.' : favoritesOnly ? 'Abra o menu de três pontos de uma anotação e escolha “Adicionar aos favoritos”.' : 'Crie uma anotação dentro de uma disciplina.'} />
           : results.map((note) => <Pressable key={note.id} accessibilityRole="button"
             accessibilityLabel={`Abrir anotação ${note.title} de ${note.subjectName}`}
             onPress={() => router.push({ pathname: '/notes/[id]', params: { id: note.id } })} style={styles.note}>
@@ -82,6 +82,10 @@ export default function NotebooksScreen() {
             </View>
             <FontAwesome name="angle-right" size={18} color={palette.muted} />
           </Pressable>)}
+        {results.length === 0 && !query.trim() && !labelId && !favoritesOnly && <Pressable accessibilityRole="button"
+          onPress={() => router.push('/(tabs)/subjects')} style={styles.emptyAction}>
+          <Text style={styles.retry}>Ir para disciplinas</Text>
+        </Pressable>}
         {results.length === 0 && Boolean(query.trim() || labelId || favoritesOnly) && <Pressable accessibilityRole="button"
           onPress={() => { setQuery(''); setLabelId(null); setFavoritesOnly(false); setLabeledIds([]); }}>
           <Text style={styles.retry}>Limpar busca e filtros</Text>
@@ -102,6 +106,7 @@ const createStyles = (palette: Palette) => StyleSheet.create({
   filterText: { color: palette.text, fontSize: 13, fontWeight: '600' },
   selectedText: { color: palette.onPrimary },
   results: { paddingHorizontal: 20, paddingBottom: 30 },
+  emptyAction: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },
   note: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 17, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.border },
   noteBody: { flex: 1, gap: 5 },
   noteTitle: { color: palette.text, fontSize: 16, fontWeight: '600' },

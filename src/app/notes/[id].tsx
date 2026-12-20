@@ -143,6 +143,12 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
   const [favoriteError, setFavoriteError] = useState<string | null>(null);
   const [favoriteRetry, setFavoriteRetry] = useState<boolean | null>(null);
   const [navigationError, setNavigationError] = useState<string | null>(null);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [pageFailure, setPageFailure] = useState<{ id: string; message: string } | null>(null);
+  const [openingPage, setOpeningPage] = useState(false);
+  const [referenceError, setReferenceError] = useState<string | null>(null);
+  const [referenceRetry, setReferenceRetry] = useState<string | null>(null);
+  const [referencing, setReferencing] = useState(false);
   const reloadNavigation = useCallback(async () => {
     try {
       const [pages, targets, references] = await Promise.all([
@@ -162,14 +168,17 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
   useTaskRefresh(reloadNavigation);
 
   async function openPage(id: string) {
-    if (deleting || importing || !await flush()) return;
+    if (deleting || importing || openingPage) return;
+    setOpeningPage(true);
     try {
+      if (!await flush()) return;
       const target = await getSubjectNote(db, ownerId, id);
-      if (!target) { setNavigationError('Esta página foi excluída ou não está disponível nesta conta.'); return; }
+      if (!target) { setPageFailure({ id, message: 'Esta página foi excluída ou não está disponível nesta conta. Volte ao caderno para escolher outra anotação.' }); return; }
+      setPageFailure(null);
       router.push({ pathname: '/notes/[id]', params: { id } });
     } catch {
-      setNavigationError('Não foi possível abrir a página.');
-    }
+      setPageFailure({ id, message: 'Não foi possível abrir a página. Seu texto continua nesta tela.' });
+    } finally { setOpeningPage(false); }
   }
 
   async function createChild() {
@@ -207,9 +216,10 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
       if (!savedId) return;
       const current = await getSubjectNote(db, ownerId, savedId);
       if (!current) throw new Error('Esta anotação não está mais disponível.');
+      setHistoryError(null);
       setHistory({ noteId: savedId, updatedAt: current.updatedAt });
     } catch (failure) {
-      setNavigationError(userMessage(failure, 'Não foi possível abrir o histórico.'));
+      setHistoryError(userMessage(failure, 'Não foi possível abrir o histórico.'));
     } finally { setOpeningHistory(false); }
   }
 
@@ -246,14 +256,21 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
     else if (isNoteLink(href)) await Linking.openURL(href);
   }
   const createBacklink = useCallback(async (targetId: string) => {
+    if (referencing || deleting || importing) return;
+    setReferencing(true);
     try {
       const id = await ensureNoteId();
       if (!id || !await flush()) throw new Error('Não foi possível salvar a anotação atual.');
       await appendIncomingNoteReference(db, ownerId, id, targetId);
+      setReferenceError(null);
+      setReferenceRetry(null);
       await reloadNavigation();
-      void syncNow();
-    } catch (failure) { setNavigationError(userMessage(failure, 'Não foi possível criar a referência.')); }
-  }, [db, ownerId, ensureNoteId, flush, reloadNavigation, syncNow]);
+      void syncNow().catch(() => undefined);
+    } catch (failure) {
+      setReferenceError(userMessage(failure, 'Não foi possível criar a referência. Tente novamente.'));
+      setReferenceRetry(targetId);
+    } finally { setReferencing(false); }
+  }, [db, ownerId, ensureNoteId, flush, reloadNavigation, syncNow, referencing, deleting, importing]);
   const [allowLeave, setAllowLeave] = useState(false);
   const leaving = useRef(false);
   const disablePrevention = usePreventRemove(!allowLeave && (dirty || saving || deleting || importing), ({ repeat }) => {
@@ -348,8 +365,27 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
           </Pressable>
         </View>}
         {navigationError && <View style={styles.saveFeedback}>
-          <Text style={styles.saveError}>{navigationError}</Text>
+          <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.saveError}>{navigationError}</Text>
           <Pressable accessibilityRole="button" onPress={() => void reloadNavigation()}><Text style={styles.link}>Atualizar páginas</Text></Pressable>
+        </View>}
+        {historyError && <View style={styles.saveFeedback}>
+          <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.saveError}>{historyError}</Text>
+          <Pressable accessibilityRole="button" disabled={openingHistory || deleting || importing || favoriting || Boolean(history)} onPress={() => void openHistory()}>
+            <Text style={styles.link}>{openingHistory ? 'Abrindo histórico…' : 'Tentar abrir histórico novamente'}</Text>
+          </Pressable>
+        </View>}
+        {pageFailure && <View style={styles.saveFeedback}>
+          <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.saveError}>{pageFailure.message}</Text>
+          <Pressable accessibilityRole="button" disabled={openingPage || deleting || importing} onPress={() => void openPage(pageFailure.id)}>
+            <Text style={styles.link}>{openingPage ? 'Abrindo página…' : 'Tentar abrir página novamente'}</Text>
+          </Pressable>
+        </View>}
+        {referenceError && <View style={styles.saveFeedback}>
+          <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.saveError}>{referenceError}</Text>
+          <Pressable accessibilityRole="button" disabled={referencing || deleting || importing || !referenceRetry}
+            onPress={() => { if (referenceRetry) void createBacklink(referenceRetry); }}>
+            <Text style={styles.link}>{referencing ? 'Criando referência…' : 'Tentar criar referência novamente'}</Text>
+          </Pressable>
         </View>}
         <View style={styles.body}>
           <NoteBodyEditor key={editorGeneration} palette={palette} initialDocument={initialDocument} editable={!deleting && !importing && !history && !openingHistory} onDocumentChange={updateDocument}

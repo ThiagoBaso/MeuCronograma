@@ -51,8 +51,15 @@ export default function SubjectsScreen() {
         {refresh.error && <Pressable accessibilityRole="button" onPress={() => void refresh.retry()}><Text style={styles.link}>Não foi possível atualizar. Tentar novamente</Text></Pressable>}
         {!refresh.loaded && !refresh.error ? <ActivityIndicator accessibilityLabel="Carregando disciplinas" color={palette.accent} /> :
         !refresh.loaded ? null : subjects.length === 0 ? (
-          <EmptyState title={showArchived ? 'Nenhuma disciplina arquivada' : 'Sua rotina começa aqui'}
-            description={showArchived ? 'As disciplinas arquivadas ficam disponíveis aqui para consulta e restauração.' : 'Cadastre uma disciplina de matéria ou do cotidiano.'} />
+          <View>
+            <EmptyState title={showArchived ? 'Nenhuma disciplina arquivada' : 'Sua rotina começa aqui'}
+              description={showArchived ? 'As disciplinas arquivadas ficam disponíveis aqui para consulta e restauração.' : 'Cadastre uma disciplina de matéria ou do cotidiano.'} />
+            {!showArchived && <Pressable accessibilityRole="button" accessibilityLabel="Criar primeira disciplina"
+              disabled={!isReady} onPress={() => setCreating(true)} style={[styles.firstSubjectAction, !isReady && { opacity: 0.55 }]}>
+              <FontAwesome name="plus" size={14} color={palette.link} />
+              <Text style={styles.link}>Criar disciplina</Text>
+            </Pressable>}
+          </View>
         ) : subjects.map((subject) => {
           const color = SUBJECT_COLORS.find((item) => item.id === subject.colorId)?.value ?? palette.accent;
           return (
@@ -73,7 +80,7 @@ export default function SubjectsScreen() {
             </Pressable>
           );
         })}
-        {!showArchived && <Pressable accessibilityRole="button" accessibilityLabel="Adicionar disciplina" disabled={!isReady}
+        {!showArchived && subjects.length > 0 && <Pressable accessibilityRole="button" accessibilityLabel="Adicionar disciplina" disabled={!isReady}
           onPress={() => setCreating(true)} style={[styles.addButton, !isReady && { opacity: 0.55 }]}>
           <FontAwesome name="plus" size={20} color={palette.onPrimary} />
         </Pressable>}
@@ -101,5 +108,6 @@ const createStyles = (palette: Palette) => StyleSheet.create({
   archiveFilter: { alignSelf: 'flex-start', paddingVertical: 8 },
   notebookActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   notesAction: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 },
+  firstSubjectAction: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingHorizontal: 8 },
   link: { color: palette.link, fontWeight: '600' },
 });

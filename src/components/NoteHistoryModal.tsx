@@ -126,7 +126,7 @@ export function NoteHistoryModal({ ownerId, noteId, onClose, onRestore }: {
             <Text style={styles.link}>{busy ? 'Guardando versão…' : 'Guardar versão atual'}</Text>
           </Pressable>
           {loading ? <ActivityIndicator accessibilityLabel="Carregando histórico" color={palette.accent} />
-            : versions.length === 0 ? <EmptyState title="Seu histórico começa aqui" description="Guarde uma versão atual ou continue editando para criar versões automáticas." />
+            : versions.length === 0 ? (error ? null : <EmptyState title="Seu histórico começa aqui" description="Guarde uma versão atual ou continue editando para criar versões automáticas." />)
               : versions.map((version) => <Pressable key={version.id} accessibilityRole="button"
                 accessibilityLabel={`Visualizar versão de ${version.title} em ${new Date(version.createdAt).toLocaleString('pt-BR')}`} disabled={busy}
                 onPress={() => setSelected(version.id)} style={styles.version}>

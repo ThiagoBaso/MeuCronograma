@@ -88,8 +88,21 @@ it('retries only reading after a card was saved and the subsequent reload failed
   jest.mocked(listTaskNotes).mockRejectedValueOnce(new Error('read failure'));
   await fireEvent.press(screen.getByRole('button', { name: 'Adicionar anotação' }));
   expect(await screen.findByText('Anotação salva. Não foi possível atualizar a lista.')).toBeTruthy();
+  expect(screen.queryByText('Nenhuma anotação por enquanto.')).toBeNull();
   expect(screen.queryByLabelText('Nova anotação de andamento')).toBeNull();
   await fireEvent.press(screen.getByRole('button', { name: 'Atualizar anotações' }));
   expect(await screen.findByText('Card salvo')).toBeTruthy();
   expect(saveTaskNote).toHaveBeenCalledTimes(1);
+});
+
+it('allows retrying the first read in read-only mode without creating a card', async () => {
+  mockNotes = [{ id: 'note', taskId: 'task', text: 'Registro preservado', createdAt: '2026-12-09T12:00:00.000Z', updatedAt: '2026-12-09T12:00:00.000Z' }];
+  jest.mocked(listTaskNotes).mockRejectedValueOnce(new Error('read failure'));
+  await render(createElement(TaskNotes, { taskId: 'task', readOnly: true }));
+  expect(await screen.findByRole('alert')).toBeTruthy();
+  expect(screen.queryByText('Nenhuma anotação por enquanto.')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Tentar carregar anotações novamente' }));
+  expect(await screen.findByText('Registro preservado')).toBeTruthy();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(saveTaskNote).not.toHaveBeenCalled();
 });

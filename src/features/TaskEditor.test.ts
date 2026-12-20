@@ -55,6 +55,19 @@ async function openTask() {
   await screen.findByText('Já revisei a primeira parte.');
 }
 
+it('offers contextual creation only in the empty pending list and opens the existing form', async () => {
+  jest.mocked(listTasks).mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+  await render(createElement(TasksScreen));
+  await screen.findByText('0 atividades pendentes');
+  await fireEvent.press(screen.getByRole('button', { name: 'Criar atividade' }));
+  expect(screen.getByLabelText('Título da atividade').props.value).toBe('');
+  expect(screen.getByRole('button', { name: 'Salvar atividade' })).toBeTruthy();
+  await fireEvent.press(screen.getByText('Voltar'));
+  await fireEvent.press(screen.getByText('Ver histórico'));
+  await screen.findByText('Nenhuma atividade no histórico');
+  expect(screen.queryByRole('button', { name: 'Criar atividade' })).toBeNull();
+});
+
 it('opens editing with title, description and cards visible while settings and composer stay collapsed', async () => {
   await openTask();
   expect(screen.getByText('1 atividade pendente')).toBeTruthy();

@@ -2,6 +2,12 @@
 
 **Correções iniciais da revisão:** Home, atividades e disciplinas distinguem primeira carga, erro com nova tentativa e atualização com dados anteriores; respostas antigas não substituem a seleção atual. Atividades e disciplinas distinguem o resultado da gravação de falha posterior de leitura. Disciplina, horários e fila local são gravados em uma transação, com rollback em falhas e validação de pertencimento. Os demais pontos da revisão continuam pendentes.
 
+**Revisão incremental em 20/12:** a lista de disciplinas sem itens ativos agora oferece criação direta; histórico com falha de leitura não aparece como vazio; referência inversa com falha mantém o destino e oferece repetir a inserção, separada da atualização das páginas. TypeScript e 207 testes passaram. Próximos pontos estão em `REVISAO_ESTADOS_MENSAGENS.md`. O aparelho não foi detectado pelo ADB nesta entrega.
+
+**Entrega seguinte da revisão:** lista sem atividades pendentes oferece criação contextual; falhas de abertura do histórico e de outras páginas têm mensagens e novas tentativas próprias, preservando o texto e o destino solicitado. Página ausente não abre uma rota inválida. TypeScript e 43 testes das duas suítes afetadas passaram; não houve instalação ou teste em aparelho porque o ADB não detectou celular. A revisão registra os próximos três pontos e mantém os demais grupos parcialmente resolvidos.
+
+**Favoritos, cadernos e etiquetas:** orientação de favoritos alinhada ao menu atual, acesso às disciplinas no estado sem cadernos e distinção entre gravação de etiqueta e falha posterior ao atualizar a lista. Recuperar essa lista não repete a gravação; alterações sobre a lista desatualizada ficam bloqueadas até a leitura funcionar. TypeScript e 38 testes das suítes afetadas passaram. O aparelho não foi detectado pelo ADB. Próximos ajustes de mensagens e acessibilidade constam em `REVISAO_ESTADOS_MENSAGENS.md`.
+
 **Revisão de sincronização e mensagens:** chamadas simultâneas aguardam a sincronização em andamento; a saída protege pendências e informa limpeza local incompleta. Erros conhecidos recebem orientação em português e detalhes internos inesperados são ocultados. Alertas e confirmações de atividades, disciplinas e autenticação usam suporte ao navegador. A autenticação na web ainda não está habilitada; testes entre aparelhos e recuperação de senha real permanecem adiados.
 
 **Compartilhamento de anotações:** o menu de três pontos oferece PDF para leitura e pacote ZIP próprio para cópia editável, com escolha de incluir subpáginas. O PDF apresenta imagens e nomes dos demais anexos; o pacote inclui os arquivos locais. A importação ocorre na disciplina escolhida e cria novos IDs, preservando dados existentes e a fila de sincronização. Referências a páginas fora do pacote tornam-se texto; etiquetas e histórico não são incluídos. A preparação e a importação funcionam offline, e arquivos ausentes impedem a criação de um pacote incompleto. O pacote é distinto do backup completo; seu checksum verifica integridade, não autenticidade. Na web, o PDF usa a impressão do navegador para salvar em PDF. Limites: 512 MB por pacote, 1.000 páginas e 50 MB de imagens por PDF. Compartilhamento por link e edição conjunta continuam para depois.
@@ -156,6 +162,8 @@ A verificação passou em TypeScript, **115 testes** e exportação dos bundles 
 - TypeScript passou na última verificação após as alterações recentes. A execução em aparelho depende de conseguir acessar os logs Android/ADB.
 
 ## Próximos passos
+
+**Acessibilidade e cards:** nome e estado ocupado do botão principal preservados durante carregamento; erros de navegação das notas marcados como alertas; falha de leitura dos cards permite repetição e não aparece junto de estado vazio. TypeScript e 204 testes passaram. Validação real com leitor de tela e atualização no celular permanecem pendentes nesta entrega, pois o ADB não detectou aparelho.
 
 **Versões, autenticação e andamento:** versão manual informa criação ou conteúdo já preservado; e-mail é validado antes de solicitar autenticação/recuperação; cards distinguem escrita concluída de falha de atualização, com repetição apenas da leitura. TypeScript e 201 testes passaram. Validações reais de e-mail continuam adiadas.
 

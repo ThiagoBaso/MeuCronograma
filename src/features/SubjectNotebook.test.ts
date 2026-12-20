@@ -7,10 +7,10 @@ import SubjectScreen from '@/app/subjects/[id]';
 import SubjectNoteScreen from '@/app/notes/[id]';
 import NotebooksScreen from '@/app/notebooks';
 import NoteTrashScreen from '@/app/note-trash';
-import { saveSubjectWithSchedule } from '@/data/repositories';
+import { listSubjects, saveSubjectWithSchedule } from '@/data/repositories';
 import { listSubjectNoteLabels } from '@/data/noteLabels';
-import { deleteSubjectNote, saveSubjectNote, listNotebookNotes, listTrashedNotes, restoreTrashedNote, setSubjectNoteFavorite } from '@/data/subjectNotes';
-import { checkpointSubjectNote, getNoteVersion, restoreNoteVersion, type NoteVersionDocument } from '@/data/noteVersions';
+import { appendIncomingNoteReference, deleteSubjectNote, getSubjectNote, listSubjectNotes, saveSubjectNote, listNotebookNotes, listTrashedNotes, restoreTrashedNote, setSubjectNoteFavorite, listNoteLinkTargets } from '@/data/subjectNotes';
+import { checkpointSubjectNote, getNoteVersion, listNoteVersions, restoreNoteVersion, type NoteVersionDocument } from '@/data/noteVersions';
 import { exportNotePdf, importNotePackage, inspectNotePackage } from '@/features/noteShareService';
 import type { SubjectNote, SubjectWithSchedule } from '@/types/domain';
 import { noteDocumentText, textNoteDocument } from '@/types/noteDocument';
@@ -46,12 +46,12 @@ jest.mock('@/components/ColorOptions', () => ({ ColorOptions: () => null }));
 jest.mock('@/data/noteLabels', () => ({ listLabels: jest.fn(async () => []), listSubjectNoteLabels: jest.fn(async () => []), noteIdsForLabel: jest.fn(async () => []), saveLabel: jest.fn(), deleteLabel: jest.fn(), setNoteLabel: jest.fn() }));
 jest.mock('@/components/blocks/NoteBodyEditor', () => ({
   __esModule: true,
-  default: ({ initialDocument, editable, onDocumentChange, title, onTitleChange }: NoteBodyEditorProps) => {
+  default: ({ initialDocument, editable, onDocumentChange, title, onTitleChange, onCreateBacklink }: NoteBodyEditorProps) => {
     const React = require('react');
-    const { TextInput } = require('react-native');
+    const { Pressable, Text, TextInput } = require('react-native');
     const { noteDocumentText, textNoteDocument } = require('@/types/noteDocument');
     const [text, setText] = React.useState(noteDocumentText(initialDocument));
-    return React.createElement(React.Fragment, null, onTitleChange && React.createElement(TextInput, { accessibilityLabel: 'Título da anotação', value: title, onChangeText: onTitleChange }), React.createElement(TextInput, {
+    return React.createElement(React.Fragment, null, onTitleChange && React.createElement(TextInput, { accessibilityLabel: 'Título da anotação', value: title, onChangeText: onTitleChange }), onCreateBacklink && React.createElement(Pressable, { accessibilityRole: 'button', accessibilityLabel: 'Referenciar em Geometria', onPress: () => onCreateBacklink('note-2') }, React.createElement(Text, null, 'Referenciar em Geometria')), React.createElement(TextInput, {
       accessibilityLabel: 'Conteúdo da anotação', value: text, editable,
       onChangeText: (value: string) => {
         setText(value);
@@ -95,6 +95,7 @@ jest.mock('@/data/subjectNotes', () => ({
   listNoteLinkTargets: jest.fn(async () => []),
   listNoteBacklinks: jest.fn(async () => []),
   setSubjectNoteFavorite: jest.fn(async () => undefined),
+  appendIncomingNoteReference: jest.fn(async () => true),
   listNotebookNotes: jest.fn(async () => []),
   listTrashedNotes: jest.fn(async () => []),
   restoreTrashedNote: jest.fn(async () => undefined),
@@ -113,6 +114,9 @@ jest.mock('@/data/noteVersions', () => ({
 
 beforeEach(() => {
   jest.clearAllMocks();
+  jest.mocked(listSubjects).mockReset().mockResolvedValue([{ ...mockSubject }]);
+  jest.mocked(listNoteVersions).mockReset().mockResolvedValue([mockVersion]);
+  jest.mocked(appendIncomingNoteReference).mockReset().mockResolvedValue(true);
   jest.mocked(saveSubjectNote).mockReset().mockResolvedValue('note-1');
   jest.mocked(restoreNoteVersion).mockReset().mockResolvedValue(mockVersion);
   jest.mocked(restoreTrashedNote).mockReset().mockResolvedValue(undefined);
@@ -126,6 +130,18 @@ it('opens the notebook from the discipline card instead of opening the editor', 
   await fireEvent.press(await screen.findByRole('button', { name: 'Abrir disciplina Matemática' }));
   expect(mockPush).toHaveBeenCalledWith({ pathname: '/subjects/[id]', params: { id: 'subject' } });
   expect(screen.queryByText('Editar disciplina')).toBeNull();
+});
+
+it('offers creation in the empty active disciplines list without changing the archived empty state', async () => {
+  jest.mocked(listSubjects).mockResolvedValue([]);
+  await render(createElement(SubjectsScreen));
+  await screen.findByText('Sua rotina começa aqui');
+  await fireEvent.press(screen.getByRole('button', { name: 'Criar primeira disciplina' }));
+  expect(screen.getByText('Adicionar disciplina')).toBeTruthy();
+  await fireEvent.press(screen.getByText('Cancelar'));
+  await fireEvent.press(screen.getByText('Ver arquivadas'));
+  expect(await screen.findByText('Nenhuma disciplina arquivada')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Criar primeira disciplina' })).toBeNull();
 });
 
 it('opens the same discipline page from a class on the Home screen', async () => {
@@ -438,6 +454,16 @@ it('retries the requested favorite change after a write failure', async () => {
   expect(screen.queryByText('Não foi possível atualizar o favorito. Tente novamente.')).toBeNull();
 });
 
+it('exposes a navigation error as an assertive accessible alert', async () => {
+  mockParams = { id: 'note-1' };
+  jest.mocked(listNoteLinkTargets).mockRejectedValueOnce(new Error('read failure'));
+  await render(createElement(SubjectNoteScreen));
+  const warning = await screen.findByText('Não foi possível carregar as páginas. Tente novamente.');
+  expect(warning.props.accessibilityRole).toBe('alert');
+  expect(warning.props.accessibilityLiveRegion).toBe('assertive');
+  expect(screen.getByLabelText('Conteúdo da anotação').props.editable).toBe(true);
+});
+
 it('allows retrying a failed version preview without leaving history', async () => {
   mockParams = { id: 'note-1' };
   jest.mocked(getNoteVersion).mockRejectedValueOnce(new Error('read failure'));
@@ -449,6 +475,70 @@ it('allows retrying a failed version preview without leaving history', async () 
   expect(screen.queryByLabelText('Carregando versão')).toBeNull();
   await fireEvent.press(screen.getByRole('button', { name: 'Tentar abrir versão novamente' }));
   expect(await screen.findByText('Restaurar esta versão')).toBeTruthy();
+});
+
+it('retries opening history after its note read fails and preserves the current draft', async () => {
+  mockParams = { id: 'note-1' };
+  await render(createElement(SubjectNoteScreen));
+  await screen.findByLabelText('Conteúdo da anotação');
+  jest.mocked(getSubjectNote).mockRejectedValueOnce(new Error('read failure'));
+  await fireEvent.press(screen.getByRole('button', { name: 'Mais opções da anotação' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Abrir histórico de versões' }));
+  expect(await screen.findByText('Não foi possível abrir o histórico.')).toBeTruthy();
+  expect(screen.queryByText('Atualizar páginas')).toBeNull();
+  expect(screen.getByLabelText('Conteúdo da anotação').props.value).toBe(mockNotes[0].content);
+  await fireEvent.press(screen.getByRole('button', { name: 'Tentar abrir histórico novamente' }));
+  expect(await screen.findByText('Histórico de versões')).toBeTruthy();
+});
+
+it('retries opening the same page after a read failure without discarding the editor', async () => {
+  mockParams = { id: 'note-1' };
+  jest.mocked(listSubjectNotes).mockResolvedValueOnce([mockNotes[0], { ...mockNotes[1], parentNoteId: 'note-1' }]);
+  await render(createElement(SubjectNoteScreen));
+  await screen.findByRole('button', { name: 'Abrir subpágina Geometria' });
+  jest.mocked(getSubjectNote).mockRejectedValueOnce(new Error('read failure'));
+  await fireEvent.press(screen.getByRole('button', { name: 'Abrir subpágina Geometria' }));
+  expect(await screen.findByText('Não foi possível abrir a página. Seu texto continua nesta tela.')).toBeTruthy();
+  expect(mockPush).not.toHaveBeenCalled();
+  expect(screen.getByLabelText('Conteúdo da anotação').props.value).toBe(mockNotes[0].content);
+  await fireEvent.press(screen.getByRole('button', { name: 'Tentar abrir página novamente' }));
+  expect(mockPush).toHaveBeenCalledWith({ pathname: '/notes/[id]', params: { id: 'note-2' } });
+  expect(getSubjectNote).toHaveBeenLastCalledWith(mockDb, 'guest', 'note-2');
+});
+
+it('explains an unavailable page and does not navigate to it', async () => {
+  mockParams = { id: 'note-1' };
+  jest.mocked(listSubjectNotes).mockResolvedValueOnce([mockNotes[0], { ...mockNotes[1], parentNoteId: 'note-1' }]);
+  await render(createElement(SubjectNoteScreen));
+  await screen.findByRole('button', { name: 'Abrir subpágina Geometria' });
+  jest.mocked(getSubjectNote).mockResolvedValueOnce(null);
+  await fireEvent.press(screen.getByRole('button', { name: 'Abrir subpágina Geometria' }));
+  expect(await screen.findByText('Esta página foi excluída ou não está disponível nesta conta. Volte ao caderno para escolher outra anotação.')).toBeTruthy();
+  expect(mockPush).not.toHaveBeenCalled();
+});
+
+it('does not present an empty history when the initial history read fails', async () => {
+  mockParams = { id: 'note-1' };
+  jest.mocked(listNoteVersions).mockRejectedValueOnce(new Error('read failure')).mockResolvedValueOnce([]);
+  await render(createElement(SubjectNoteScreen));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Mais opções da anotação' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Abrir histórico de versões' }));
+  expect(await screen.findByText('Não foi possível carregar o histórico. Tente novamente.')).toBeTruthy();
+  expect(screen.queryByText('Seu histórico começa aqui')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Tentar novamente' }));
+  expect(await screen.findByText('Seu histórico começa aqui')).toBeTruthy();
+});
+
+it('retries the failed reference insertion in the requested target instead of only reloading pages', async () => {
+  mockParams = { id: 'note-1' };
+  jest.mocked(appendIncomingNoteReference).mockRejectedValueOnce(new Error('write failure'));
+  await render(createElement(SubjectNoteScreen));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Referenciar em Geometria' }));
+  expect(await screen.findByText('Não foi possível criar a referência. Tente novamente.')).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Tentar criar referência novamente' }));
+  await waitFor(() => expect(appendIncomingNoteReference).toHaveBeenCalledTimes(2));
+  expect(appendIncomingNoteReference).toHaveBeenLastCalledWith(mockDb, 'guest', 'note-1', 'note-2');
+  expect(screen.queryByText('Não foi possível criar a referência. Tente novamente.')).toBeNull();
 });
 
 it('explains when the current content already has a history snapshot', async () => {
@@ -484,4 +574,14 @@ it('clears the global search and favorites together when no notes match', async 
   await fireEvent.press(screen.getByRole('button', { name: 'Limpar busca e filtros' }));
   expect(await screen.findByText('Geometria')).toBeTruthy();
   expect(screen.getByLabelText('Buscar em todas as anotações').props.value).toBe('');
+});
+
+it('offers disciplines for an empty notebook and explains favorites using the current menu', async () => {
+  jest.mocked(listNotebookNotes).mockResolvedValueOnce([]);
+  await render(createElement(NotebooksScreen));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Ir para disciplinas' }));
+  expect(mockPush).toHaveBeenCalledWith('/(tabs)/subjects');
+  await fireEvent.press(screen.getByRole('button', { name: 'Favoritas' }));
+  expect(screen.getByText('Abra o menu de três pontos de uma anotação e escolha “Adicionar aos favoritos”.')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Ir para disciplinas' })).toBeNull();
 });

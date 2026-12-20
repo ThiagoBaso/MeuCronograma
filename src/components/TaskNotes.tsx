@@ -27,6 +27,8 @@ export function TaskNotes({ taskId, rootId, readOnly: readOnlyProp = false, disa
   const [editText, setEditText] = useState('');
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [composerExpanded, setComposerExpanded] = useState(false);
@@ -42,11 +44,11 @@ export function TaskNotes({ taskId, rootId, readOnly: readOnlyProp = false, disa
   useEffect(() => {
     let active = true;
     setLoading(true);
-    void load().then((values) => { if (active) { setNotes(values); setError(null); setRefreshError(null); } })
-      .catch((failure) => { if (active) setError(toMessage(failure)); })
+    void load().then((values) => { if (active) { setNotes(values); setError(null); setRefreshError(null); setLoadFailed(false); } })
+      .catch((failure) => { if (active) { setError(toMessage(failure)); setLoadFailed(true); } })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [load, syncStatus]);
+  }, [load, syncStatus, loadAttempt]);
 
   useEffect(() => {
     if (!loading && editingId && !notes.some((note) => note.id === editingId)) {
@@ -125,12 +127,15 @@ export function TaskNotes({ taskId, rootId, readOnly: readOnlyProp = false, disa
           </Pressable>
         </View>}
         {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
+        {loadFailed && <Pressable accessibilityRole="button" disabled={locked} onPress={() => setLoadAttempt((value) => value + 1)} style={styles.action}>
+          <Text style={styles.link}>{loading ? 'Carregando anotações…' : 'Tentar carregar anotações novamente'}</Text>
+        </Pressable>}
         {refreshError && <View>
           <Text accessibilityRole="alert" style={styles.error}>{refreshError}</Text>
           <Pressable accessibilityRole="button" disabled={locked} onPress={() => void retryRefresh()} style={styles.action}><Text style={styles.link}>Atualizar anotações</Text></Pressable>
         </View>}
         {loading && <Text style={styles.muted}>Carregando anotações…</Text>}
-        {!loading && notes.length === 0 && !error && <Text style={styles.muted}>Nenhuma anotação por enquanto.</Text>}
+        {!loading && notes.length === 0 && !error && !refreshError && <Text style={styles.muted}>Nenhuma anotação por enquanto.</Text>}
         {notes.map((note) => (
           <View key={note.id} style={styles.card}>
             {'taskTitle' in note && <View style={styles.context}>

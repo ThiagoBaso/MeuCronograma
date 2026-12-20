@@ -10,12 +10,13 @@ export function PrimaryButton({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityState={{ disabled: disabled || loading }}
+      accessibilityLabel={label}
+      accessibilityState={{ disabled: disabled || loading, busy: loading }}
       onPress={onPress}
       disabled={disabled || loading}
       style={({ pressed }) => [styles.button, (pressed || disabled || loading) && styles.dim]}
     >
-      {loading ? <ActivityIndicator color={palette.onPrimary} /> : <Text style={styles.text}>{label}</Text>}
+      {loading ? <ActivityIndicator accessible={false} color={palette.onPrimary} /> : <Text style={styles.text}>{label}</Text>}
     </Pressable>
   );
 }

@@ -248,10 +248,17 @@ export default function TasksScreen() {
         {refresh.error && <Pressable accessibilityRole="button" onPress={() => void refresh.retry()}><Text style={styles.secondaryText}>Não foi possível atualizar. Tentar novamente</Text></Pressable>}
         {!refresh.loaded && !refresh.error ? <ActivityIndicator accessibilityLabel="Carregando atividades" color={palette.accent} /> :
         !refresh.loaded ? null : tasks.length === 0 ? (
+          <View>
           <EmptyState
             title={showCompleted ? 'Nenhuma atividade no histórico' : 'Nenhuma atividade por enquanto'}
             description={showCompleted ? 'Conclusões, ocorrências não concluídas e atividades canceladas com anotações ficam aqui.' : 'Adicione uma atividade para acompanhar seus prazos.'}
           />
+          {!showCompleted && <Pressable accessibilityRole="button" disabled={!isReady}
+            onPress={() => openForm()} style={styles.emptyAction}>
+            <FontAwesome name="plus" size={14} color={palette.secondary} />
+            <Text style={styles.secondaryText}>Criar atividade</Text>
+          </Pressable>}
+          </View>
         ) : tasks.map((task) => {
           const subjectColor = SUBJECT_COLORS.find((color) => color.id === task.subjectColorId)?.value ?? palette.accent;
           const tagColor = mixColor(palette.surface, subjectColor, 0.14);
@@ -442,6 +449,7 @@ const createStyles = (palette: Palette) => StyleSheet.create({
   summaryText: { color: palette.accent, fontSize: 16, marginTop: 3 },
   summaryIcon: { width: 46, height: 46, borderRadius: 23, backgroundColor: palette.dangerFill, alignItems: 'center', justifyContent: 'center' },
   list: { gap: 12, paddingBottom: 8 },
+  emptyAction: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingHorizontal: 8 },
   card: { minHeight: 112, flexDirection: 'row', backgroundColor: palette.card, borderRadius: 13, borderWidth: 1, borderColor: palette.border, overflow: 'hidden', elevation: 1 },
   accent: { width: 7 },
   cardBody: { flex: 1, padding: 14, paddingRight: 58, gap: 5 },
