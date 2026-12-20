@@ -9,8 +9,8 @@ import NotebooksScreen from '@/app/notebooks';
 import NoteTrashScreen from '@/app/note-trash';
 import { saveSubjectWithSchedule } from '@/data/repositories';
 import { listSubjectNoteLabels } from '@/data/noteLabels';
-import { deleteSubjectNote, saveSubjectNote, listNotebookNotes, listTrashedNotes, restoreTrashedNote } from '@/data/subjectNotes';
-import { checkpointSubjectNote, restoreNoteVersion, type NoteVersionDocument } from '@/data/noteVersions';
+import { deleteSubjectNote, saveSubjectNote, listNotebookNotes, listTrashedNotes, restoreTrashedNote, setSubjectNoteFavorite } from '@/data/subjectNotes';
+import { checkpointSubjectNote, getNoteVersion, restoreNoteVersion, type NoteVersionDocument } from '@/data/noteVersions';
 import { exportNotePdf, importNotePackage, inspectNotePackage } from '@/features/noteShareService';
 import type { SubjectNote, SubjectWithSchedule } from '@/types/domain';
 import { noteDocumentText, textNoteDocument } from '@/types/noteDocument';
@@ -157,8 +157,10 @@ it('searches note labels accent-insensitively and combines the label filter with
   expect(screen.getByText('Geometria')).toBeTruthy(); expect(screen.queryByText('Funções')).toBeNull();
   await fireEvent.changeText(screen.getByLabelText('Buscar anotações'), 'funcoes');
   expect(screen.getByText('Nenhuma anotação encontrada')).toBeTruthy();
-  await fireEvent.press(screen.getByRole('button', { name: 'Limpar filtro de etiqueta' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Limpar busca e filtros' }));
   expect(screen.getByText('Funções')).toBeTruthy();
+  expect(screen.getByText('Geometria')).toBeTruthy();
+  expect(screen.getByLabelText('Buscar anotações').props.value).toBe('');
 });
 
 it('edits discipline settings from the button at the top of its notebook', async () => {
@@ -420,4 +422,55 @@ it('keeps the history preview on restore failure and leaves the live draft intac
   expect(screen.getByLabelText('Título da anotação').props.value).toBe('Funções');
   expect(screen.getByLabelText('Conteúdo da anotação').props.value).toBe(mockNotes[0].content);
   expect(saveSubjectNote).not.toHaveBeenCalled();
+});
+
+it('retries the requested favorite change after a write failure', async () => {
+  mockParams = { id: 'note-1' };
+  jest.mocked(setSubjectNoteFavorite).mockRejectedValueOnce(new Error('write failure'));
+  await render(createElement(SubjectNoteScreen));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Mais opções da anotação' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Adicionar aos favoritos' }));
+  expect(await screen.findByRole('alert')).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Tentar alterar favorito novamente' }));
+  await waitFor(() => expect(setSubjectNoteFavorite).toHaveBeenCalledTimes(2));
+  expect(setSubjectNoteFavorite).toHaveBeenLastCalledWith(mockDb, 'guest', 'note-1', true);
+  expect(screen.queryByText('Não foi possível atualizar o favorito. Tente novamente.')).toBeNull();
+});
+
+it('allows retrying a failed version preview without leaving history', async () => {
+  mockParams = { id: 'note-1' };
+  jest.mocked(getNoteVersion).mockRejectedValueOnce(new Error('read failure'));
+  await render(createElement(SubjectNoteScreen));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Mais opções da anotação' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Abrir histórico de versões' }));
+  await fireEvent.press(await screen.findByRole('button', { name: /^Visualizar versão de Funções anteriores/ }));
+  expect(await screen.findByRole('alert')).toBeTruthy();
+  expect(screen.queryByLabelText('Carregando versão')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Tentar abrir versão novamente' }));
+  expect(await screen.findByText('Restaurar esta versão')).toBeTruthy();
+});
+
+it('reports an unavailable preview instead of leaving a spinner indefinitely', async () => {
+  mockParams = { id: 'note-1' };
+  jest.mocked(getNoteVersion).mockResolvedValueOnce(null as never);
+  await render(createElement(SubjectNoteScreen));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Mais opções da anotação' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Abrir histórico de versões' }));
+  await fireEvent.press(await screen.findByRole('button', { name: /^Visualizar versão de Funções anteriores/ }));
+  expect(await screen.findByRole('alert')).toBeTruthy();
+  expect(screen.queryByLabelText('Carregando versão')).toBeNull();
+});
+
+it('clears the global search and favorites together when no notes match', async () => {
+  jest.mocked(listNotebookNotes).mockResolvedValue([
+    { ...mockNotes[0], subjectName: 'Matemática', subjectArchivedAt: null },
+    { ...mockNotes[1], subjectName: 'Matemática', subjectArchivedAt: null },
+  ]);
+  await render(createElement(NotebooksScreen));
+  await screen.findByText('Geometria');
+  await fireEvent.press(screen.getByRole('button', { name: 'Favoritas' }));
+  await fireEvent.changeText(screen.getByLabelText('Buscar em todas as anotações'), 'inexistente');
+  await fireEvent.press(screen.getByRole('button', { name: 'Limpar busca e filtros' }));
+  expect(await screen.findByText('Geometria')).toBeTruthy();
+  expect(screen.getByLabelText('Buscar em todas as anotações').props.value).toBe('');
 });

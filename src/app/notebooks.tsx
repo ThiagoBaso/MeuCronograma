@@ -51,6 +51,7 @@ export default function NotebooksScreen() {
         <TextInput accessibilityLabel="Buscar em todas as anotações" placeholder="Buscar nas disciplinas e notas"
           placeholderTextColor={palette.placeholder} value={query} onChangeText={setQuery} style={styles.input} />
       </View>
+      <Text style={styles.subject}>Busque por título, trecho ou disciplina. Para etiquetas, use os filtros abaixo.</Text>
       <View style={styles.filters}>
         {([false, true] as const).map((favorite) => <Pressable key={String(favorite)} accessibilityRole="button"
           accessibilityState={{ selected: favoritesOnly === favorite }} onPress={() => setFavoritesOnly(favorite)}
@@ -69,7 +70,7 @@ export default function NotebooksScreen() {
         <Pressable accessibilityRole="button" onPress={() => void reload()}><Text style={styles.retry}>Tentar novamente</Text></Pressable>
       </View> : <ScrollView contentContainerStyle={styles.results} keyboardShouldPersistTaps="handled">
         {results.length === 0 ? <EmptyState title={labelId || query.trim() ? 'Nenhuma anotação encontrada' : favoritesOnly ? 'Nenhuma anotação favorita' : 'Seus cadernos começam nas disciplinas'}
-          description={labelId ? 'Experimente outra etiqueta ou altere os filtros.' : query.trim() ? 'Tente outro título, trecho ou disciplina.' : favoritesOnly ? 'Marque a estrela no topo de uma anotação para encontrá-la aqui.' : 'Crie uma anotação dentro de uma disciplina.'} />
+          description={labelId ? 'Experimente outra etiqueta ou altere os filtros.' : query.trim() ? 'Busque por título, trecho ou disciplina. Para etiquetas, use os filtros acima.' : favoritesOnly ? 'Marque a estrela no topo de uma anotação para encontrá-la aqui.' : 'Crie uma anotação dentro de uma disciplina.'} />
           : results.map((note) => <Pressable key={note.id} accessibilityRole="button"
             accessibilityLabel={`Abrir anotação ${note.title} de ${note.subjectName}`}
             onPress={() => router.push({ pathname: '/notes/[id]', params: { id: note.id } })} style={styles.note}>
@@ -81,6 +82,10 @@ export default function NotebooksScreen() {
             </View>
             <FontAwesome name="angle-right" size={18} color={palette.muted} />
           </Pressable>)}
+        {results.length === 0 && Boolean(query.trim() || labelId || favoritesOnly) && <Pressable accessibilityRole="button"
+          onPress={() => { setQuery(''); setLabelId(null); setFavoritesOnly(false); setLabeledIds([]); }}>
+          <Text style={styles.retry}>Limpar busca e filtros</Text>
+        </Pressable>}
       </ScrollView>}
   </View>;
 }

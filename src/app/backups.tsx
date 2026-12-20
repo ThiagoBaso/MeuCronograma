@@ -10,7 +10,7 @@ import { confirmBackupSaved } from '@/data/backups';
 import { useAuth } from '@/features/auth/AuthProvider';
 import { backupSummary, createLocalBackup, inspectLocalBackup, restoreLocalBackup, saveLocalBackup,
   type CreatedBackup, type InspectedBackup } from '@/features/backupService';
-import type { BackupJob } from '@/features/backupArchive';
+import { BackupCancelledError, type BackupJob } from '@/features/backupArchive';
 import type { BackupData } from '@/data/backupFormat';
 
 function Summary({ data }: { data: BackupData }) {
@@ -58,7 +58,7 @@ export default function BackupsScreen() {
     return () => window.removeEventListener('beforeunload', prevent);
   }, [busy]);
   const job: BackupJob = {
-    check() { if (canceled.current || activeOwner.current !== ownerId) throw new Error('Operação cancelada.'); },
+    check() { if (canceled.current || activeOwner.current !== ownerId) throw new BackupCancelledError(); },
     progress(message) { setProgress(message); },
   };
 
@@ -67,7 +67,11 @@ export default function BackupsScreen() {
     running.current = true; canceled.current = false;
     setBusy(true); setError(null); setNotice(null); setProgress('Preparando…');
     try { await action(); }
-    catch (failure) { setError(userMessage(failure, 'Não foi possível concluir. Tente novamente.')); }
+    catch (failure) {
+      if (activeOwner.current !== ownerId) return;
+      if (failure instanceof BackupCancelledError) setNotice('Operação cancelada. Seus dados foram preservados. Você pode tentar novamente.');
+      else setError(userMessage(failure, 'Não foi possível concluir. Tente novamente.'));
+    }
     finally { running.current = false; setBusy(false); setProgress(''); }
   }
 

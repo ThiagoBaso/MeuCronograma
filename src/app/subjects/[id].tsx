@@ -112,6 +112,8 @@ export default function SubjectScreen() {
           {filtered.length === 0 ? <View style={styles.empty}>
             <Text style={styles.emptyTitle}>{query.trim() || labelId ? 'Nenhuma anotação encontrada' : 'Seu caderno começa aqui'}</Text>
             <Text style={styles.muted}>{query.trim() || labelId ? 'Experimente outra busca ou etiqueta.' : 'Crie páginas para registrar suas aulas, resumos e ideias.'}</Text>
+            {Boolean(query.trim() || labelId) && <Pressable accessibilityRole="button" style={styles.action}
+              onPress={() => { setQuery(''); setLabelId(null); setFilterOpen(false); }}><Text style={styles.link}>Limpar busca e filtros</Text></Pressable>}
           </View> : filtered.map((note) => <Pressable key={note.id} accessibilityRole="button" accessibilityLabel={`Abrir anotação ${note.title}`}
             onPress={() => router.push({ pathname: '/notes/[id]', params: { id: note.id } })} style={styles.noteRow}>
             <FontAwesome name="file-text-o" size={19} color={palette.muted} style={styles.noteIcon} />

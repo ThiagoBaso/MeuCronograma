@@ -140,6 +140,8 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
   const [backlinks, setBacklinks] = useState<NoteLinkTarget[]>([]);
   const [favorite, setFavorite] = useState(Boolean(initialNote?.favoritedAt));
   const [favoriting, setFavoriting] = useState(false);
+  const [favoriteError, setFavoriteError] = useState<string | null>(null);
+  const [favoriteRetry, setFavoriteRetry] = useState<boolean | null>(null);
   const [navigationError, setNavigationError] = useState<string | null>(null);
   const reloadNavigation = useCallback(async () => {
     try {
@@ -178,7 +180,7 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
     if (savedId) router.push({ pathname: '/notes/[id]', params: { id: 'new', subjectId: subject.id, parentId: savedId } });
   }
 
-  async function toggleFavorite() {
+  async function toggleFavorite(desired = !favorite) {
     if (deleting || importing || favoriting) return;
     setFavoriting(true);
     try {
@@ -186,12 +188,13 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
       if (!await flush()) return;
       const savedId = getNoteId();
       if (!savedId) return;
-      await setSubjectNoteFavorite(db, ownerId, savedId, !favorite);
-      setFavorite(!favorite);
-      setNavigationError(null);
+      await setSubjectNoteFavorite(db, ownerId, savedId, desired);
+      setFavorite(desired);
+      setFavoriteError(null); setFavoriteRetry(null);
       void syncNow();
     } catch {
-      setNavigationError('Não foi possível atualizar o favorito. Tente novamente.');
+      setFavoriteError('Não foi possível atualizar o favorito. Tente novamente.');
+      setFavoriteRetry(desired);
     } finally { setFavoriting(false); }
   }
 
@@ -337,6 +340,13 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
             if (saved) router.push({ pathname: '/subjects/[id]', params: { id: subject.id } });
           }); }}
           onOpen={(id) => { void openPage(id); }} onCreate={() => { void createChild(); }} />
+        {favoriteError && <View style={styles.saveFeedback}>
+          <Text accessibilityRole="alert" style={styles.saveError}>{favoriteError}</Text>
+          <Pressable accessibilityRole="button" disabled={favoriting || deleting || importing}
+            onPress={() => { if (favoriteRetry !== null) void toggleFavorite(favoriteRetry); }}>
+            <Text style={styles.link}>{favoriting ? 'Atualizando favorito…' : 'Tentar alterar favorito novamente'}</Text>
+          </Pressable>
+        </View>}
         {navigationError && <View style={styles.saveFeedback}>
           <Text style={styles.saveError}>{navigationError}</Text>
           <Pressable accessibilityRole="button" onPress={() => void reloadNavigation()}><Text style={styles.link}>Atualizar páginas</Text></Pressable>

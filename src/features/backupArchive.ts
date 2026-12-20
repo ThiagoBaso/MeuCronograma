@@ -6,6 +6,9 @@ import type { BackupIO, BinaryWriter } from './backupFiles.types';
 
 export const hashBackupText = (text: string) => digestStringAsync(CryptoDigestAlgorithm.SHA256, text);
 export type BackupJob = { check: () => void; progress: (message: string) => void };
+export class BackupCancelledError extends Error {
+  constructor() { super('Operação cancelada.'); this.name = 'BackupCancelledError'; }
+}
 export const silentBackupJob: BackupJob = { check() {}, progress() {} };
 
 export async function writeBackupArchive(io: BackupIO, data: BackupData, sources: Map<string, string>, job = silentBackupJob, format: BackupEnvelope['format'] = 'meucronograma.backup') {

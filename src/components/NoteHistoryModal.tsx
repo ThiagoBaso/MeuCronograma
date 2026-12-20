@@ -31,6 +31,7 @@ export function NoteHistoryModal({ ownerId, noteId, onClose, onRestore }: {
   const [versions, setVersions] = useState<NoteVersion[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [preview, setPreview] = useState<NoteVersionDocument | null>(null);
+  const [previewAttempt, setPreviewAttempt] = useState(0);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -45,13 +46,15 @@ export function NoteHistoryModal({ ownerId, noteId, onClose, onRestore }: {
   useEffect(() => {
     setConfirming(false);
     setPreview(null);
+    setError(null);
     if (!selected) return;
     let active = true;
     void getNoteVersion(db, ownerId, noteId, selected).then((version) => {
+      if (!version) throw new Error('Esta versão não está disponível nesta conta.');
       if (active) { setPreview(version); setError(null); }
     }).catch((failure) => { if (active) setError(userMessage(failure, 'Não foi possível abrir esta versão.')); });
     return () => { active = false; };
-  }, [db, ownerId, noteId, selected]);
+  }, [db, ownerId, noteId, selected, previewAttempt]);
 
   async function createVersion() {
     if (busy) return;
@@ -85,6 +88,9 @@ export function NoteHistoryModal({ ownerId, noteId, onClose, onRestore }: {
         <Text accessibilityRole="alert" style={styles.error}>{error}</Text>
         {!selected && <Pressable accessibilityRole="button" disabled={busy} onPress={() => void reload()}>
           <Text style={styles.link}>Tentar novamente</Text>
+        </Pressable>}
+        {selected && !preview && <Pressable accessibilityRole="button" disabled={busy} onPress={() => setPreviewAttempt((value) => value + 1)}>
+          <Text style={styles.link}>Tentar abrir versão novamente</Text>
         </Pressable>}
       </View>}
       {selected ? preview ? <View style={styles.preview} accessibilityLabel="Prévia da versão">

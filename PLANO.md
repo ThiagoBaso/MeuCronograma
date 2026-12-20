@@ -157,6 +157,10 @@ A verificação passou em TypeScript, **115 testes** e exportação dos bundles 
 
 ## Próximos passos
 
+**Revisão de cancelamento e mensagens:** cancelamento de backup é um resultado normal; o resumo das atividades usa singular/plural; erro de favorito permite repetir a alteração solicitada. TypeScript e 197 testes passaram. Os demais pontos continuam em `REVISAO_ESTADOS_MENSAGENS.md`.
+
+**Revisão de busca e histórico:** limpeza conjunta de busca e filtros implementada nos resultados vazios das listas de anotações. A busca global orienta sobre o uso de etiquetas pelos filtros. A prévia do histórico permite repetir uma falha e apresenta erro para versão indisponível; TypeScript e 194 testes passaram. Os demais ajustes permanecem discriminados em `REVISAO_ESTADOS_MENSAGENS.md`.
+
 **Objetivo atual:** preparar uma versão completa para uso pessoal e testes com um grupo restrito de amigos. Priorizar os recursos já aprovados, a estabilidade do uso cotidiano, o funcionamento offline, a proteção dos dados e a instalação simples para o grupo. Preparativos específicos de lançamento comercial, monetização e escala ficam para uma fase posterior. A privacidade, o isolamento entre contas e a preservação dos dados continuam necessários também nos testes.
 
 **Decisão do usuário:** relatórios de atividades recorrentes ficam para depois. Antes de implementá-los, definir o tratamento de ocorrências pendentes, atrasadas e canceladas na taxa de conclusão.

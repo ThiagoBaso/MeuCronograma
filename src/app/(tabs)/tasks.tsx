@@ -239,7 +239,7 @@ export default function TasksScreen() {
       <View style={styles.summary}>
         <View>
           <Text style={styles.summaryTitle}>Status geral</Text>
-          <Text style={styles.summaryText}>{refresh.loaded ? `${tasks.length} atividades ${showCompleted ? 'no histórico' : 'pendentes'}` : 'Carregando atividades'}</Text>
+          <Text style={styles.summaryText}>{refresh.loaded ? `${tasks.length} ${tasks.length === 1 ? 'atividade' : 'atividades'} ${showCompleted ? 'no histórico' : tasks.length === 1 ? 'pendente' : 'pendentes'}` : 'Carregando atividades'}</Text>
         </View>
         <View style={styles.summaryIcon}><FontAwesome name="list-alt" size={22} color={palette.danger} /></View>
       </View>

@@ -57,6 +57,7 @@ async function openTask() {
 
 it('opens editing with title, description and cards visible while settings and composer stay collapsed', async () => {
   await openTask();
+  expect(screen.getByText('1 atividade pendente')).toBeTruthy();
   expect(screen.getByLabelText('Título da atividade').props.value).toBe(mockTask.title);
   expect(screen.getByLabelText('Descrição da atividade').props.value).toBe(mockTask.description);
   expect(screen.getByRole('button', { name: 'Configurações da atividade' }).props.accessibilityState.expanded).toBe(false);
