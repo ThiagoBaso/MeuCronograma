@@ -315,3 +315,11 @@ Atualização: as descrições abaixo registram a revisão original e não devem
 - [x] O aviso distingue resultados do filtro anterior mantidos durante uma consulta daqueles mantidos após uma falha. A consulta bem-sucedida retira o aviso e mostra os resultados da etiqueta atual.
 - Verificação automatizada com TypeScript e 394 testes em 37 suítes. Os testes cobrem tentativa pendente, troca de etiqueta após falha e recuperação com resultados completos. A validação no Android permanece pendente.
 - Próximos três ajustes no caderno da disciplina (`src/app/subjects/[id].tsx`). Informar o estado ocupado e bloquear novas tentativas repetidas, distinguir falha na abertura inicial de falha na atualização de um caderno já aberto e usar o estado da consulta ativa para encerrar o indicador ao sair ou trocar de caderno.
+
+## Entrega: abertura e atualização do caderno da disciplina
+
+- [x] O botão “Tentar novamente” anuncia seu estado ocupado e desabilitado durante a leitura. O bloqueio imediato evita consultas repetidas.
+- [x] A falha de abertura tem aviso próprio. Se uma atualização falhar, o aviso informa que o conteúdo anterior foi mantido. “Disciplina não encontrada” aparece após uma leitura bem-sucedida que confirma a ausência.
+- [x] O indicador acompanha a consulta ativa e termina ao perder o foco ou trocar de caderno. Respostas atrasadas não alteram a tela, e o conteúdo já aberto continua disponível durante a atualização.
+- Verificação automatizada com TypeScript e 396 testes em 37 suítes. Os testes cobrem falha inicial, nova tentativa, disciplina ausente, falha na atualização e respostas antigas após troca de caderno ou perda de foco. A validação no Android permanece pendente.
+- Próximos três ajustes na lixeira de anotações (`src/app/note-trash.tsx`). Indicar e bloquear novas tentativas de leitura e de restauração enquanto estiverem em andamento, distinguir falha inicial de falha ao atualizar uma lista já carregada e impedir que uma restauração concluída depois de sair da lixeira abra a anotação automaticamente.

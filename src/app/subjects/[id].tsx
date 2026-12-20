@@ -36,9 +36,7 @@ function SubjectNotebook() {
   const { ownerId, isReady, syncStatus, syncNow } = useAuth();
   const [subject, setSubject] = useState<SubjectWithSchedule | null>(null);
   const [notes, setNotes] = useState<SubjectNote[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [readErrorDetail, setReadErrorDetail] = useState('');
   const [editing, setEditing] = useState(false);
   const [query, setQuery] = useState('');
   const [labels, setLabels] = useState<SubjectNoteLabel[]>([]);
@@ -47,7 +45,6 @@ function SubjectNotebook() {
 
   const reload = useCallback(async (isCurrent: () => boolean) => {
     if (!isReady || !ownerId) return;
-    setRefreshing(true);
     try {
       const [nextSubject, nextNotes, nextLabels] = await Promise.all([
         getSubject(db, ownerId, id), listSubjectNotes(db, ownerId, id), listSubjectNoteLabels(db, ownerId, id),
@@ -57,12 +54,14 @@ function SubjectNotebook() {
       setNotes(nextNotes);
       setLabels(nextLabels);
       setLabelId((selected) => selected && !nextLabels.some((label) => label.id === selected) ? null : selected);
-      setError(null);
     } catch (failure) {
-      if (isCurrent()) setError(userMessage(failure, 'Não foi possível atualizar o caderno. Tente novamente.'));
-    } finally { if (isCurrent()) { setLoading(false); setRefreshing(false); } }
+      if (isCurrent()) setReadErrorDetail(userMessage(failure, ''));
+      throw failure;
+    }
   }, [db, ownerId, isReady, id, syncStatus]);
   const refresh = useTaskRefresh(reload, { inline: true, ready: isReady && Boolean(ownerId), scope: `${ownerId}:${id}` });
+  const { error, loading: refreshing } = refresh;
+  const opening = !subject && !error && (refreshing || !isReady);
 
   const filtered = useMemo(() => {
     const needle = normalized(query.trim());
@@ -81,11 +80,17 @@ function SubjectNotebook() {
     <View style={styles.screen}>
       <Stack.Screen options={{ title: 'Disciplina' }} />
       {error && <View style={styles.feedback}>
-        <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.muted}>{error}{subject ? ' O conteúdo anterior foi mantido.' : ''}</Text>
-        <Pressable accessibilityRole="button" disabled={refreshing} onPress={() => void refresh.retry()} style={styles.action}><Text style={styles.link}>Tentar novamente</Text></Pressable>
+        <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.muted}>
+          {subject ? 'Não foi possível atualizar o caderno. O conteúdo anterior foi mantido.' : 'Não foi possível abrir o caderno.'}
+          {readErrorDetail ? ` ${readErrorDetail}` : ''}
+        </Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Tentar novamente" accessibilityState={{ busy: refreshing, disabled: refreshing }}
+          disabled={refreshing} onPress={refresh.retryIfIdle} style={styles.action}>
+          <Text style={refreshing ? styles.muted : styles.link}>{refreshing && !subject ? 'Tentando novamente…' : 'Tentar novamente'}</Text>
+        </Pressable>
       </View>}
-      {loading ? <ActivityIndicator accessibilityLabel="Carregando disciplina" style={styles.loading} color={palette.accent} />
-        : !subject ? !error && <View style={styles.feedback}>
+      {opening ? <ActivityIndicator accessibilityLabel="Carregando disciplina" style={styles.loading} color={palette.accent} />
+        : !subject ? refresh.loaded && !error && <View style={styles.feedback}>
           <EmptyState title="Disciplina não encontrada" description="Esta disciplina não está disponível nesta conta." />
         </View> : <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
           {refreshing && <Text accessibilityLiveRegion="polite" style={styles.muted}>Atualizando caderno…</Text>}

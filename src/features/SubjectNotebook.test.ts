@@ -721,6 +721,27 @@ it('ignores a late discipline read after switching to another notebook', async (
   await act(async () => { finish(mockSubject); });
   expect(screen.queryByText('Matemática')).toBeNull();
   expect(screen.getByText('Biologia')).toBeTruthy();
+  expect(screen.queryByLabelText('Carregando disciplina')).toBeNull();
+});
+
+it('distinguishes a notebook opening failure from a missing discipline and blocks repeated retries', async () => {
+  let finish!: (subject: SubjectWithSchedule | null) => void;
+  const pending = new Promise<SubjectWithSchedule | null>((resolve) => { finish = resolve; });
+  const read = jest.mocked(getSubject);
+  read.mockRejectedValueOnce(new Error('read failure')).mockReturnValueOnce(pending);
+
+  await render(createElement(SubjectScreen));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Não foi possível abrir o caderno.');
+  expect(screen.queryByText('Disciplina não encontrada')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Tentar novamente' }));
+  const retry = screen.getByRole('button', { name: 'Tentar novamente', busy: true });
+  expect(retry).toBeDisabled();
+  await fireEvent.press(retry);
+  expect(read).toHaveBeenCalledTimes(2);
+
+  await act(async () => { finish(null); });
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByText('Disciplina não encontrada')).toBeTruthy();
 });
 
 it('preserves the complete notebook when a background read fails and retries', async () => {
@@ -730,10 +751,28 @@ it('preserves the complete notebook when a background read fails and retries', a
   jest.mocked(listSubjectNoteLabels).mockRejectedValueOnce(new Error('read failure'));
   mockSyncStatus = 'synced';
   await screen.rerender(createElement(SubjectScreen));
-  expect(await screen.findByRole('alert')).toBeTruthy();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Não foi possível atualizar o caderno. O conteúdo anterior foi mantido.');
   expect(screen.getByText('Funções')).toBeTruthy();
   expect(screen.queryByText('Seu caderno começa aqui')).toBeNull();
   await fireEvent.press(screen.getByRole('button', { name: 'Tentar novamente' }));
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByText('Funções')).toBeTruthy();
+});
+
+it('clears notebook progress on blur and ignores a late refresh failure', async () => {
+  let fail!: (reason: Error) => void;
+  const pending = new Promise<SubjectWithSchedule | null>((_resolve, reject) => { fail = reject; });
+  jest.mocked(getSubject).mockResolvedValueOnce(mockSubject).mockReturnValueOnce(pending);
+  await render(createElement(SubjectScreen));
+  await screen.findByText('Funções');
+
+  mockSyncStatus = 'synced';
+  await screen.rerender(createElement(SubjectScreen));
+  expect(screen.getByText('Atualizando caderno…')).toHaveProp('accessibilityLiveRegion', 'polite');
+  await act(async () => { mockBlurEditor(); });
+  expect(screen.queryByText('Atualizando caderno…')).toBeNull();
+
+  await act(async () => { fail(new Error('late failure')); });
   expect(screen.queryByRole('alert')).toBeNull();
   expect(screen.getByText('Funções')).toBeTruthy();
 });
