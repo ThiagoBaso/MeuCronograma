@@ -1,16 +1,20 @@
 import { usePalette, useThemedStyles } from '@/features/appearance/AppearanceProvider';
 import type { Palette } from '@/features/appearance/palette';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
-import { useRouter } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import Checkbox from 'expo-checkbox';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { EmptyState } from '@/components/EmptyState';
 import { useSQLiteContext } from 'expo-sqlite';
-import { listDaySchedule, listTasks } from '@/data/repositories';
+import { listDaySchedule, listTasks, setTaskCompleted } from '@/data/repositories';
+import { appAlert, confirmTaskCompletion } from '@/features/alert';
 import { useAuth } from '@/features/auth/AuthProvider';
 import { displayColor, type TaskWithSubject } from '@/types/domain';
 import { refreshRecurringTasks } from '@/data/recurringTasks';
 import { useTaskRefresh } from '@/features/useTaskRefresh';
+import { TaskSession } from '@/features/TaskSession';
+import { mixColor, readableColor, textOnColor } from '@/data/themeContrast';
 
 const DAY_NAMES = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
 const MONTH_NAMES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -20,14 +24,25 @@ function localDateKey(date: Date): string {
 }
 
 export default function HomeScreen() {
+  const { ownerId, isReady } = useAuth();
+  return <HomeDay key={JSON.stringify([ownerId, isReady])} />;
+}
+
+function HomeDay() {
   const palette = usePalette();
   const styles = useThemedStyles(createStyles);
   const router = useRouter();
   const db = useSQLiteContext();
-  const { ownerId, isReady, syncStatus } = useAuth();
+  const { ownerId, isReady, syncStatus, syncNow } = useAuth();
   const [selectedDate, setSelectedDate] = useState(() => new Date());
   const [schedule, setSchedule] = useState<Awaited<ReturnType<typeof listDaySchedule>>>([]);
   const [tasks, setTasks] = useState<TaskWithSubject[]>([]);
+  const [openTask, setOpenTask] = useState<TaskWithSubject | null>(null);
+  const session = useRef(0);
+  const confirming = useRef<object | null>(null);
+  const pending = useRef(new Set<string>());
+  const [updating, setUpdating] = useState(new Set<string>());
+  useFocusEffect(useCallback(() => () => { session.current++; confirming.current = null; }, []));
 
   const dateLabel = useMemo(() =>
     `${DAY_NAMES[selectedDate.getDay()]}, ${selectedDate.getDate()} ${MONTH_NAMES[selectedDate.getMonth()]}`,
@@ -41,12 +56,14 @@ export default function HomeScreen() {
     ]);
     if (!isCurrent()) return;
     setSchedule(nextSchedule);
-    setTasks(allTasks.filter((task) => task.status === 'pending' && task.dueDate === localDateKey(selectedDate)));
+    setTasks(allTasks.filter((task) => (task.status === 'pending' || task.status === 'completed') && task.dueDate === localDateKey(selectedDate)));
   }, [db, isReady, ownerId, selectedDate, syncStatus]);
 
   const refresh = useTaskRefresh(reload, { inline: true, ready: isReady && Boolean(ownerId), scope: `${ownerId}:${localDateKey(selectedDate)}` });
 
   function shiftDate(days: number) {
+    session.current++;
+    confirming.current = null;
     refresh.reset();
     setSelectedDate((current) => {
       const next = new Date(current);
@@ -55,7 +72,38 @@ export default function HomeScreen() {
     });
   }
 
-  return (
+  function toggleTask(task: TaskWithSubject, completed: boolean) {
+    if (pending.current.has(task.id) || confirming.current || completed === task.completed) return;
+    const version = session.current;
+    async function update() {
+      if (version !== session.current || pending.current.has(task.id)) return;
+      pending.current.add(task.id);
+      setUpdating(new Set(pending.current));
+      try {
+        await setTaskCompleted(db, ownerId, task.id, completed);
+        if (version !== session.current) return;
+        setTasks((previous) => previous.map((entry) => entry.id === task.id ? { ...entry, completed, status: completed ? 'completed' : 'pending' } : entry));
+        void syncNow().catch(() => undefined);
+        await refresh.retry();
+      } catch {
+        if (version === session.current) appAlert.alert('Não foi possível atualizar a atividade', 'Tente novamente.');
+      } finally {
+        pending.current.delete(task.id);
+        setUpdating(new Set(pending.current));
+      }
+    }
+    if (!completed) { void update(); return; }
+    const token = {};
+    confirming.current = token;
+    const clear = () => { if (confirming.current === token) confirming.current = null; };
+    confirmTaskCompletion(task.title, () => {
+      if (confirming.current !== token) return;
+      clear();
+      void update();
+    }, clear);
+  }
+
+  return (<>
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
       <View style={styles.dateCard}>
         <Pressable accessibilityLabel="Dia anterior" onPress={() => shiftDate(-1)} style={styles.dateButton}>
@@ -112,26 +160,36 @@ export default function HomeScreen() {
         <Text style={styles.taskCount}>{tasks.length}</Text>
       </View>
       {tasks.length === 0 ? (
-        <Text style={styles.noTasks}>Nenhuma atividade pendente para esta data.</Text>
-      ) : tasks.map((task) => {
+        <Text style={styles.noTasks}>Nenhuma atividade para esta data.</Text>
+      ) : [...tasks].sort((a, b) => Number(a.completed) - Number(b.completed)).map((task) => {
         const color = displayColor(task.colorId, palette.accent);
         return (
-          <View key={task.id} style={styles.taskCard}>
-            <View style={[styles.taskDot, { backgroundColor: color }]} />
-            <View style={{ flex: 1 }}>
-              <Text style={styles.taskTitle}>{task.title}</Text>
-              <Text style={styles.taskSubject}>{task.subjectName}</Text>
-            </View>
-            <FontAwesome name="calendar-check-o" size={17} color={palette.accent} />
+          <View key={task.id} style={[styles.taskCard, task.completed && styles.completedCard]}>
+            <Pressable accessibilityRole="button" accessibilityLabel={`Abrir atividade ${task.title}`}
+              accessibilityHint={task.completed ? 'Concluída' : undefined} style={styles.taskBody} onPress={() => setOpenTask(task)}>
+              <View style={[styles.taskDot, { backgroundColor: color }]} />
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.taskTitle, task.completed && styles.completedTitle]}>{task.title}</Text>
+                <Text style={[styles.taskSubject, task.completed && styles.completedSubject]}>{task.subjectName}</Text>
+                {task.completed && <Text style={styles.completedBadge}>Concluída</Text>}
+              </View>
+            </Pressable>
+            <Checkbox accessibilityLabel={`${task.completed ? 'Reabrir' : 'Concluir'} ${task.title}`} value={task.completed}
+              disabled={updating.has(task.id)} accessibilityState={{ busy: updating.has(task.id), disabled: updating.has(task.id) }}
+              color={task.completed ? styles.completedBadge.backgroundColor : undefined} onValueChange={(value) => toggleTask(task, value)} />
           </View>
         );
       })}
       </>}
     </ScrollView>
-  );
+    <TaskSession overlay={{ activity: openTask, onDismiss: () => setOpenTask(null), onChanged: refresh.retry }} />
+  </>);
 }
 
-const createStyles = (palette: Palette) => StyleSheet.create({
+const createStyles = (palette: Palette) => {
+  const completedBackground = mixColor(palette.card, palette.success, 0.12);
+  const completedAccent = readableColor(palette.success, completedBackground, 3);
+  return StyleSheet.create({
   screen: { flex: 1, backgroundColor: palette.background },
   content: { padding: 16, paddingBottom: 26, gap: 12 },
   dateCard: { minHeight: 58, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: palette.card, borderRadius: 14, elevation: 1 },
@@ -157,7 +215,14 @@ const createStyles = (palette: Palette) => StyleSheet.create({
   taskCount: { color: palette.onPrimary, backgroundColor: palette.primary, overflow: 'hidden', borderRadius: 12, paddingHorizontal: 8, paddingVertical: 2, fontWeight: '700' },
   noTasks: { color: palette.muted, backgroundColor: palette.surface, padding: 15, borderRadius: 12 },
   taskCard: { flexDirection: 'row', alignItems: 'center', gap: 11, backgroundColor: palette.card, padding: 15, borderRadius: 12, elevation: 1 },
+  taskBody: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 11 },
   taskDot: { width: 9, height: 35, borderRadius: 5 },
   taskTitle: { color: palette.text, fontWeight: '600', fontSize: 15 },
+  completedCard: { backgroundColor: completedBackground },
+  completedTitle: { textDecorationLine: 'line-through', color: readableColor(palette.text, completedBackground) },
   taskSubject: { color: palette.muted, fontSize: 12, marginTop: 3 },
-});
+  completedSubject: { color: readableColor(palette.muted, completedBackground) },
+  completedBadge: { alignSelf: 'flex-start', marginTop: 6, paddingVertical: 2, paddingHorizontal: 7, borderRadius: 6,
+    backgroundColor: completedAccent, color: textOnColor(completedAccent), fontSize: 12, fontWeight: '700' },
+  });
+};

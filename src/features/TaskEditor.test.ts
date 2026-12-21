@@ -57,7 +57,9 @@ jest.mock('@/data/taskNotes', () => ({
 
 beforeEach(() => {
   jest.clearAllMocks(); mockOwnerId = 'guest'; mockGuest = true; mockSyncStatus = 'idle'; mockFocusCleanups.clear();
-  jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  jest.spyOn(Alert, 'alert').mockImplementation((title, _message, buttons) => {
+    if (title === 'Concluir atividade?') buttons?.find((button) => button.text === 'Concluir')?.onPress?.();
+  });
 });
 afterEach(() => jest.restoreAllMocks());
 

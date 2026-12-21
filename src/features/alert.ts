@@ -23,3 +23,10 @@ export const appAlert = {
     }
   },
 };
+
+export function confirmTaskCompletion(title: string, confirm: () => void, cancel: () => void) {
+  appAlert.alert('Concluir atividade?', `Marcar “${title}” como concluída?`, [
+    { text: 'Cancelar', style: 'cancel', onPress: cancel },
+    { text: 'Concluir', onPress: confirm },
+  ], { cancelable: false });
+}

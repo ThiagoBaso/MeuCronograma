@@ -1,5 +1,7 @@
 # Plano do MeuCronograma
 
+**Atividades na Home:** abrir o card mostra o editor sobre a Home e fechar mantém o dia selecionado. As concluídas ficam no fim da lista, com título riscado, caixa marcada e selo de status com contraste. A caixinha pede confirmação antes de concluir.
+
 **Cores de disciplinas e atividades:** os formulários usam o mesmo seletor, com cores padrão, cores usadas recentemente e o editor de cor dos temas. O histórico de cores é local e separado por perfil. A cor personalizada é preservada nas recorrências, na agenda e nos backups. Na nuvem, a cor é armazenada separadamente para que versões anteriores continuem sincronizando com a cor padrão correspondente.
 
 **Edição e consulta de rotinas:** os detalhes oferecem **Editar rotina** para mudar a regra a partir de hoje, preservando histórico e exceções. Alterações de conteúdo respeitam os períodos futuros já programados. **Ver próximas datas** consulta até um ano em períodos de 30 dias sem gravar ocorrências. Ao editar uma data prevista, o app salva somente aquela ocorrência e reutiliza seu registro ao reabrir.

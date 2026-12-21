@@ -9,7 +9,8 @@ import NotebooksScreen from '@/app/notebooks';
 import NoteTrashScreen from '@/app/note-trash';
 import { NoteHistoryModal } from '@/components/NoteHistoryModal';
 import { NoteImportAction } from '@/components/NoteImportAction';
-import { deleteArchivedSubject, getSubject, listDaySchedule, listSubjects, listTasks, saveSubjectWithSchedule } from '@/data/repositories';
+import { deleteArchivedSubject, getSubject, listDaySchedule, listSubjects, listTasks, saveSubjectWithSchedule, saveTask, setTaskCompleted } from '@/data/repositories';
+import { listTaskNotes } from '@/data/taskNotes';
 import { listLabels, noteIdsForLabel, listSubjectNoteLabels } from '@/data/noteLabels';
 import { appendIncomingNoteReference, deleteSubjectNote, getSubjectNote, listSubjectNotes, saveSubjectNote, listNotebookNotes, listTrashedNotes, restoreTrashedNote, setSubjectNoteFavorite, listNoteLinkTargets } from '@/data/subjectNotes';
 import { checkpointSubjectNote, getNoteVersion, listNoteVersions, restoreNoteVersion, type NoteVersionDocument } from '@/data/noteVersions';
@@ -95,11 +96,15 @@ jest.mock('@/features/auth/AuthProvider', () => ({
 }));
 jest.mock('@/features/noteShareService', () => ({ createNotePackage: jest.fn(), exportNotePdf: jest.fn(), inspectNotePackage: jest.fn(), importNotePackage: jest.fn() }));
 jest.mock('@/data/recurringTasks', () => ({ refreshRecurringTasks: jest.fn(async () => undefined) }));
+jest.mock('@/data/taskNotes', () => ({ listTaskNotes: jest.fn(async () => []), listRoutineNotes: jest.fn(async () => []) }));
+jest.mock('@/features/reminders', () => ({ requestReminderPermission: jest.fn(), requestExactReminderPermission: jest.fn(), reconcileReminders: jest.fn(async () => undefined) }));
 jest.mock('@/data/repositories', () => ({
   getSubject: jest.fn(async () => ({ ...mockSubject })), listSubjects: jest.fn(async () => [{ ...mockSubject }]),
   saveSubjectWithSchedule: jest.fn(async () => 'subject'), saveScheduleSlot: jest.fn(), deleteScheduleSlot: jest.fn(), setSubjectArchived: jest.fn(),
   deleteArchivedSubject: jest.fn(async () => undefined),
   listTasks: jest.fn(async () => []),
+  saveTask: jest.fn(async () => 'task'),
+  setTaskCompleted: jest.fn(async () => undefined),
   listDaySchedule: jest.fn(async () => mockSchedule),
 }));
 jest.mock('@/data/subjectNotes', () => ({
@@ -265,6 +270,57 @@ it('opens the same discipline page from a class on the Home screen', async () =>
   await render(createElement(HomeScreen));
   await fireEvent.press(await screen.findByRole('button', { name: 'Abrir disciplina Matemática' }));
   expect(mockPush).toHaveBeenCalledWith({ pathname: '/subjects/[id]', params: { id: 'subject' } });
+});
+
+it('asks before completing on Home, keeps completed tasks last and opens the exact activity over Home', async () => {
+  const dueDate = localDateKey(new Date());
+  const first = { id: 'first', title: 'Primeira tarefa', dueDate, colorId: 'blue', subjectName: 'Matemática', status: 'pending', completed: false } as TaskWithSubject;
+  const next = { ...first, id: 'next', title: 'Outra tarefa' };
+  const done = { ...first, id: 'done', title: 'Já concluída', status: 'completed', completed: true } as TaskWithSubject;
+  jest.mocked(listTasks).mockResolvedValue([first, next, done]);
+  await render(createElement(HomeScreen));
+  expect(await screen.findByRole('checkbox', { name: 'Reabrir Já concluída' })).toBeChecked();
+  await fireEvent(await screen.findByRole('checkbox', { name: 'Concluir Primeira tarefa' }), 'valueChange', true);
+  const buttons = jest.mocked(Alert.alert).mock.calls.at(-1)?.[2];
+  expect(jest.mocked(Alert.alert).mock.calls.at(-1)?.[0]).toBe('Concluir atividade?');
+  expect(setTaskCompleted).not.toHaveBeenCalled();
+  await act(async () => buttons?.[0].onPress?.());
+  expect(setTaskCompleted).not.toHaveBeenCalled();
+  await fireEvent(screen.getByRole('checkbox', { name: 'Concluir Primeira tarefa' }), 'valueChange', true);
+  jest.mocked(listTasks).mockResolvedValue([{ ...first, status: 'completed', completed: true }, next, done]);
+  const confirm = jest.mocked(Alert.alert).mock.calls.at(-1)?.[2]?.[1].onPress;
+  await act(async () => { confirm?.(); confirm?.(); });
+  expect(setTaskCompleted).toHaveBeenCalledTimes(1);
+  expect(setTaskCompleted).toHaveBeenCalledWith(mockDb, 'guest', 'first', true);
+  expect(screen.getByText('Primeira tarefa')).toHaveStyle({ textDecorationLine: 'line-through' });
+  expect(screen.getAllByText('Concluída')).toHaveLength(2);
+  expect(screen.getAllByRole('checkbox').map((checkbox) => checkbox.props.accessibilityLabel)).toEqual(['Concluir Outra tarefa', 'Reabrir Primeira tarefa', 'Reabrir Já concluída']);
+  await fireEvent.press(screen.getByRole('button', { name: 'Abrir atividade Primeira tarefa' }));
+  expect(screen.getByLabelText('Título da atividade').props.value).toBe('Primeira tarefa');
+  expect(listTaskNotes).toHaveBeenCalledWith(mockDb, 'guest', 'first');
+  expect(mockPush).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByText('Voltar'));
+  expect(screen.queryByText('Editar atividade')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Abrir atividade Primeira tarefa' })).toBeTruthy();
+});
+
+it('updates the selected day on Home after saving in its editor', async () => {
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const task = { id: 'scheduled', title: 'Tarefa do dia seguinte', dueDate: localDateKey(tomorrow), colorId: 'blue',
+    subjectName: 'Matemática', status: 'pending', completed: false } as TaskWithSubject;
+  jest.mocked(listTasks).mockResolvedValue([task]);
+  await render(createElement(HomeScreen));
+  await fireEvent.press(screen.getByLabelText('Próximo dia'));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Abrir atividade Tarefa do dia seguinte' }));
+  await fireEvent.changeText(screen.getByLabelText('Título da atividade'), 'Tarefa atualizada');
+  jest.mocked(listTasks).mockResolvedValue([{ ...task, title: 'Tarefa atualizada' }]);
+  await fireEvent.press(screen.getByRole('button', { name: 'Salvar alterações' }));
+  expect(saveTask).toHaveBeenCalledWith(mockDb, 'guest', expect.objectContaining({ id: task.id, dueDate: task.dueDate, title: 'Tarefa atualizada' }));
+  expect(await screen.findByRole('button', { name: 'Abrir atividade Tarefa atualizada' })).toBeTruthy();
+  expect(screen.getByText('Atividades do dia')).toBeTruthy();
+  expect(screen.queryByText('Editar atividade')).toBeNull();
+  expect(mockPush).not.toHaveBeenCalled();
 });
 
 it('announces a home read failure separately and keeps its retry busy until the read finishes', async () => {
