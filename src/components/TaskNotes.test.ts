@@ -44,6 +44,17 @@ async function compose(text: string) {
   await fireEvent.press(screen.getByRole('button', { name: 'Nova anotação' }));
   await fireEvent.changeText(screen.getByLabelText('Nova anotação de andamento'), text);
 }
+
+it('keeps a new draft when dismissing its popup and restores it on reopening', async () => {
+  await render(createElement(TaskNotes, { taskId: 'task' }));
+  await compose('Rascunho para continuar depois');
+  expect(screen.queryByText('Novo andamento')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Cancelar' }));
+  expect(screen.queryByLabelText('Nova anotação de andamento')).toBeNull();
+  expect(saveTaskNote).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByRole('button', { name: 'Nova anotação' }));
+  expect(screen.getByLabelText('Nova anotação de andamento').props.value).toBe('Rascunho para continuar depois');
+});
 function confirmation() {
   const buttons = jest.mocked(appAlert.alert).mock.calls.at(-1)![2]!;
   return buttons.find(button => button.text === 'Remover')!.onPress!;

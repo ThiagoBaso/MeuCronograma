@@ -17,7 +17,7 @@ import { ChoicePopup } from '@/components/ChoicePopup';
 import { DateField } from '@/components/DateField';
 import { EmptyState } from '@/components/EmptyState';
 import { FormField } from '@/components/FormField';
-import { PrimaryButton } from '@/components/PrimaryButton';
+import { IconActionButton } from '@/components/IconActionButton';
 import { SelectField, SelectOptionList } from '@/components/SelectField';
 import { TaskNotes } from '@/components/TaskNotes';
 import { FREQUENCY_LABELS, RecurrenceOptions, type FrequencyChoice } from '@/components/RecurrenceOptions';
@@ -604,7 +604,9 @@ export function TaskSession({ overlay }: { overlay?: TaskOverlay }) {
       <Modal visible={visible || viewingRoutine} animationType="slide" onRequestClose={closeForm}>
         <KeyboardAvoidingView style={styles.modal} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <SafeAreaView edges={['top']} style={styles.headerSafe}><View style={styles.modalHeader}>
-            <Pressable disabled={formLocked} onPress={closeForm} style={styles.headerAction}><Text style={styles.cancel}>Voltar</Text></Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Voltar" disabled={formLocked} onPress={closeForm} style={styles.headerAction}>
+              <FontAwesome name="arrow-left" size={20} color={palette.onChrome} />
+            </Pressable>
             <Text numberOfLines={1} style={styles.modalTitle}>{routineHistory ? 'Histórico da rotina' : viewingFuture ? 'Próximas datas' : viewingRoutine ? 'Detalhes da rotina' : routineEdit ? 'Editar rotina' : editing?.status === 'cancelled' ? 'Histórico da atividade' : editing ? 'Editar atividade' : 'Adicionar atividade'}</Text>
             {visible && editing && editing.status !== 'cancelled' && !routineHistory ? <Pressable disabled={formLocked} style={styles.headerAction} accessibilityLabel={editing.seriesId ? 'Cancelar ocorrência' : 'Excluir atividade'} onPress={() => remove(editing)}><FontAwesome name="trash-o" size={21} color={palette.onChrome} /></Pressable> : <View style={{ width: 44 }} />}
           </View></SafeAreaView>
@@ -711,12 +713,22 @@ export function TaskSession({ overlay }: { overlay?: TaskOverlay }) {
               </Pressable>}
             </> : <>
             {routineEdit && <Text style={styles.reminderHint}>As mudanças valem de {dueDateInput} em diante. Histórico, conclusões e exceções individuais serão preservados.</Text>}
-            <FormField label="Título" accessibilityLabel="Título da atividade" editable={!formLocked} value={title} onChangeText={(value) => { if (!savingRef.current) setTitle(value); }}
-              placeholder="Título da atividade..." returnKeyType="next" style={styles.titleInput} />
+            <View style={styles.titleRow}>
+              <View style={styles.settingsLabel}>
+                <FormField label="Título" accessibilityLabel="Título da atividade" editable={!formLocked} value={title} onChangeText={(value) => { if (!savingRef.current) setTitle(value); }}
+                  placeholder="Título da atividade..." returnKeyType="next" style={styles.titleInput} />
+              </View>
+              <Pressable disabled={formLocked} accessibilityRole="button" accessibilityLabel="Escolher cor da atividade"
+                accessibilityState={{ expanded: openChoice === 'color', disabled: formLocked }} onPress={() => { Keyboard.dismiss(); setOpenChoice(openChoice === 'color' ? null : 'color'); }} style={styles.titleColor}>
+                <View style={[styles.colorDot, { backgroundColor: displayColor(colorId, palette.primary) }]} />
+                <FontAwesome name="angle-down" size={14} color={palette.muted} />
+              </Pressable>
+            </View>
             <FormField label="Descrição (opcional)" accessibilityLabel="Descrição da atividade" editable={!formLocked} value={description}
               onChangeText={(value) => { if (!savingRef.current) setDescription(value); }} placeholder="Adicione uma descrição..." multiline style={styles.descriptionInput} />
+            <View style={styles.settingsRow}>
             <Pressable accessibilityRole="button" accessibilityLabel="Configurações da atividade"
-              accessibilityHint="Disciplina, data, horário, repetição e tema"
+              accessibilityHint="Disciplina, data, horário e repetição"
               accessibilityState={{ expanded: settingsExpanded, disabled: formLocked }}
               disabled={formLocked} onPress={() => setSettingsExpanded((value) => !value)} style={styles.settingsBar}>
               <FontAwesome name="sliders" size={17} color={palette.accent} />
@@ -726,6 +738,12 @@ export function TaskSession({ overlay }: { overlay?: TaskOverlay }) {
               </View>
               <FontAwesome name={settingsExpanded ? 'angle-up' : 'angle-down'} size={20} color={palette.muted} />
             </Pressable>
+            {editing?.seriesId && <Pressable accessibilityRole="button" accessibilityLabel="Ver histórico da rotina"
+              accessibilityState={{ busy: historyLoading, disabled: formLocked || historyLoading }}
+              disabled={formLocked || historyLoading} onPress={() => void openHistory()} style={styles.historyControl}>
+              <FontAwesome name="history" size={18} color={palette.accent} />
+            </Pressable>}
+            </View>
             {settingsExpanded && <View style={styles.settingsContent}>
             {editing?.seriesId && <>
               <Text style={styles.label}>Aplicar alterações a</Text>
@@ -780,14 +798,6 @@ export function TaskSession({ overlay }: { overlay?: TaskOverlay }) {
                   <FontAwesome name={openChoice === 'frequency' ? 'angle-up' : 'angle-down'} size={16} color={palette.muted} />
                 </Pressable>
               </View>
-              <View style={styles.compactField}>
-                <Text style={styles.compactLabel}>Cor</Text>
-                <Pressable disabled={formLocked} accessibilityRole="button" accessibilityLabel="Escolher cor da atividade"
-                  accessibilityState={{ expanded: openChoice === 'color', disabled: formLocked }} onPress={() => { Keyboard.dismiss(); setOpenChoice(openChoice === 'color' ? null : 'color'); }} style={styles.compactControl}>
-                  <View style={[styles.colorDot, { backgroundColor: displayColor(colorId, palette.primary) }]} />
-                  <FontAwesome name={openChoice === 'color' ? 'angle-up' : 'angle-down'} size={16} color={palette.muted} />
-                </Pressable>
-              </View>
             </View>
             {openChoice === 'reminder' && !formLocked && <ChoicePopup title="Lembrete" onClose={() => setOpenChoice(null)}><SelectOptionList
               value={reminderMinutes === null ? 'off' : String(reminderMinutes)}
@@ -803,8 +813,6 @@ export function TaskSession({ overlay }: { overlay?: TaskOverlay }) {
                   setWeekdays([date ? dateFromKey(date).getDay() : new Date().getDay()]);
                 }
               }} /></ChoicePopup>}
-            {openChoice === 'color' && !formLocked && <ColorOptions title="Cor da atividade" value={colorId}
-              onClose={() => setOpenChoice(null)} onChange={(value) => { setColorId(value); setOpenChoice(null); }} />}
             {Platform.OS === 'web' && reminderMinutes !== null && <Text style={styles.reminderHint}>Os lembretes são exibidos no aplicativo do celular.</Text>}
             {Platform.OS !== 'web' && reminderMinutes !== null && frequency !== 'none' && <Text style={styles.reminderHint}>Abra o aplicativo periodicamente para renovar os lembretes das próximas ocorrências.</Text>}
             {(!editing?.seriesId || editScope === 'following') && !editing?.completed && <RecurrenceOptions
@@ -819,13 +827,13 @@ export function TaskSession({ overlay }: { overlay?: TaskOverlay }) {
               onBusyChange={setNoteBusy} onDraftChange={setNoteHasDraft} />}
             {historyLoading && <Text accessibilityLiveRegion="polite" style={styles.description}>Carregando histórico da rotina…</Text>}
             {historyError && <Text accessibilityRole="alert" style={styles.missed}>{historyError}</Text>}
-            {editing?.seriesId && <Pressable accessibilityRole="button" accessibilityLabel="Ver histórico da rotina" accessibilityState={{ busy: historyLoading, disabled: formLocked || historyLoading }} disabled={formLocked || historyLoading} style={styles.historyLink} onPress={() => void openHistory()}>
-              <FontAwesome name="history" size={15} color={palette.secondary} /><Text style={styles.clearDateText}>Ver histórico da rotina</Text>
-            </Pressable>}
             </>}
+            {openChoice === 'color' && !formLocked && <ColorOptions title="Cor da atividade" value={colorId}
+              onClose={() => setOpenChoice(null)} onChange={(value) => { setColorId(value); setOpenChoice(null); }} />}
           </ScrollView>
           {visible && !routineHistory && editing?.status !== 'cancelled' && <SafeAreaView edges={['bottom']} style={styles.saveFooter}>
-            <PrimaryButton label={routineEdit ? 'Salvar rotina' : editing ? 'Salvar alterações' : 'Salvar atividade'} onPress={() => void save()} loading={saving} disabled={noteBusy || historyLoading} />
+            <IconActionButton label={routineEdit ? 'Salvar rotina' : editing ? 'Salvar alterações' : 'Salvar atividade'} icon="save"
+              onPress={() => void save()} busy={saving} disabled={noteBusy || historyLoading} large />
           </SafeAreaView>}
         </KeyboardAvoidingView>
       </Modal>
@@ -860,16 +868,20 @@ const createStyles = (palette: Palette) => StyleSheet.create({
   modalHeader: { minHeight: 58, backgroundColor: palette.chrome, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   modalTitle: { flex: 1, textAlign: 'center', color: palette.onChrome, fontSize: 17, fontWeight: '700' },
   headerAction: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  cancel: { color: palette.onChrome, fontSize: 14 },
   form: { flexGrow: 1, padding: 16, paddingBottom: 24 },
   titleInput: { fontSize: 17, fontWeight: '600', minHeight: 46 },
   descriptionInput: { fontSize: 15, lineHeight: 21, minHeight: 76 },
-  settingsBar: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 58, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, backgroundColor: palette.raised },
+  settingsRow: { flexDirection: 'row', alignItems: 'stretch', gap: 10 },
+  historyControl: { width: 48, minHeight: 58, borderRadius: 10, backgroundColor: palette.raised, alignItems: 'center', justifyContent: 'center' },
+  settingsBar: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 58, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, backgroundColor: palette.raised },
   settingsLabel: { flex: 1, gap: 3 },
   settingsTitle: { color: palette.text, fontSize: 14, fontWeight: '600' },
   settingsSummary: { color: palette.muted, fontSize: 12 },
   settingsContent: { paddingTop: 16, paddingBottom: 4, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.border },
-  saveFooter: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 10, backgroundColor: palette.surface, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.border },
+  saveFooter: { alignItems: 'flex-end', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 8, backgroundColor: palette.surface, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.border },
+  titleRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 10 },
+  titleColor: { minHeight: 46, minWidth: 58, marginBottom: 14, paddingHorizontal: 8, borderRadius: 12, backgroundColor: palette.raised,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 },
   label: { color: palette.text, fontSize: 14, fontWeight: '600', marginBottom: 8 },
   subjectChoices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 },
   subjectChoice: { maxWidth: '100%', borderWidth: 1, borderColor: palette.inputBorder, borderRadius: 18, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: palette.surface },

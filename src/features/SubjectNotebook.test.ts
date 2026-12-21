@@ -299,7 +299,7 @@ it('asks before completing on Home, keeps completed tasks last and opens the exa
   expect(screen.getByLabelText('Título da atividade').props.value).toBe('Primeira tarefa');
   expect(listTaskNotes).toHaveBeenCalledWith(mockDb, 'guest', 'first');
   expect(mockPush).not.toHaveBeenCalled();
-  await fireEvent.press(screen.getByText('Voltar'));
+  await fireEvent.press(screen.getByRole('button', { name: 'Voltar' }));
   expect(screen.queryByText('Editar atividade')).toBeNull();
   expect(screen.getByRole('button', { name: 'Abrir atividade Primeira tarefa' })).toBeTruthy();
 });

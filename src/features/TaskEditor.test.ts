@@ -112,7 +112,7 @@ it('loads distant dates without opening records and only opens the chosen date f
   expect(openRoutineDate).toHaveBeenCalledWith(mockDb, 'guest', 'daily', date, date);
   expect(await screen.findByText('Editar atividade')).toBeTruthy();
   expect(listTaskNotes).toHaveBeenLastCalledWith(mockDb, 'guest', distant.id);
-  await fireEvent.press(screen.getByText('Voltar'));
+  await fireEvent.press(screen.getByRole('button', { name: 'Voltar' }));
   expect(await screen.findByRole('button', { name: `Editar ocorrência de ${formatDateDisplay(date)}` })).toBeTruthy();
 });
 
@@ -134,9 +134,9 @@ it('opens routine details from one card and returns to the expanded dates after 
   await fireEvent.press(screen.getByRole('button', { name: `Editar ocorrência de ${formatDateDisplay(overdue.dueDate)}` }));
   expect(screen.getByText('Editar atividade')).toBeTruthy();
   expect(listTaskNotes).toHaveBeenLastCalledWith(mockDb, 'guest', overdue.id);
-  await fireEvent.press(screen.getByText('Voltar'));
+  await fireEvent.press(screen.getByRole('button', { name: 'Voltar' }));
   expect(screen.getByRole('button', { name: 'Ocultar ocorrências' })).toBeTruthy();
-  await fireEvent.press(screen.getByText('Voltar'));
+  await fireEvent.press(screen.getByRole('button', { name: 'Voltar' }));
   expect(screen.queryByText('Atrasadas')).toBeNull();
   expect(screen.getAllByText('Revisar capítulo')).toHaveLength(1);
 });
@@ -165,7 +165,7 @@ it('updates the overdue count and featured date without closing details, then op
   jest.mocked(listTasks).mockResolvedValueOnce([{ ...first, status: 'completed', completed: true }]);
   await fireEvent.press(screen.getByRole('button', { name: 'Ver histórico da rotina' }));
   expect(await screen.findByText('Concluída')).toBeTruthy();
-  await fireEvent.press(screen.getByText('Voltar'));
+  await fireEvent.press(screen.getByRole('button', { name: 'Voltar' }));
   expect(screen.getByText('Nenhuma ocorrência pendente')).toBeTruthy();
 });
 
@@ -251,7 +251,7 @@ it.each(['delete', 'cancel', 'following'])('suppresses an old %s error after foc
 
 it('ignores a confirmation after closing and reopening the activity form', async () => {
   const confirm = await prepareChange('delete');
-  await fireEvent.press(screen.getByText('Voltar'));
+  await fireEvent.press(screen.getByRole('button', { name: 'Voltar' }));
   await fireEvent.press(screen.getByRole('button', { name: 'Editar atividade Revisar capítulo' }));
   await act(async () => { confirm(); });
   expect(deleteTask).not.toHaveBeenCalled();
@@ -335,7 +335,7 @@ it('opens the existing form from the footer when the activities list is empty', 
   await fireEvent.press(screen.getByRole('button', { name: 'Adicionar atividade' }));
   expect(screen.getByLabelText('Título da atividade').props.value).toBe('');
   expect(screen.getByRole('button', { name: 'Salvar atividade' })).toBeTruthy();
-  await fireEvent.press(screen.getByText('Voltar'));
+  await fireEvent.press(screen.getByRole('button', { name: 'Voltar' }));
   await fireEvent.press(screen.getByText('Ver histórico'));
   await screen.findByText('Nenhuma atividade no histórico');
   expect(screen.getByRole('button', { name: 'Adicionar atividade' })).toBeEnabled();
@@ -392,8 +392,8 @@ it('shows pending routine history, prevents duplicate reads and ignores the resu
   const calls = jest.mocked(listTasks).mock.calls.length;
   await fireEvent.press(screen.getByRole('button', { name: 'Ver histórico da rotina' }));
   expect(listTasks).toHaveBeenCalledTimes(calls);
-  await fireEvent.press(screen.getByText('Voltar'));
-  await fireEvent.press(screen.getByText('Voltar'));
+  await fireEvent.press(screen.getByRole('button', { name: 'Voltar' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Voltar' }));
   await fireEvent.press(screen.getByRole('button', { name: 'Abrir rotina Outra rotina' }));
   await fireEvent.press(screen.getByRole('button', { name: 'Editar ocorrência em destaque' }));
   await act(async () => { finish([{ ...mockTask, recurrenceRootId: 'root' }]); });
@@ -569,9 +569,9 @@ it('dismisses one selector before opening another', async () => {
   expect(screen.getByRole('radio', { name: 'Diária' })).toBeTruthy();
 });
 
-it('keeps the color palette closed until requested and saves the chosen color', async () => {
+it('opens the color palette with settings collapsed and saves the chosen color', async () => {
   await openTask();
-  await fireEvent.press(screen.getByRole('button', { name: 'Configurações da atividade' }));
+  expect(screen.getByRole('button', { name: 'Configurações da atividade' }).props.accessibilityState.expanded).toBe(false);
   expect(screen.queryByLabelText('Cor blue')).toBeNull();
   await fireEvent.press(screen.getByRole('button', { name: 'Escolher cor da atividade' }));
   await fireEvent.press(screen.getByLabelText('Cor blue'));
@@ -599,7 +599,7 @@ it('keeps a note draft when toggling settings and still guards against closing w
   await fireEvent.press(screen.getByRole('button', { name: 'Configurações da atividade' }));
   await fireEvent.press(screen.getByRole('button', { name: 'Configurações da atividade' }));
   expect(screen.getByLabelText('Nova anotação de andamento').props.value).toBe('Anotação em andamento');
-  await fireEvent.press(screen.getByText('Voltar'));
+  await fireEvent.press(screen.getByRole('button', { name: 'Voltar' }));
   expect(Alert.alert).toHaveBeenCalledWith('Descartar anotação não salva?', expect.any(String), expect.any(Array));
 });
 
@@ -608,7 +608,7 @@ it.each(['current', 'blur', 'account', 'form'])('limits a draft-discard confirma
   await openTask();
   await fireEvent.press(screen.getByRole('button', { name: 'Nova anotação' }));
   await fireEvent.changeText(screen.getByLabelText('Nova anotação de andamento'), 'Rascunho preservado');
-  await fireEvent.press(screen.getByText('Voltar'));
+  await fireEvent.press(screen.getByRole('button', { name: 'Voltar' }));
   const discard = jest.mocked(Alert.alert).mock.calls.at(-1)![2]![1].onPress!;
   if (exit === 'blur' || exit === 'account') await leaveSession(exit);
   if (exit === 'account') await fireEvent.press(await screen.findByRole('button', { name: 'Editar atividade Revisar capítulo' }));

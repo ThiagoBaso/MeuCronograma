@@ -336,6 +336,8 @@ As regras abaixo estão implementadas; a validação no aparelho e na nuvem real
 
 ## Cards de andamento: anotações livres
 
+**Ajuste de 21/12:** título e cor lado a lado no editor de atividade, navegação por seta e salvamento por ícone no rodapé direito. O histórico da rotina usa apenas um ícone ao lado da barra de Configurações, que ocupa o espaço restante da linha. Os cards de andamento têm data e ações compactas no topo; criar e editar o texto abre um popup, com o rótulo pequeno “Andamento”, cancelar à esquerda, salvar à direita e preservação do rascunho novo ao fechar.
+
 O usuário aprovou e autorizou anotações livres em cards dentro dos detalhes de uma atividade para registrar seu andamento, inclusive em atividades recorrentes. A terceira etapa está implementada.
 
 - Registros de andamento com texto, data e hora, apresentados em cards dos mais recentes para os mais antigos dentro da atividade.
