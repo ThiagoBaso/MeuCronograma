@@ -261,7 +261,7 @@ it('syncs offline themes from a visitor and keeps each device selection independ
 it('upgrades existing themes with automatic advanced colors', async () => {
   await migrateDatabase(db);
   const id = await saveCustomTheme(db, ownerId, { name: 'Tema existente', base: 'dark', colors: DARK_COLORS });
-  sqlite.exec('ALTER TABLE custom_themes DROP COLUMN advanced_colors; PRAGMA user_version = 16;');
+  sqlite.exec('ALTER TABLE custom_themes DROP COLUMN advanced_colors; ALTER TABLE subjects DROP COLUMN custom_color; ALTER TABLE tasks DROP COLUMN custom_color; ALTER TABLE task_series DROP COLUMN custom_color; PRAGMA user_version = 16;');
   await migrateDatabase(db);
   const [theme] = await listCustomThemes(db, ownerId);
   expect(theme).toEqual({ id, name: 'Tema existente', base: 'dark', colors: { ...DARK_COLORS, advanced: {} } });
@@ -291,6 +291,38 @@ it('stores and synchronizes reminder settings for individual and recurring activ
   await synchronizeAccount(db, 'user', ownerId, remote.client);
   expect(remote.getRows('tasks').find((task) => task.id === id)?.reminder_minutes).toBe(30);
   expect(remote.getRows('task_series')[0].reminder_minutes).toBe(15);
+});
+
+it('preserves custom colors in schedules, recurrence, backups and sync without changing legacy payloads', async () => {
+  jest.useFakeTimers().setSystemTime(new Date(2026, 11, 20, 8));
+  await migrateDatabase(db);
+  const subjectId = await saveSubjectWithSchedule(db, ownerId, { name: 'Biologia', kind: 'academic', colorId: '#128A9B' },
+    [{ weekday: 0, startTime: '19:00', endTime: '20:00', room: '' }], []);
+  await saveRecurringTask(db, ownerId, { title: 'Revisão', description: '', subjectId, colorId: '#AB12CF', dueDate: '2026-12-20' },
+    { frequency: 'daily', weekdays: [], startDate: '2026-12-20', endDate: '2026-12-21', anchorDate: '2026-12-20', missedPolicy: 'carry' });
+  expect((await listDaySchedule(db, ownerId, 0))[0].subjectColorId).toBe('#128A9B');
+  expect((await listTasks(db, ownerId)).map((task) => task.colorId)).toEqual(['#AB12CF', '#AB12CF']);
+  const backup = await captureBackup(db, ownerId);
+  expect(backup.tables.subjects[0].custom_color).toBe('#128A9B');
+  expect(backup.tables.task_series[0].custom_color).toBe('#AB12CF');
+  const remote = createRemoteStore();
+  await synchronizeAccount(db, 'user', ownerId, remote.client);
+  expect(remote.getRows('subjects')[0]).toMatchObject({ id: subjectId, color_id: 'blue' });
+  expect(remote.getRows('subjects')[0]).not.toHaveProperty('custom_color');
+  expect(remote.getRows('record_custom_colors')).toContainEqual(expect.objectContaining({ id: subjectId, color: '#128A9B', user_id: 'user' }));
+  const secondSqlite = new DatabaseSync(':memory:');
+  try {
+    const second = connection(secondSqlite);
+    await migrateDatabase(second);
+    await synchronizeAccount(second, 'user', 'empty-guest', remote.client);
+    expect((await getSubject(second, 'user', subjectId))?.colorId).toBe('#128A9B');
+    expect((await listTasks(second, 'user')).every((task) => task.colorId === '#AB12CF')).toBe(true);
+    jest.setSystemTime(new Date(2026, 11, 20, 9));
+    await saveSubject(db, 'user', { id: subjectId, name: 'Biologia', colorId: 'blue' });
+    await synchronizeAccount(db, 'user', ownerId, remote.client);
+    await synchronizeAccount(second, 'user', 'empty-guest', remote.client);
+    expect((await getSubject(second, 'user', subjectId))?.colorId).toBe('blue');
+  } finally { secondSqlite.close(); }
 });
 
 it('upgrades backup tracking and its queue index atomically, preserving attachments, notes and pending work', async () => {
@@ -332,7 +364,7 @@ it('rolls back the backup confirmation migration and can apply it again without 
   expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 11 });
   await migrateDatabase(db); await migrateDatabase(db);
   expect(sqlite.prepare('SELECT * FROM backup_imports').all()).toHaveLength(1);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 17 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 18 });
 });
 
 it('retries an interrupted attachment transfer migration without losing notes, files or queued edits', async () => {
@@ -873,14 +905,14 @@ it('upgrades v1 without losing tasks, completed/deleted state, schedules or pend
   await migrateDatabase(db);
   expect(sqlite.prepare('SELECT * FROM tasks ORDER BY id').all()).toEqual(
     tasksBefore.map((task) => ({ ...task, due_time: null, series_id: null, recurrence_root_id: null,
-      occurrence_date: null, is_override: 0, missed_policy: 'carry', completed_at: null, reminder_minutes: null })),
+      occurrence_date: null, is_override: 0, missed_policy: 'carry', completed_at: null, reminder_minutes: null, custom_color: null })),
   );
   expect(await listSubjects(db, ownerId)).toEqual([
     expect.objectContaining({ kind: 'academic', archivedAt: null, schedule: [expect.objectContaining({ id: 'slot' })] }),
   ]);
   expect(sqlite.prepare('SELECT * FROM sync_queue').all()).toHaveLength(1);
   expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 17 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 18 });
 });
 
 it('creates, edits and completes tasks without a discipline or date; sorts undated tasks last', async () => {
@@ -913,7 +945,7 @@ it('rolls back an interrupted upgrade so the existing database can be upgraded a
   expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 1 });
   expect(sqlite.prepare('PRAGMA table_info(subjects)').all().some((column) => column.name === 'kind')).toBe(false);
   await migrateDatabase(db);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 17 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 18 });
 });
 
 it('archives/restores without touching activities, schedules or their historical links', async () => {
@@ -1446,10 +1478,10 @@ it('upgrades v3 with all existing tasks and sync entries preserved, without crea
   expect(sqlite.prepare("SELECT name FROM sqlite_master WHERE name='task_notes'").all()).toEqual([]);
   await migrateDatabase(db);
   await migrateDatabase(db);
-  expect(sqlite.prepare('SELECT * FROM tasks').all()).toEqual(tasksBefore.map((task) => ({ ...task, reminder_minutes: null })));
+  expect(sqlite.prepare('SELECT * FROM tasks').all()).toEqual(tasksBefore.map((task) => ({ ...task, reminder_minutes: null, custom_color: null })));
   expect(sqlite.prepare('SELECT * FROM sync_queue').all()).toEqual(queueBefore);
   expect(sqlite.prepare('SELECT * FROM task_notes').all()).toEqual([]);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 17 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 18 });
 });
 
 it('stores titled class notes independently for each discipline and preserves text formatting on edit', async () => {
@@ -1836,9 +1868,9 @@ it('migrates v4 to v5 without losing activities, progress notes or pending sync 
   expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 });
   await migrateDatabase(db);
   await migrateDatabase(db);
-  expect(sqlite.prepare('SELECT * FROM tasks').all()).toEqual(tasks.map((task) => ({ ...task, reminder_minutes: null })));
+  expect(sqlite.prepare('SELECT * FROM tasks').all()).toEqual(tasks.map((task) => ({ ...task, reminder_minutes: null, custom_color: null })));
   expect(sqlite.prepare('SELECT * FROM task_notes').all()).toEqual(notes);
   expect(sqlite.prepare('SELECT * FROM sync_queue ORDER BY entity_id').all()).toEqual(queue);
   expect(await listSubjectNotes(db, ownerId, subjectId)).toEqual([]);
-  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 17 });
+  expect(sqlite.prepare('PRAGMA user_version').get()).toEqual({ user_version: 18 });
 });

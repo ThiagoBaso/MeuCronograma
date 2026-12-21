@@ -3,8 +3,11 @@ import { Alert } from 'react-native';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import TasksScreen from '@/app/(tabs)/tasks';
 import { deleteTask, listTasks, saveTask, setTaskCompleted } from '@/data/repositories';
-import { saveRecurringTask, stopRecurringTask } from '@/data/recurringTasks';
+import { getRoutineForEdit, listRoutineDates, openRoutineDate, saveRecurringTask, stopRecurringTask, updateRoutine } from '@/data/recurringTasks';
+import { shiftDateKey } from '@/data/recurrence';
 import { requestReminderPermission, reconcileReminders } from '@/features/reminders';
+import { formatDateDisplay, localDateKey } from '@/data/time';
+import { listTaskNotes } from '@/data/taskNotes';
 import type { TaskWithSubject } from '@/types/domain';
 
 const mockDb = {};
@@ -44,6 +47,7 @@ jest.mock('@/data/repositories', () => ({
 jest.mock('@/data/recurringTasks', () => ({
   refreshRecurringTasks: jest.fn(async () => undefined), saveRecurringTask: jest.fn(async () => undefined),
   stopRecurringTask: jest.fn(async () => undefined),
+  getRoutineForEdit: jest.fn(), updateRoutine: jest.fn(async () => undefined), listRoutineDates: jest.fn(), openRoutineDate: jest.fn(),
 }));
 jest.mock('@/data/taskNotes', () => ({
   listTaskNotes: jest.fn(async () => [{ id: 'note', taskId: 'task', text: 'Já revisei a primeira parte.',
@@ -57,9 +61,138 @@ beforeEach(() => {
 });
 afterEach(() => jest.restoreAllMocks());
 
+function dailyOccurrences(offsets: number[]) {
+  const today = new Date();
+  return offsets.map((offset) => {
+    const date = localDateKey(new Date(today.getFullYear(), today.getMonth(), today.getDate() + offset));
+    return { ...mockTask, id: `daily-${offset}`, recurrenceRootId: 'daily', seriesId: 'series', dueDate: date, occurrenceDate: date };
+  });
+}
+
+it('edits the base rule even when the featured date has a custom title', async () => {
+  const [featured] = dailyOccurrences([0]);
+  const date = localDateKey();
+  const draft = {
+    rootId: 'daily', seriesId: 'series', updatedAt: featured.updatedAt,
+    input: { title: 'Título da regra', description: '', colorId: featured.colorId, subjectId: null, dueDate: date },
+    rule: { frequency: 'daily' as const, weekdays: [], startDate: date, anchorDate: date, endDate: null, missedPolicy: 'carry' as const },
+  };
+  jest.mocked(listTasks).mockResolvedValueOnce([{ ...featured, title: 'Só hoje', isOverride: true }]);
+  jest.mocked(getRoutineForEdit).mockResolvedValueOnce(draft);
+  await render(createElement(TasksScreen));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Abrir rotina Só hoje' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Editar rotina' }));
+  expect(screen.getByLabelText('Título da atividade').props.value).toBe('Título da regra');
+  await fireEvent.changeText(screen.getByLabelText('Título da atividade'), 'Novo nome');
+  await fireEvent.press(screen.getByRole('button', { name: 'Salvar rotina' }));
+  expect(updateRoutine).toHaveBeenCalledWith(mockDb, 'guest', draft, expect.objectContaining({ title: 'Novo nome' }), expect.objectContaining({ frequency: 'daily' }));
+  expect(saveRecurringTask).not.toHaveBeenCalled();
+  expect(await screen.findByText('Detalhes da rotina')).toBeTruthy();
+});
+
+it('loads distant dates without opening records and only opens the chosen date for editing', async () => {
+  const [featured, distant] = dailyOccurrences([0, 61]);
+  const date = distant.dueDate;
+  const preview = { date, occurrenceDate: date, title: featured.title, time: null, taskId: null };
+  jest.mocked(listTasks).mockResolvedValueOnce([featured]);
+  jest.mocked(listRoutineDates).mockResolvedValueOnce({ occurrences: [], hasLaterDates: true })
+    .mockResolvedValue({ occurrences: [preview], hasLaterDates: true });
+  jest.mocked(openRoutineDate).mockResolvedValueOnce({ id: distant.id, changed: true });
+  await render(createElement(TasksScreen));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Abrir rotina Revisar capítulo' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Ver todas as ocorrências' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Ver próximas datas' }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Próximo período' }));
+  expect(listRoutineDates).toHaveBeenLastCalledWith(mockDb, 'guest', 'daily', shiftDateKey(localDateKey(), 61), shiftDateKey(localDateKey(), 90));
+  expect(openRoutineDate).not.toHaveBeenCalled();
+  jest.mocked(listTasks).mockResolvedValueOnce([distant]);
+  await fireEvent.press(await screen.findByRole('button', { name: `Editar ocorrência de ${formatDateDisplay(date)}` }));
+  expect(openRoutineDate).toHaveBeenCalledWith(mockDb, 'guest', 'daily', date, date);
+  expect(await screen.findByText('Editar atividade')).toBeTruthy();
+  expect(listTaskNotes).toHaveBeenLastCalledWith(mockDb, 'guest', distant.id);
+  await fireEvent.press(screen.getByText('Voltar'));
+  expect(await screen.findByRole('button', { name: `Editar ocorrência de ${formatDateDisplay(date)}` })).toBeTruthy();
+});
+
+it('opens routine details from one card and returns to the expanded dates after editing an occurrence', async () => {
+  const occurrences = dailyOccurrences([-2, -1, 0, 1]);
+  jest.mocked(listTasks).mockResolvedValueOnce(occurrences);
+  await render(createElement(TasksScreen));
+  expect(await screen.findByText('2 atrasos')).toBeTruthy();
+  expect(screen.getAllByText('Revisar capítulo')).toHaveLength(1);
+  expect(screen.getByText('1 atividade pendente')).toBeTruthy();
+  expect(screen.queryByText('Ver datas')).toBeNull();
+  expect(screen.queryByLabelText('Concluir Revisar capítulo')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Abrir rotina Revisar capítulo' }));
+  expect(screen.getByText('Ocorrência de hoje')).toBeTruthy();
+  expect(screen.queryByText('Atrasadas')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Ver todas as ocorrências' }));
+  for (const heading of ['Atrasadas', 'Hoje', 'Próximas']) expect(screen.getByRole('header', { name: heading })).toBeTruthy();
+  const overdue = occurrences[0];
+  await fireEvent.press(screen.getByRole('button', { name: `Editar ocorrência de ${formatDateDisplay(overdue.dueDate)}` }));
+  expect(screen.getByText('Editar atividade')).toBeTruthy();
+  expect(listTaskNotes).toHaveBeenLastCalledWith(mockDb, 'guest', overdue.id);
+  await fireEvent.press(screen.getByText('Voltar'));
+  expect(screen.getByRole('button', { name: 'Ocultar ocorrências' })).toBeTruthy();
+  await fireEvent.press(screen.getByText('Voltar'));
+  expect(screen.queryByText('Atrasadas')).toBeNull();
+  expect(screen.getAllByText('Revisar capítulo')).toHaveLength(1);
+});
+
+it('updates the overdue count and featured date without closing details, then opens history after the last pending date', async () => {
+  const [first, second, today, tomorrow] = dailyOccurrences([-2, -1, 0, 1]);
+  jest.mocked(listTasks).mockResolvedValueOnce([first, second, today, tomorrow]);
+  await render(createElement(TasksScreen));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Abrir rotina Revisar capítulo' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Ver todas as ocorrências' }));
+  jest.mocked(listTasks).mockResolvedValueOnce([second, today, tomorrow]);
+  await fireEvent.press(screen.getByRole('button', { name: `Concluir ocorrência de ${formatDateDisplay(first.dueDate)}` }));
+  expect(setTaskCompleted).toHaveBeenLastCalledWith(mockDb, 'guest', first.id, true);
+  expect((await screen.findAllByText('1 atraso')).length).toBeGreaterThan(0);
+  jest.mocked(listTasks).mockResolvedValueOnce([second, tomorrow]);
+  await fireEvent.press(screen.getByRole('button', { name: 'Concluir ocorrência em destaque' }));
+  expect(setTaskCompleted).toHaveBeenLastCalledWith(mockDb, 'guest', today.id, true);
+  expect(await screen.findByText('Próxima ocorrência')).toBeTruthy();
+  jest.mocked(listTasks).mockResolvedValueOnce([second]);
+  await fireEvent.press(screen.getByRole('button', { name: 'Concluir ocorrência em destaque' }));
+  expect(setTaskCompleted).toHaveBeenLastCalledWith(mockDb, 'guest', tomorrow.id, true);
+  expect(await screen.findByText('Ocorrência atrasada mais antiga')).toBeTruthy();
+  jest.mocked(listTasks).mockResolvedValueOnce([]);
+  await fireEvent.press(screen.getByRole('button', { name: 'Concluir ocorrência em destaque' }));
+  expect(await screen.findByText('Nenhuma ocorrência pendente')).toBeTruthy();
+  jest.mocked(listTasks).mockResolvedValueOnce([{ ...first, status: 'completed', completed: true }]);
+  await fireEvent.press(screen.getByRole('button', { name: 'Ver histórico da rotina' }));
+  expect(await screen.findByText('Concluída')).toBeTruthy();
+  await fireEvent.press(screen.getByText('Voltar'));
+  expect(screen.getByText('Nenhuma ocorrência pendente')).toBeTruthy();
+});
+
+it('keeps the exact occurrence available after a failed completion and retries only the read after a committed completion', async () => {
+  const [today, tomorrow] = dailyOccurrences([0, 1]);
+  jest.mocked(listTasks).mockResolvedValueOnce([today, tomorrow]);
+  jest.mocked(setTaskCompleted).mockRejectedValueOnce(new Error('write error'));
+  await render(createElement(TasksScreen));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Abrir rotina Revisar capítulo' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Concluir ocorrência em destaque' }));
+  expect(Alert.alert).toHaveBeenCalledWith('Não foi possível atualizar', 'Tente novamente.', undefined);
+  expect(screen.getByText('Ocorrência de hoje')).toBeTruthy();
+  jest.mocked(listTasks).mockRejectedValueOnce(new Error('read error'));
+  await fireEvent.press(screen.getByRole('button', { name: 'Concluir ocorrência em destaque' }));
+  expect(await screen.findByText('Não foi possível atualizar as ocorrências.')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Concluir ocorrência em destaque' })).toBeDisabled();
+  jest.mocked(listTasks).mockResolvedValueOnce([tomorrow]);
+  const retry = screen.getAllByRole('button', { name: 'Tentar novamente' }).at(-1)!;
+  await fireEvent.press(retry);
+  expect(await screen.findByText('Próxima ocorrência')).toBeTruthy();
+  expect(setTaskCompleted).toHaveBeenCalledTimes(2);
+  expect(setTaskCompleted).toHaveBeenLastCalledWith(mockDb, 'guest', today.id, true);
+});
+
 async function openTask() {
   await render(createElement(TasksScreen));
   await fireEvent.press(await screen.findByText('Revisar capítulo'));
+  const editOccurrence = screen.queryByRole('button', { name: 'Editar ocorrência em destaque' });
+  if (editOccurrence) await fireEvent.press(editOccurrence);
   await screen.findByText('Já revisei a primeira parte.');
 }
 
@@ -192,17 +325,18 @@ it.each([
   expect(jest.mocked(Alert.alert).mock.calls.at(-1)?.slice(0, 2)).toEqual(['Excluir atividade?', message]);
 });
 
-it('offers contextual creation only in the empty pending list and opens the existing form', async () => {
+it('opens the existing form from the footer when the activities list is empty', async () => {
   jest.mocked(listTasks).mockResolvedValueOnce([]).mockResolvedValueOnce([]);
   await render(createElement(TasksScreen));
   await screen.findByText('0 atividades pendentes');
-  await fireEvent.press(screen.getByRole('button', { name: 'Criar atividade' }));
+  expect(screen.queryByText('Criar atividade')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Adicionar atividade' }));
   expect(screen.getByLabelText('Título da atividade').props.value).toBe('');
   expect(screen.getByRole('button', { name: 'Salvar atividade' })).toBeTruthy();
   await fireEvent.press(screen.getByText('Voltar'));
   await fireEvent.press(screen.getByText('Ver histórico'));
   await screen.findByText('Nenhuma atividade no histórico');
-  expect(screen.queryByRole('button', { name: 'Criar atividade' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Adicionar atividade' })).toBeEnabled();
 });
 
 it('shows initial load failure in the summary instead of indefinite loading and allows retry', async () => {
@@ -257,7 +391,9 @@ it('shows pending routine history, prevents duplicate reads and ignores the resu
   await fireEvent.press(screen.getByRole('button', { name: 'Ver histórico da rotina' }));
   expect(listTasks).toHaveBeenCalledTimes(calls);
   await fireEvent.press(screen.getByText('Voltar'));
-  await fireEvent.press(screen.getByText('Outra rotina'));
+  await fireEvent.press(screen.getByText('Voltar'));
+  await fireEvent.press(screen.getByRole('button', { name: 'Abrir rotina Outra rotina' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Editar ocorrência em destaque' }));
   await act(async () => { finish([{ ...mockTask, recurrenceRootId: 'root' }]); });
   expect(screen.queryByText('Histórico da rotina')).toBeNull();
   expect(screen.getByLabelText('Título da atividade').props.value).toBe('Outra rotina');
@@ -340,6 +476,23 @@ it.each(['denied', 'error'])('distinguishes reminder permission %s after saving 
   expect(jest.mocked(Alert.alert).mock.calls.map((call) => call.slice(0, 2))).toContainEqual([result === 'denied' ? 'Notificações desativadas' : 'Não foi possível verificar as notificações', expect.stringContaining('A atividade foi salva')]);
   expect(jest.mocked(Alert.alert).mock.calls.some((call) => call[0] === 'Não foi possível salvar')).toBe(false);
   if (result === 'error') expect(jest.mocked(Alert.alert).mock.calls.some((call) => call[0] === 'Notificações desativadas')).toBe(false);
+});
+
+it('closes the editor and releases its controls while reminder scheduling is still pending', async () => {
+  await openTask();
+  await fireEvent.press(screen.getByRole('button', { name: 'Configurações da atividade' }));
+  await fireEvent.changeText(screen.getByPlaceholderText('HH:MM'), '0800');
+  await fireEvent.press(screen.getByRole('button', { name: 'Lembrete' }));
+  await fireEvent.press(screen.getByRole('radio', { name: 'No horário' }));
+  let finish!: (value: undefined) => void;
+  jest.mocked(reconcileReminders).mockImplementationOnce(() => new Promise<undefined>((resolve) => { finish = resolve; }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Salvar alterações' }));
+  expect(saveTask).toHaveBeenCalledTimes(1);
+  expect(reconcileReminders).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('button', { name: 'Salvar alterações' })).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Adicionar atividade' }));
+  expect(screen.getByRole('button', { name: 'Salvar atividade' })).toBeTruthy();
+  await act(async () => finish(undefined));
 });
 
 it('locks recurrence days, end date and missed-occurrence policy while saving', async () => {

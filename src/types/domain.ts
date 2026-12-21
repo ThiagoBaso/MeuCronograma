@@ -7,7 +7,23 @@ export const SUBJECT_COLORS = [
   { id: 'orange', value: '#D4670E' },
 ] as const;
 
-export type ColorId = (typeof SUBJECT_COLORS)[number]['id'];
+export type StandardColorId = (typeof SUBJECT_COLORS)[number]['id'];
+export type ColorId = StandardColorId | `#${string}`;
+
+export function isCustomColor(value: unknown): value is `#${string}` {
+  return typeof value === 'string' && /^#[0-9A-F]{6}$/i.test(value);
+}
+
+export function displayColor(color: ColorId | null | undefined, fallback: string): string {
+  return isCustomColor(color) ? color : SUBJECT_COLORS.find((item) => item.id === color)?.value ?? fallback;
+}
+
+export function storedColor(color: ColorId, fallback: StandardColorId): [StandardColorId, string | null] {
+  if (isCustomColor(color)) return [fallback, color.toUpperCase()];
+  const standard = SUBJECT_COLORS.find((item) => item.id === color);
+  if (!standard) throw new Error('Escolha uma cor válida.');
+  return [standard.id, null];
+}
 export type SubjectKind = 'academic' | 'everyday';
 export type RecurrenceFrequency = 'daily' | 'weekly' | 'monthly';
 export type MissedPolicy = 'carry' | 'close';

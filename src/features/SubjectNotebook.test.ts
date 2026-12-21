@@ -200,12 +200,13 @@ it('offers creation in the empty active disciplines list without changing the ar
   jest.mocked(listSubjects).mockResolvedValue([]);
   await render(createElement(SubjectsScreen));
   await screen.findByText('Sua rotina começa aqui');
-  await fireEvent.press(screen.getByRole('button', { name: 'Criar primeira disciplina' }));
+  expect(screen.queryByText('Criar disciplina')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Adicionar disciplina' }));
   expect(screen.getByText('Adicionar disciplina')).toBeTruthy();
   await fireEvent.press(screen.getByText('Cancelar'));
   await fireEvent.press(screen.getByText('Ver arquivadas'));
   expect(await screen.findByText('Nenhuma disciplina arquivada')).toBeTruthy();
-  expect(screen.queryByRole('button', { name: 'Criar primeira disciplina' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Adicionar disciplina' })).toBeNull();
 });
 
 it('announces a separate discipline read error and disables retry until the read ends', async () => {
@@ -345,7 +346,9 @@ it('searches note labels accent-insensitively and combines the label filter with
   expect(screen.getByText('Geometria')).toBeTruthy(); expect(screen.queryByText('Funções')).toBeNull();
   await fireEvent.changeText(screen.getByLabelText('Buscar anotações'), 'funcoes');
   expect(screen.getByText('Nenhuma anotação encontrada')).toBeTruthy();
-  await fireEvent.press(screen.getByRole('button', { name: 'Limpar busca e filtros' }));
+  expect(screen.queryByRole('button', { name: 'Limpar busca e filtros' })).toBeNull();
+  await fireEvent.changeText(screen.getByLabelText('Buscar anotações'), '');
+  await fireEvent.press(screen.getByRole('button', { name: 'Limpar filtro de etiqueta' }));
   expect(screen.getByText('Funções')).toBeTruthy();
   expect(screen.getByText('Geometria')).toBeTruthy();
   expect(screen.getByLabelText('Buscar anotações').props.value).toBe('');
@@ -1162,7 +1165,7 @@ it('reports an unavailable preview instead of leaving a spinner indefinitely', a
   expect(screen.queryByLabelText('Carregando versão')).toBeNull();
 });
 
-it('clears the global search and favorites together when no notes match', async () => {
+it('lets the user change the global search and favorites from their existing controls', async () => {
   jest.mocked(listNotebookNotes).mockResolvedValue([
     { ...mockNotes[0], subjectName: 'Matemática', subjectArchivedAt: null },
     { ...mockNotes[1], subjectName: 'Matemática', subjectArchivedAt: null },
@@ -1171,16 +1174,19 @@ it('clears the global search and favorites together when no notes match', async 
   await screen.findByText('Geometria');
   await fireEvent.press(screen.getByRole('button', { name: 'Favoritas' }));
   await fireEvent.changeText(screen.getByLabelText('Buscar em todas as anotações'), 'inexistente');
-  await fireEvent.press(screen.getByRole('button', { name: 'Limpar busca e filtros' }));
+  expect(await screen.findByText('Nenhuma anotação encontrada')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Limpar busca e filtros' })).toBeNull();
+  await fireEvent.changeText(screen.getByLabelText('Buscar em todas as anotações'), '');
+  await fireEvent.press(screen.getByRole('button', { name: 'Todas' }));
   expect(await screen.findByText('Geometria')).toBeTruthy();
   expect(screen.getByLabelText('Buscar em todas as anotações').props.value).toBe('');
 });
 
-it('offers disciplines for an empty notebook and explains favorites using the current menu', async () => {
+it('shows the empty notebook guidance without a shortcut and explains where to add favorites', async () => {
   jest.mocked(listNotebookNotes).mockResolvedValueOnce([]);
   await render(createElement(NotebooksScreen));
-  await fireEvent.press(await screen.findByRole('button', { name: 'Ir para disciplinas' }));
-  expect(mockPush).toHaveBeenCalledWith('/(tabs)/subjects');
+  expect(await screen.findByText('Seus cadernos começam nas disciplinas')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Ir para disciplinas' })).toBeNull();
   await fireEvent.press(screen.getByRole('button', { name: 'Favoritas' }));
   expect(screen.getByText('Abra o menu de três pontos de uma anotação e escolha “Adicionar aos favoritos”.')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Ir para disciplinas' })).toBeNull();

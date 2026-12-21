@@ -8,8 +8,45 @@ import { refreshRecurringTasks } from './recurringTasks';
 import { recordNoteVersion, type NoteSnapshot } from './noteVersions';
 import { SYNC_TABLES as TABLES, SYNC_PAGE_SIZE } from './syncTables';
 import { appearanceKey, colorChoicesKey, readThemeColorChoices } from './customThemes';
+import { isCustomColor } from '@/types/domain';
 
 type Table = keyof Database['public']['Tables'];
+type RemoteColor = Database['public']['Tables']['record_custom_colors']['Row'];
+type ColorIndex = Map<string, RemoteColor>;
+const colorTables = ['subjects', 'tasks', 'task_series'] as const;
+function keepsCustomColor(table: string): table is RemoteColor['entity_type'] {
+  return colorTables.some((value) => value === table);
+}
+const colorKey = (table: string, id: unknown) => `${table}:${String(id)}`;
+
+function matchedColor(colors: ColorIndex, table: Table, row: Record<string, unknown>): string | null {
+  const color = colors.get(colorKey(table, row.id));
+  return color && isCustomColor(color.color) && Date.parse(color.updated_at) === Date.parse(String(row.updated_at)) ? color.color : null;
+}
+
+async function fetchColors(client: SupabaseClient<Database>, userId: string): Promise<ColorIndex> {
+  const colors: ColorIndex = new Map();
+  for (const table of colorTables) {
+    let cursor: string | undefined;
+    for (;;) {
+      let query = client.from('record_custom_colors').select('id,user_id,entity_type,color,updated_at')
+        .eq('user_id', userId).eq('entity_type', table).order('id', { ascending: true }).limit(SYNC_PAGE_SIZE);
+      if (cursor) query = query.gt('id', cursor);
+      const { data, error } = await query;
+      if (error?.code === 'PGRST205') return colors;
+      if (error) throw error;
+      if (!data?.length) break;
+      for (const row of data) {
+        if (!row.id || (cursor && row.id <= cursor) || row.user_id !== userId || row.entity_type !== table) {
+          throw new Error('A nuvem retornou uma página de cores inválida.');
+        }
+        colors.set(colorKey(table, row.id), row);
+        cursor = row.id;
+      }
+    }
+  }
+  return colors;
+}
 
 interface QueueRow {
   entity_type: Table;
@@ -38,7 +75,7 @@ async function loadLocal(db: SQLiteDatabase, table: Table, id: string, ownerId: 
 }
 
 function remotePayload(row: SyncRow, userId: string): Record<string, unknown> {
-  const { owner_id: _ownerId, sync_version: _version, ...rest } = row;
+  const { owner_id: _ownerId, sync_version: _version, custom_color: _color, ...rest } = row;
   if (rest.completed !== undefined) rest.completed = Boolean(rest.completed);
   if (rest.is_override !== undefined) rest.is_override = Boolean(rest.is_override);
   return { ...rest, user_id: userId };
@@ -122,7 +159,7 @@ async function moveGuestRecords(db: SQLiteDatabase, guestOwnerId: string, userId
   });
 }
 
-async function pushPendingItem(db: SQLiteDatabase, client: SupabaseClient<Database>, userId: string, item: QueueRow): Promise<void> {
+async function pushPendingItem(db: SQLiteDatabase, client: SupabaseClient<Database>, userId: string, item: QueueRow, colors: ColorIndex): Promise<void> {
   const local = await loadLocal(db, item.entity_type, item.entity_id, userId);
   if (!local) {
     await localTransaction(db, () => db.runAsync(
@@ -140,15 +177,32 @@ async function pushPendingItem(db: SQLiteDatabase, client: SupabaseClient<Databa
   // Generated snapshots must never replace an explicit edit/completion from another device.
   const preserveRemoteOccurrence = item.entity_type === 'tasks' && Boolean(local.series_id) && !local.is_override &&
     (resolvedRemote?.is_override === true || resolvedRemote?.completed === true);
-  if (resolvedRemote && (preserveRemoteOccurrence || chooseConflictWinner(local.updated_at, String(resolvedRemote.updated_at)) === 'remote')) {
-    await applyRemoteRow(db, item.entity_type, resolvedRemote, userId, item.version);
-  } else {
+  const remoteWins = resolvedRemote && (preserveRemoteOccurrence || chooseConflictWinner(local.updated_at, String(resolvedRemote.updated_at)) === 'remote');
+  if (!remoteWins) {
     const upload = await client.from(item.entity_type as never)
       .upsert(remotePayload(local, userId) as never, { onConflict: 'id' }).select('*').single();
     if (upload.error) throw upload.error;
     resolvedRemote = upload.data as Record<string, unknown>;
-    await applyRemoteRow(db, item.entity_type, resolvedRemote, userId, item.version);
   }
+  if (!resolvedRemote) throw new Error('Não foi possível confirmar a alteração na nuvem.');
+  if (keepsCustomColor(item.entity_type)) {
+    const existingColor = matchedColor(colors, item.entity_type, resolvedRemote);
+    // If only the color upload failed previously, retry it for the same base edit.
+    if (isCustomColor(local.custom_color) && existingColor === null &&
+      Date.parse(local.updated_at) === Date.parse(String(resolvedRemote.updated_at)) && resolvedRemote.color_id === local.color_id) {
+      const row: RemoteColor = { id: local.id, user_id: userId, entity_type: item.entity_type,
+        color: local.custom_color.toUpperCase(), updated_at: local.updated_at };
+      const { data, error } = await client.from('record_custom_colors').upsert(row, { onConflict: 'user_id,entity_type,id' })
+        .select('id,user_id,entity_type,color,updated_at').single();
+      if (error) throw error;
+      if (data.id !== local.id || data.user_id !== userId || data.entity_type !== item.entity_type) {
+        throw new Error('Não foi possível confirmar a cor na nuvem.');
+      }
+      colors.set(colorKey(item.entity_type, local.id), data);
+    }
+    resolvedRemote = { ...resolvedRemote, custom_color: matchedColor(colors, item.entity_type, resolvedRemote) };
+  }
+  await applyRemoteRow(db, item.entity_type, resolvedRemote, userId, item.version);
 
   const latestLocal = await loadLocal(db, item.entity_type, item.entity_id, userId);
   if (!latestLocal || latestLocal.sync_version !== item.version) return;
@@ -158,7 +212,7 @@ async function pushPendingItem(db: SQLiteDatabase, client: SupabaseClient<Databa
   ));
 }
 
-async function pushPending(db: SQLiteDatabase, client: SupabaseClient<Database>, userId: string): Promise<void> {
+async function pushPending(db: SQLiteDatabase, client: SupabaseClient<Database>, userId: string, colors: ColorIndex): Promise<void> {
   for (const table of TABLES) {
     let cursor = '';
     while (true) {
@@ -168,7 +222,7 @@ async function pushPending(db: SQLiteDatabase, client: SupabaseClient<Database>,
         userId, table, cursor, SYNC_PAGE_SIZE,
       );
       if (pending.length === 0) break;
-      for (const item of pending) await pushPendingItem(db, client, userId, item);
+      for (const item of pending) await pushPendingItem(db, client, userId, item, colors);
       // A queue row can change while being uploaded. Its version guard keeps it
       // pending for the next pass; deleting rows cannot shift this ID cursor.
       cursor = pending[pending.length - 1].entity_id;
@@ -176,7 +230,7 @@ async function pushPending(db: SQLiteDatabase, client: SupabaseClient<Database>,
   }
 }
 
-async function pullRemote(db: SQLiteDatabase, client: SupabaseClient<Database>, userId: string): Promise<void> {
+async function pullRemote(db: SQLiteDatabase, client: SupabaseClient<Database>, userId: string, colors: ColorIndex): Promise<void> {
   for (const table of TABLES) {
     let cursor: string | null = null;
     while (true) {
@@ -188,7 +242,8 @@ async function pullRemote(db: SQLiteDatabase, client: SupabaseClient<Database>, 
       const rows = (response.data ?? []) as Record<string, unknown>[];
       // Do not stop on a short page: the server may enforce a smaller limit.
       if (rows.length === 0) break;
-      for (const remote of rows) {
+      for (const row of rows) {
+        const remote = keepsCustomColor(table) ? { ...row, custom_color: matchedColor(colors, table, row) } : row;
         if (typeof remote.id !== 'string' || (cursor !== null && remote.id <= cursor) || remote.user_id !== userId) {
           throw new Error('A nuvem retornou uma página de sincronização inválida. Tente novamente.');
         }
@@ -217,11 +272,12 @@ export async function synchronizeAccount(
   clientOverride?: SupabaseClient<Database> | null,
 ): Promise<void> {
   const client = getClient(clientOverride);
+  const colors = await fetchColors(client, userId);
   await moveGuestRecords(db, guestOwnerId, userId);
-  await pushPending(db, client, userId);
-  await pullRemote(db, client, userId);
+  await pushPending(db, client, userId, colors);
+  await pullRemote(db, client, userId, colors);
   await refreshRecurringTasks(db, userId);
-  await pushPending(db, client, userId);
+  await pushPending(db, client, userId, colors);
 }
 
 export async function getPendingCount(db: SQLiteDatabase, ownerId: string): Promise<number> {

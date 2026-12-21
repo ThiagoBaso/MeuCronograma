@@ -8,7 +8,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { useSQLiteContext } from 'expo-sqlite';
 import { listDaySchedule, listTasks } from '@/data/repositories';
 import { useAuth } from '@/features/auth/AuthProvider';
-import { SUBJECT_COLORS, type TaskWithSubject } from '@/types/domain';
+import { displayColor, type TaskWithSubject } from '@/types/domain';
 import { refreshRecurringTasks } from '@/data/recurringTasks';
 import { useTaskRefresh } from '@/features/useTaskRefresh';
 
@@ -86,7 +86,7 @@ export default function HomeScreen() {
       {schedule.length === 0 ? (
         <EmptyState title="Sem horários neste dia" description="Nenhuma disciplina tem horário programado para esta data." />
       ) : schedule.map((slot) => {
-        const color = SUBJECT_COLORS.find((item) => item.id === slot.subjectColorId)?.value ?? palette.accent;
+        const color = displayColor(slot.subjectColorId, palette.accent);
         return (
           <Pressable key={slot.id} accessibilityRole="button" accessibilityLabel={`Abrir disciplina ${slot.subjectName}`}
             onPress={() => router.push({ pathname: '/subjects/[id]', params: { id: slot.subjectId } })} style={styles.classCard}>
@@ -114,7 +114,7 @@ export default function HomeScreen() {
       {tasks.length === 0 ? (
         <Text style={styles.noTasks}>Nenhuma atividade pendente para esta data.</Text>
       ) : tasks.map((task) => {
-        const color = SUBJECT_COLORS.find((item) => item.id === task.colorId)?.value ?? palette.accent;
+        const color = displayColor(task.colorId, palette.accent);
         return (
           <View key={task.id} style={styles.taskCard}>
             <View style={[styles.taskDot, { backgroundColor: color }]} />

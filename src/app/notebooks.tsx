@@ -85,7 +85,7 @@ export default function NotebooksScreen() {
         {previousFilter && <Text accessibilityLiveRegion="polite" style={styles.subject}>
           {error && !refreshing ? 'A consulta falhou. A lista ainda mostra os resultados do filtro anterior.' : 'Exibindo os resultados do filtro anterior até atualizar a consulta.'}
         </Text>}
-        {results.length === 0 ? (!error && !refreshing && !previousFilter && <EmptyState title={labelId || query.trim() ? 'Nenhuma anotação encontrada' : favoritesOnly ? 'Nenhuma anotação favorita' : 'Seus cadernos começam nas disciplinas'}
+        {results.length === 0 ? (!error && !refreshing && !previousFilter && <EmptyState centered title={labelId || query.trim() ? 'Nenhuma anotação encontrada' : favoritesOnly ? 'Nenhuma anotação favorita' : 'Seus cadernos começam nas disciplinas'}
           description={labelId ? 'Experimente outra etiqueta ou altere os filtros.' : query.trim() ? 'Busque por título, trecho ou disciplina. Para etiquetas, use os filtros acima.' : favoritesOnly ? 'Abra o menu de três pontos de uma anotação e escolha “Adicionar aos favoritos”.' : 'Crie uma anotação dentro de uma disciplina.'} />
           ) : results.map((note) => <Pressable key={note.id} accessibilityRole="button"
             accessibilityLabel={`Abrir anotação ${note.title} de ${note.subjectName}`}
@@ -98,14 +98,6 @@ export default function NotebooksScreen() {
             </View>
             <FontAwesome name="angle-right" size={18} color={palette.muted} />
           </Pressable>)}
-        {results.length === 0 && !error && !refreshing && !previousFilter && !query.trim() && !labelId && !favoritesOnly && <Pressable accessibilityRole="button"
-          onPress={() => router.push('/(tabs)/subjects')} style={styles.emptyAction}>
-          <Text style={styles.retry}>Ir para disciplinas</Text>
-        </Pressable>}
-        {results.length === 0 && Boolean(query.trim() || labelId || favoritesOnly) && <Pressable accessibilityRole="button"
-          onPress={() => { setQuery(''); selectLabel(null); setFavoritesOnly(false); }}>
-          <Text style={styles.retry}>Limpar busca e filtros</Text>
-        </Pressable>}
       </ScrollView>}
   </View>;
 }
@@ -121,8 +113,7 @@ const createStyles = (palette: Palette) => StyleSheet.create({
   selected: { backgroundColor: palette.primary },
   filterText: { color: palette.text, fontSize: 13, fontWeight: '600' },
   selectedText: { color: palette.onPrimary },
-  results: { paddingHorizontal: 20, paddingBottom: 30 },
-  emptyAction: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },
+  results: { flexGrow: 1, paddingHorizontal: 20, paddingBottom: 30 },
   note: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 17, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.border },
   noteBody: { flex: 1, gap: 5 },
   noteTitle: { color: palette.text, fontSize: 16, fontWeight: '600' },

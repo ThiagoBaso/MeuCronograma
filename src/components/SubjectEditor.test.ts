@@ -42,6 +42,10 @@ it('validates and saves slots when creating an everyday discipline', async () =>
   await fireEvent.changeText(screen.getByPlaceholderText('Ex.: Alimentação, Exercícios, Trabalho'), 'Treino');
   expect(screen.queryByPlaceholderText('Nome do professor')).toBeNull();
   await fireEvent.press(screen.getByRole('button', { name: 'Adicionar horário' }));
+  expect(screen.getByPlaceholderText('19:00').props.value).toBe('');
+  expect(screen.getByPlaceholderText('20:00').props.value).toBe('');
+  await fireEvent.press(screen.getByRole('checkbox', { name: 'Seg' }));
+  await fireEvent.press(screen.getByRole('checkbox', { name: 'Qua' }));
   await fireEvent.changeText(screen.getByLabelText('Início'), '2030');
   await fireEvent.press(screen.getByRole('button', { name: 'Salvar disciplina' }));
   expect(jest.mocked(Alert.alert).mock.calls.at(-1)?.[0]).toBe('Horário inválido');
@@ -50,7 +54,8 @@ it('validates and saves slots when creating an everyday discipline', async () =>
   await fireEvent.changeText(screen.getByLabelText('Fim'), '2145');
   await fireEvent.press(screen.getByRole('button', { name: 'Salvar disciplina' }));
   expect(saveSubjectWithSchedule).toHaveBeenCalledWith(expect.anything(), 'guest', expect.objectContaining({ kind: 'everyday', name: 'Treino' }),
-    [{ weekday: 1, startTime: '20:30', endTime: '21:45', room: '' }], []);
+    [{ weekday: 1, startTime: '20:30', endTime: '21:45', room: '' },
+      { weekday: 3, startTime: '20:30', endTime: '21:45', room: '' }], []);
 });
 
 it('keeps the slots when switching discipline kind and removes only those explicitly deleted', async () => {
@@ -58,8 +63,8 @@ it('keeps the slots when switching discipline kind and removes only those explic
   jest.mocked(saveSubjectWithSchedule).mockResolvedValueOnce(subject.id);
   await render(createElement(SubjectEditor, { subject: { ...subject, schedule: [subject.schedule[0], second] }, onClose: jest.fn(), onSaved: jest.fn() }));
   await fireEvent.press(screen.getByRole('radio', { name: 'Cotidiano' }));
-  expect(screen.getAllByLabelText('Início')).toHaveLength(2);
-  await fireEvent.press(screen.getAllByLabelText('Remover horário')[1]);
+  expect(screen.getAllByLabelText('Início')).toHaveLength(1);
+  await fireEvent.press(screen.getByRole('checkbox', { name: 'Qua' }));
   await fireEvent.press(screen.getByRole('button', { name: 'Salvar disciplina' }));
   expect(saveSubjectWithSchedule).toHaveBeenCalledWith(expect.anything(), 'guest', expect.objectContaining({ kind: 'everyday', teacher: 'Ana' }),
     [expect.objectContaining({ id: 'slot' })], ['second']);

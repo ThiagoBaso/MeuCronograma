@@ -13,10 +13,27 @@ import { PrimaryButton } from './PrimaryButton';
 import { saveSubjectWithSchedule, setSubjectArchived } from '@/data/repositories';
 import { formatTimeInput } from '@/data/timeInput';
 import { useAuth } from '@/features/auth/AuthProvider';
-import type { ColorId, SubjectKind, SubjectWithSchedule } from '@/types/domain';
+import { displayColor, type ColorId, type SubjectKind, type SubjectWithSchedule } from '@/types/domain';
+import { addThemeColorChoice } from '@/data/customThemes';
 
 const WEEKDAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
-type SlotDraft = { id?: string; weekday: number; startTime: string; endTime: string; room: string };
+type SlotDraft = { weekdays: number[]; ids: Partial<Record<number, string>>; startTime: string; endTime: string; room: string };
+
+function scheduleDraft(subject?: SubjectWithSchedule): SlotDraft[] {
+  const drafts: SlotDraft[] = [];
+  for (const slot of subject?.schedule ?? []) {
+    const room = slot.room ?? '';
+    const draft = drafts.find((item) => item.startTime === slot.startTime && item.endTime === slot.endTime
+      && item.room === room && !item.weekdays.includes(slot.weekday));
+    if (draft) {
+      draft.weekdays.push(slot.weekday);
+      draft.ids[slot.weekday] = slot.id;
+    } else {
+      drafts.push({ weekdays: [slot.weekday], ids: { [slot.weekday]: slot.id }, startTime: slot.startTime, endTime: slot.endTime, room });
+    }
+  }
+  return drafts;
+}
 
 type SubjectEditorProps = {
   subject?: SubjectWithSchedule; onClose: () => void; onSaved: () => Promise<void> | void;
@@ -39,9 +56,8 @@ function SubjectEditorForm({ subject, onClose, onSaved }: SubjectEditorProps) {
   const [teacher, setTeacher] = useState(subject?.teacher ?? '');
   const [kind, setKind] = useState<SubjectKind>(subject?.kind ?? 'academic');
   const [colorId, setColorId] = useState<ColorId>(subject?.colorId ?? 'blue');
-  const [slots, setSlots] = useState<SlotDraft[]>(subject?.schedule.map((slot) => ({
-    id: slot.id, weekday: slot.weekday, startTime: slot.startTime, endTime: slot.endTime, room: slot.room ?? '',
-  })) ?? []);
+  const [colorOpen, setColorOpen] = useState(false);
+  const [slots, setSlots] = useState(() => scheduleDraft(subject));
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const active = useRef(true);
@@ -50,18 +66,24 @@ function SubjectEditorForm({ subject, onClose, onSaved }: SubjectEditorProps) {
   async function save() {
     if (!ownerId || !active.current || savingRef.current) return;
     if (!name.trim()) { Alert.alert('Falta o nome', 'Informe o nome da disciplina.'); return; }
+    if (slots.some((slot) => slot.weekdays.length === 0)) { Alert.alert('Falta o dia', 'Selecione pelo menos um dia para cada horário.'); return; }
     const invalidTime = slots.some((slot) => !/^([01]\d|2[0-3]):[0-5]\d$/.test(slot.startTime)
       || !/^([01]\d|2[0-3]):[0-5]\d$/.test(slot.endTime) || slot.startTime >= slot.endTime);
     if (invalidTime) { Alert.alert('Horário inválido', 'Use horários HH:MM e confira início e fim.'); return; }
 
     savingRef.current = true; setSaving(true);
     try {
-      const keptIds = new Set(slots.flatMap((slot) => slot.id ? [slot.id] : []));
+      const schedule = slots.flatMap(({ weekdays, ids, startTime, endTime, room }) =>
+        weekdays.map((weekday) => ({ id: ids[weekday], weekday, startTime, endTime, room })));
+      const keptIds = new Set(schedule.flatMap((slot) => slot.id ? [slot.id] : []));
       const removedIds = editing?.schedule.filter((slot) => !keptIds.has(slot.id)).map((slot) => slot.id) ?? [];
       await saveSubjectWithSchedule(db, ownerId, {
         id: editing?.id, name, teacher, colorId, kind,
-      }, slots, removedIds);
+      }, schedule, removedIds);
       if (!active.current) return;
+      if (!editing || editing.colorId !== colorId) {
+        void addThemeColorChoice(db, ownerId, displayColor(colorId, palette.primary)).catch(() => undefined);
+      }
       void syncNow().catch(() => undefined);
       onClose();
       try { await onSaved(); }
@@ -103,6 +125,17 @@ function SubjectEditorForm({ subject, onClose, onSaved }: SubjectEditorProps) {
     setSlots((current) => current.map((slot, itemIndex) => itemIndex === index ? { ...slot, ...patch } : slot));
   }
 
+  function toggleDay(index: number, weekday: number) {
+    if (savingRef.current) return;
+    setSlots((current) => current.map((slot, itemIndex) => {
+      if (itemIndex !== index) return slot;
+      const weekdays = slot.weekdays.includes(weekday)
+        ? slot.weekdays.filter((day) => day !== weekday)
+        : [...slot.weekdays, weekday];
+      return { ...slot, weekdays };
+    }));
+  }
+
   return (
       <Modal visible animationType="slide" onRequestClose={() => { if (!saving) onClose(); }}>
         <View style={styles.modal}>
@@ -129,23 +162,33 @@ function SubjectEditorForm({ subject, onClose, onSaved }: SubjectEditorProps) {
             </View>
             <FormField label="Nome da disciplina" value={name} editable={!saving} onChangeText={(value) => { if (!savingRef.current) setName(value); }} placeholder={kind === 'academic' ? 'Ex.: Engenharia de Software' : 'Ex.: Alimentação, Exercícios, Trabalho'} />
             {kind === 'academic' && <FormField label="Professor (opcional)" value={teacher} editable={!saving} onChangeText={(value) => { if (!savingRef.current) setTeacher(value); }} placeholder="Nome do professor" />}
-            <ColorOptions value={colorId} disabled={saving} onChange={(value) => { if (!savingRef.current) setColorId(value); }} />
+            <View style={styles.colorField}>
+              <Text style={styles.label}>Cor</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="Escolher cor da disciplina" disabled={saving}
+                accessibilityState={{ disabled: saving, expanded: colorOpen }} style={styles.colorControl} onPress={() => setColorOpen(true)}>
+                <View style={[styles.colorDot, { backgroundColor: displayColor(colorId, palette.primary) }]} />
+                <FontAwesome name="angle-down" size={16} color={palette.muted} />
+              </Pressable>
+            </View>
+            {colorOpen && !saving && <ColorOptions title="Cor da disciplina" value={colorId} onClose={() => setColorOpen(false)}
+              onChange={(value) => { setColorId(value); setColorOpen(false); }} />}
             <View style={styles.scheduleTitle}>
               <Text style={styles.heading}>Horários</Text>
               <Pressable accessibilityRole="button" accessibilityLabel="Adicionar horário" disabled={saving} style={styles.addTime} onPress={() => { if (!savingRef.current) setSlots((current) => [...current, {
-                weekday: 1, startTime: '19:00', endTime: '20:00', room: '',
+                weekdays: [], ids: {}, startTime: '', endTime: '', room: '',
               }]); }}>
                 <FontAwesome name="plus" size={14} color={palette.secondary} />
                 <Text style={styles.link}>Adicionar</Text>
               </Pressable>
             </View>
             {slots.map((slot, index) => (
-              <View key={slot.id ?? `new-${index}`} style={styles.slotCard}>
+              <View key={Object.values(slot.ids)[0] ?? `new-${index}`} style={styles.slotCard}>
                 <View style={styles.weekdays}>
                   {WEEKDAYS.map((day, weekday) => (
-                    <Pressable key={day} disabled={saving} onPress={() => patchSlot(index, { weekday })}
-                      style={[styles.dayButton, slot.weekday === weekday && styles.dayButtonSelected]}>
-                      <Text style={[styles.dayText, slot.weekday === weekday && styles.dayTextSelected]}>{day}</Text>
+                    <Pressable key={day} accessibilityRole="checkbox" accessibilityState={{ checked: slot.weekdays.includes(weekday), disabled: saving }}
+                      disabled={saving} onPress={() => toggleDay(index, weekday)}
+                      style={[styles.dayButton, slot.weekdays.includes(weekday) && styles.dayButtonSelected]}>
+                      <Text style={[styles.dayText, slot.weekdays.includes(weekday) && styles.dayTextSelected]}>{day}</Text>
                     </Pressable>
                   ))}
                 </View>
@@ -179,6 +222,10 @@ const createStyles = (palette: Palette) => StyleSheet.create({
   cancel: { color: palette.onChrome },
   form: { padding: 18, gap: 13 },
   label: { color: palette.text, fontSize: 14, fontWeight: '600' },
+  colorField: { alignSelf: 'flex-start', minWidth: 96, gap: 6 },
+  colorControl: { minHeight: 48, paddingHorizontal: 9, borderWidth: 1, borderColor: palette.inputBorder, borderRadius: 12,
+    backgroundColor: palette.surface, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 },
+  colorDot: { width: 26, height: 26, borderRadius: 13 },
   kindSelector: { flexDirection: 'row', borderRadius: 12, padding: 4, backgroundColor: palette.raised, gap: 4 },
   kindOption: { flex: 1, alignItems: 'center', paddingVertical: 10, borderRadius: 9 },
   kindSelected: { backgroundColor: palette.primary },

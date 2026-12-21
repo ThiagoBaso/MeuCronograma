@@ -1,6 +1,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { randomUUID } from 'expo-crypto';
 import type { ColorId, MissedPolicy } from '@/types/domain';
+import { storedColor } from '@/types/domain';
 import { queueSync } from './database';
 import { isDateKey } from './recurrence';
 import { nextUpdatedAt } from './time';
@@ -9,6 +10,7 @@ import type { ReminderOffset } from './reminderTime';
 export interface TaskRow {
   id: string; owner_id: string; subject_id: string | null; title: string; description: string;
   due_date: string | null; due_time: string | null; color_id: ColorId; completed: number;
+  custom_color?: string | null;
   completed_at: string | null; series_id: string | null; recurrence_root_id: string | null;
   occurrence_date: string | null; is_override: number; missed_policy: MissedPolicy;
   updated_at: string; deleted_at: string | null; sync_version: number; reminder_minutes: ReminderOffset;
@@ -50,6 +52,7 @@ export async function writeTask(
   },
 ): Promise<string> {
   const id = input.id ?? randomUUID();
+  const [colorId, customColor] = storedColor(input.colorId, 'red');
   const old = await db.getFirstAsync<TaskRow>('SELECT * FROM tasks WHERE id=? AND owner_id=?', id, ownerId);
   await validateTaskInput(db, ownerId, { ...input, reminderMinutes: input.reminderMinutes === undefined ? old?.reminder_minutes ?? null : input.reminderMinutes }, old?.subject_id, Boolean(recurrence && !recurrence.isOverride));
   const updatedAt = recurrence?.updatedAt ?? nextUpdatedAt(old?.updated_at);
@@ -69,10 +72,13 @@ export async function writeTask(
        missed_policy=excluded.missed_policy, updated_at=excluded.updated_at, deleted_at=NULL,
        sync_version=excluded.sync_version, reminder_minutes=excluded.reminder_minutes WHERE tasks.owner_id=excluded.owner_id`,
     id, ownerId, input.subjectId, input.title.trim(), input.description.trim(), input.dueDate,
-    input.dueTime || null, input.colorId, completed ? 1 : 0, completedAt,
+    input.dueTime || null, colorId, completed ? 1 : 0, completedAt,
     recurrence?.seriesId ?? null, recurrence?.rootId ?? null, recurrence?.occurrenceDate ?? null,
     recurrence?.isOverride ? 1 : 0, recurrence?.missedPolicy ?? 'carry', updatedAt, version, input.reminderMinutes === undefined ? old?.reminder_minutes ?? null : input.reminderMinutes,
   );
+  if (customColor !== (old?.custom_color ?? null)) {
+    await db.runAsync('UPDATE tasks SET custom_color=? WHERE id=? AND owner_id=?', customColor, id, ownerId);
+  }
   await queueSync(db, 'tasks', id, ownerId, version);
   return id;
 }

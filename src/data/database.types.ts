@@ -15,6 +15,7 @@ type BaseRow = {
 export interface Database {
   public: {
     Tables: {
+      record_custom_colors: Table<{ id: string; user_id: string; entity_type: 'subjects' | 'tasks' | 'task_series'; color: string; updated_at: string }>;
       subjects: Table<BaseRow & {
         name: string; teacher: string | null; kind: 'academic' | 'everyday'; archived_at: string | null;
         color_id: 'red' | 'blue' | 'purple' | 'yellow' | 'green' | 'orange';

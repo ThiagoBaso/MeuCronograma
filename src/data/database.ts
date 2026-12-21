@@ -403,6 +403,15 @@ export async function migrateDatabase(db: SQLiteDatabase): Promise<void> {
       await db.execAsync(`ALTER TABLE custom_themes ADD COLUMN advanced_colors TEXT NOT NULL DEFAULT '{}'; PRAGMA user_version = 17;`);
     });
   }
+  if (currentVersion < 18) {
+    await db.withTransactionAsync(async () => {
+      for (const table of ['subjects', 'tasks', 'task_series']) {
+        await db.execAsync(`ALTER TABLE ${table} ADD COLUMN custom_color TEXT
+          CHECK (custom_color IS NULL OR custom_color GLOB '#[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]');`);
+      }
+      await db.execAsync('PRAGMA user_version = 18;');
+    });
+  }
 }
 
 export async function getGuestOwnerId(db: SQLiteDatabase): Promise<string> {

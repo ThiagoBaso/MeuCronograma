@@ -1,6 +1,7 @@
 import { BACKUP_TABLES, type BackupTable } from './syncTables';
 import { noteAttachmentIds, readNoteDocument } from '@/types/noteDocument';
 import { MAX_FILE_BYTES, validateAttachment } from '@/types/noteAttachments';
+import { isCustomColor } from '@/types/domain';
 
 export type BackupRow = Record<string, string | number | null>;
 export type BackupAttachment = { id: string; note_id: string; name: string; mime_type: string; byte_size: number; created_at: string; sha256: string };
@@ -10,11 +11,11 @@ export const MAX_BACKUP_BYTES = 512 * 1024 * 1024;
 export const MAX_MANIFEST_BYTES = 32 * 1024 * 1024;
 export const MAX_BACKUP_FILES = 5000;
 export const BACKUP_COLUMNS: Record<BackupTable, string[]> = {
-  subjects: ['id','name','teacher','color_id','updated_at','deleted_at','kind','archived_at'],
+  subjects: ['id','name','teacher','color_id','custom_color','updated_at','deleted_at','kind','archived_at'],
   subject_pauses: ['id','subject_id','started_at','ended_at','updated_at','deleted_at'],
   schedule_slots: ['id','subject_id','weekday','start_time','end_time','room','updated_at','deleted_at'],
-  task_series: ['id','root_id','subject_id','title','description','color_id','due_time','frequency','weekdays_mask','start_date','end_date','anchor_date','missed_policy','updated_at','deleted_at','reminder_minutes'],
-  tasks: ['id','subject_id','title','description','due_date','due_time','color_id','completed','updated_at','deleted_at','series_id','recurrence_root_id','occurrence_date','is_override','missed_policy','completed_at','reminder_minutes'],
+  task_series: ['id','root_id','subject_id','title','description','color_id','custom_color','due_time','frequency','weekdays_mask','start_date','end_date','anchor_date','missed_policy','updated_at','deleted_at','reminder_minutes'],
+  tasks: ['id','subject_id','title','description','due_date','due_time','color_id','custom_color','completed','updated_at','deleted_at','series_id','recurrence_root_id','occurrence_date','is_override','missed_policy','completed_at','reminder_minutes'],
   task_notes: ['id','task_id','text','created_at','updated_at','deleted_at'],
   subject_notes: ['id','subject_id','title','content','created_at','updated_at','deleted_at','document_json','parent_note_id','favorited_at'],
   subject_note_versions: ['id','note_id','title','content','document_json','note_updated_at','kind','created_at','updated_at','deleted_at'],
@@ -22,7 +23,7 @@ export const BACKUP_COLUMNS: Record<BackupTable, string[]> = {
   note_label_links: ['id','note_id','label_id','created_at','updated_at','deleted_at'],
 };
 const numeric = new Set(['weekday','weekdays_mask','completed','is_override','reminder_minutes']);
-const nullable = new Set(['teacher','deleted_at','archived_at','ended_at','room','subject_id','due_date','due_time','series_id','recurrence_root_id','occurrence_date','completed_at','document_json','parent_note_id','favorited_at','reminder_minutes']);
+const nullable = new Set(['teacher','deleted_at','archived_at','ended_at','room','subject_id','due_date','due_time','series_id','recurrence_root_id','occurrence_date','completed_at','document_json','parent_note_id','favorited_at','reminder_minutes','custom_color']);
 export function record(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value); }
 export function backupId(value: unknown): value is string { return typeof value === 'string' && /^[a-zA-Z0-9_-]{1,200}$/.test(value); }
 export function backupHash(value: unknown): value is string { return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value); }
@@ -44,6 +45,7 @@ export function validateBackupData(value: unknown): BackupData {
     ids.set(table, found);
     for (const row of rows) {
       if (record(row) && (table === 'tasks' || table === 'task_series') && !('reminder_minutes' in row)) row.reminder_minutes = null;
+      if (record(row) && BACKUP_COLUMNS[table].includes('custom_color') && !('custom_color' in row)) row.custom_color = null;
       if (!record(row) || Object.keys(row).sort().join(',') !== [...BACKUP_COLUMNS[table]].sort().join(',') || !backupId(row.id) || found.has(row.id)) invalid();
       found.add(row.id);
       for (const column of BACKUP_COLUMNS[table]) {
@@ -62,6 +64,7 @@ export function validateBackupData(value: unknown): BackupData {
       if ('reminder_minutes' in row && row.reminder_minutes !== null && ![0,5,10,15,30,60].includes(Number(row.reminder_minutes))) invalid();
       if ('weekdays_mask' in row && (Number(row.weekdays_mask) < 0 || Number(row.weekdays_mask) > 127)) invalid();
       if ('color_id' in row && !['red','blue','purple','yellow','green','orange'].includes(String(row.color_id))) invalid();
+      if ('custom_color' in row && row.custom_color !== null && !isCustomColor(row.custom_color)) invalid();
       if (table === 'subjects' && !['academic','everyday'].includes(String(row.kind))) invalid();
       if (table === 'subject_note_versions' && !['automatic','manual','before_delete','before_restore','restored','before_sync'].includes(String(row.kind))) invalid();
       if ('missed_policy' in row && !['carry','close'].includes(String(row.missed_policy))) invalid();

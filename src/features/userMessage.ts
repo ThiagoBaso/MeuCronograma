@@ -11,6 +11,8 @@ const knownMessages = new Set([
   'Um horário não está mais disponível. Atualize a disciplina e tente novamente.',
   'Esta atividade não está mais disponível. Atualize a lista.',
   'A data da atividade deve ser a data inicial da repetição.',
+  'Esta rotina não tem uma programação futura para editar.',
+  'A rotina mudou enquanto você editava. Feche e abra a edição novamente.',
   'Informe a data desta ocorrência.',
   'Para preservar o histórico, edite apenas esta ocorrência ou escolha uma ocorrência futura.',
   'A nova repetição deve começar nesta data ou depois dela.',

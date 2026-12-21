@@ -1,6 +1,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { randomUUID } from 'expo-crypto';
 import type { ColorId, ScheduleSlot, StudyTask, Subject, SubjectKind, SubjectWithSchedule, TaskWithSubject } from '@/types/domain';
+import { isCustomColor, storedColor } from '@/types/domain';
 import { nextUpdatedAt } from './time';
 import { queueSync } from './database';
 import { localTransaction } from './localTransaction';
@@ -13,6 +14,7 @@ type EntityTable = 'subjects' | 'schedule_slots' | 'tasks';
 
 interface SubjectRow {
   id: string; owner_id: string; name: string; teacher: string | null; color_id: ColorId;
+  custom_color?: string | null;
   updated_at: string; deleted_at: string | null; sync_version: number;
   kind: SubjectKind; archived_at: string | null;
 }
@@ -22,7 +24,7 @@ interface ScheduleRow {
 }
 function subjectFromRow(row: SubjectRow): Subject {
   return {
-    id: row.id, name: row.name, teacher: row.teacher, colorId: row.color_id,
+    id: row.id, name: row.name, teacher: row.teacher, colorId: isCustomColor(row.custom_color) ? row.custom_color : row.color_id,
     kind: row.kind, archivedAt: row.archived_at, updatedAt: row.updated_at,
   };
 }
@@ -37,7 +39,7 @@ function scheduleFromRow(row: ScheduleRow): ScheduleSlot {
 function taskFromRow(row: TaskRow): StudyTask {
   return {
     id: row.id, subjectId: row.subject_id, title: row.title, description: row.description,
-    dueDate: row.due_date, dueTime: row.due_time, reminderMinutes: row.reminder_minutes, colorId: row.color_id, completed: row.completed === 1,
+    dueDate: row.due_date, dueTime: row.due_time, reminderMinutes: row.reminder_minutes, colorId: isCustomColor(row.custom_color) ? row.custom_color : row.color_id, completed: row.completed === 1,
     completedAt: row.completed_at, seriesId: row.series_id, recurrenceRootId: row.recurrence_root_id,
     occurrenceDate: row.occurrence_date, isOverride: row.is_override === 1, missedPolicy: row.missed_policy,
     updatedAt: row.updated_at,
@@ -89,6 +91,7 @@ async function writeSubject(
   input: { id?: string; name: string; teacher?: string; colorId: ColorId; kind?: SubjectKind },
 ): Promise<string> {
   const id = input.id ?? randomUUID();
+  const [colorId, customColor] = storedColor(input.colorId, 'blue');
     const old = await db.getFirstAsync<SubjectRow>('SELECT * FROM subjects WHERE id = ? AND owner_id = ?', id, ownerId);
     const updatedAt = nextUpdatedAt(old?.updated_at);
     const version = await enqueueChange(db, 'subjects', id, ownerId, old?.sync_version ?? 0);
@@ -98,9 +101,12 @@ async function writeSubject(
        ON CONFLICT (id) DO UPDATE SET name=excluded.name, teacher=excluded.teacher,
        color_id=excluded.color_id, kind=excluded.kind, updated_at=excluded.updated_at, deleted_at=NULL,
        sync_version=excluded.sync_version WHERE subjects.owner_id=excluded.owner_id`,
-      id, ownerId, input.name.trim(), input.teacher?.trim() || null, input.colorId,
+      id, ownerId, input.name.trim(), input.teacher?.trim() || null, colorId,
       input.kind ?? old?.kind ?? 'academic', updatedAt, version,
     );
+    if (customColor !== (old?.custom_color ?? null)) {
+      await db.runAsync('UPDATE subjects SET custom_color=? WHERE id=? AND owner_id=?', customColor, id, ownerId);
+    }
   return id;
 }
 
@@ -253,26 +259,27 @@ export async function listTasks(
   db: SQLiteDatabase,
   ownerId: string,
   filter: 'pending' | 'completed' | 'history' | 'all' = 'all',
+  taskId?: string,
 ): Promise<TaskWithSubject[]> {
   const rows = await db.getAllAsync<TaskRow & {
     subject_name: string | null; subject_color_id: ColorId | null; subject_archived_at: string | null;
     frequency: 'daily' | 'weekly' | 'monthly' | null; weekdays_mask: number;
     start_date: string; end_date: string | null; anchor_date: string; series_missed_policy: 'carry' | 'close';
   }>(
-    `SELECT tasks.*, subjects.name AS subject_name, subjects.color_id AS subject_color_id,
+    `SELECT tasks.*, subjects.name AS subject_name, COALESCE(subjects.custom_color, subjects.color_id) AS subject_color_id,
        subjects.archived_at AS subject_archived_at, task_series.frequency, task_series.weekdays_mask,
        task_series.start_date, task_series.end_date, task_series.anchor_date,
        task_series.missed_policy AS series_missed_policy
      FROM tasks LEFT JOIN subjects ON subjects.id = tasks.subject_id AND subjects.owner_id = tasks.owner_id
      LEFT JOIN task_series ON task_series.id=tasks.series_id AND task_series.owner_id=tasks.owner_id
-     WHERE tasks.owner_id=? AND subjects.deleted_at IS NULL AND (
+     WHERE tasks.owner_id=? AND (? IS NULL OR tasks.id=?) AND subjects.deleted_at IS NULL AND (
        tasks.deleted_at IS NULL OR EXISTS (
          SELECT 1 FROM task_notes WHERE task_notes.task_id=tasks.id
            AND task_notes.owner_id=tasks.owner_id AND task_notes.deleted_at IS NULL
        )
      )
      ORDER BY tasks.completed ASC, tasks.due_date IS NULL, tasks.due_date ASC,
-       tasks.due_time ASC, tasks.updated_at DESC`, ownerId,
+       tasks.due_time ASC, tasks.updated_at DESC`, ownerId, taskId ?? null, taskId ?? null,
   );
   return rows.map((row): TaskWithSubject => {
     const task = taskFromRow(row);
@@ -331,7 +338,7 @@ export async function listDaySchedule(
   weekday: number,
 ): Promise<Array<ScheduleSlot & { subjectName: string; subjectColorId: ColorId; teacher: string | null }>> {
   const rows = await db.getAllAsync<ScheduleRow & { subject_name: string; subject_color_id: ColorId; teacher: string | null }>(
-    `SELECT schedule_slots.*, subjects.name AS subject_name, subjects.color_id AS subject_color_id,
+    `SELECT schedule_slots.*, subjects.name AS subject_name, COALESCE(subjects.custom_color, subjects.color_id) AS subject_color_id,
        CASE WHEN subjects.kind='academic' THEN subjects.teacher END AS teacher
      FROM schedule_slots JOIN subjects ON subjects.id = schedule_slots.subject_id
        AND subjects.owner_id = schedule_slots.owner_id

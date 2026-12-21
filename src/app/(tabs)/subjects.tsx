@@ -6,13 +6,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSQLiteContext } from 'expo-sqlite';
 import { EmptyState } from '@/components/EmptyState';
+import { AddButton } from '@/components/AddButton';
 import { SubjectEditor } from '@/components/SubjectEditor';
 import { deleteArchivedSubject, listSubjects } from '@/data/repositories';
 import { appAlert as Alert } from '@/features/alert';
 import { useAuth } from '@/features/auth/AuthProvider';
 import { useTaskRefresh } from '@/features/useTaskRefresh';
 import { userMessage } from '@/features/userMessage';
-import { SUBJECT_COLORS, type SubjectWithSchedule } from '@/types/domain';
+import { displayColor, type SubjectWithSchedule } from '@/types/domain';
 
 const WEEKDAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
@@ -85,7 +86,7 @@ function SubjectSession() {
 
   return (
     <View style={styles.screen}>
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView style={styles.list} contentContainerStyle={styles.content}>
         <View style={styles.sectionHeader}>
           <Text style={styles.heading}>{showArchived ? 'Disciplinas arquivadas' : 'Minhas disciplinas'}</Text>
           {refresh.loaded && <Text style={styles.count}>{subjects.length}</Text>}
@@ -119,17 +120,10 @@ function SubjectSession() {
         {refresh.loaded && refresh.loading && <Text accessibilityLiveRegion="polite" style={styles.status}>Atualizando disciplinas…</Text>}
         {!refresh.loaded && !refresh.error ? <ActivityIndicator accessibilityLabel="Carregando disciplinas" color={palette.accent} /> :
         !refresh.loaded ? null : subjects.length === 0 ? (
-          <View>
-            <EmptyState title={showArchived ? 'Nenhuma disciplina arquivada' : 'Sua rotina começa aqui'}
-              description={showArchived ? 'Consulte, restaure ou exclua disciplinas arquivadas aqui.' : 'Cadastre uma disciplina de matéria ou do cotidiano.'} />
-            {!showArchived && <Pressable accessibilityRole="button" accessibilityLabel="Criar primeira disciplina"
-              disabled={!isReady} onPress={() => setCreating(true)} style={[styles.firstSubjectAction, !isReady && { opacity: 0.55 }]}>
-              <FontAwesome name="plus" size={14} color={palette.link} />
-              <Text style={styles.link}>Criar disciplina</Text>
-            </Pressable>}
-          </View>
+          <EmptyState centered title={showArchived ? 'Nenhuma disciplina arquivada' : 'Sua rotina começa aqui'}
+            description={showArchived ? 'Consulte, restaure ou exclua disciplinas arquivadas aqui.' : 'Cadastre uma disciplina de matéria ou do cotidiano.'} />
         ) : subjects.map((subject) => {
-          const color = SUBJECT_COLORS.find((item) => item.id === subject.colorId)?.value ?? palette.accent;
+          const color = displayColor(subject.colorId, palette.accent);
           return (
             <View key={subject.id} style={styles.card}>
               <Pressable accessibilityRole="button" accessibilityLabel={`Abrir disciplina ${subject.name}`}
@@ -156,11 +150,10 @@ function SubjectSession() {
             </View>
           );
         })}
-        {!showArchived && subjects.length > 0 && <Pressable accessibilityRole="button" accessibilityLabel="Adicionar disciplina" disabled={!isReady}
-          onPress={() => setCreating(true)} style={[styles.addButton, !isReady && { opacity: 0.55 }]}>
-          <FontAwesome name="plus" size={20} color={palette.onPrimary} />
-        </Pressable>}
       </ScrollView>
+      {!showArchived && <View style={styles.footer}>
+        <AddButton label="Adicionar disciplina" disabled={!isReady} onPress={() => setCreating(true)} />
+      </View>}
       {creating && <SubjectEditor onClose={() => setCreating(false)} onSaved={refresh.retry} />}
     </View>
   );
@@ -168,7 +161,8 @@ function SubjectSession() {
 
 const createStyles = (palette: Palette) => StyleSheet.create({
   screen: { flex: 1, backgroundColor: palette.background },
-  content: { padding: 16, paddingBottom: 28, gap: 13 },
+  list: { flex: 1 },
+  content: { flexGrow: 1, padding: 16, paddingBottom: 28, gap: 13 },
   sectionHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 3 },
   heading: { flexShrink: 1, color: palette.text, fontSize: 20, fontWeight: '700' },
   count: { color: palette.onPrimary, backgroundColor: palette.primary, overflow: 'hidden', borderRadius: 14, paddingHorizontal: 9, paddingVertical: 3, fontWeight: '700' },
@@ -183,11 +177,10 @@ const createStyles = (palette: Palette) => StyleSheet.create({
   pills: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
   pill: { color: palette.muted, backgroundColor: palette.raised, borderRadius: 18, paddingHorizontal: 10, paddingVertical: 5, fontSize: 12 },
   noSchedule: { color: palette.muted, fontSize: 12 },
-  addButton: { alignSelf: 'flex-end', width: 54, height: 54, borderRadius: 16, backgroundColor: palette.primary, alignItems: 'center', justifyContent: 'center', elevation: 3, marginTop: 4 },
+  footer: { alignItems: 'flex-end', paddingHorizontal: 16, paddingTop: 7, paddingBottom: 20 },
   archiveFilter: { alignSelf: 'flex-start', paddingVertical: 8 },
   notebookActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   notesAction: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 },
-  firstSubjectAction: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingHorizontal: 8 },
   readFailure: { gap: 2 },
   retryAction: { alignSelf: 'flex-start', justifyContent: 'center', minHeight: 44 },
   status: { color: palette.muted },

@@ -1,16 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { ChoicePopup } from './ChoicePopup';
+import { IconActionButton } from './IconActionButton';
 import { usePalette, useThemedStyles } from '@/features/appearance/AppearanceProvider';
 import type { Palette } from '@/features/appearance/palette';
 import { importNotePackage, inspectNotePackage, type InspectedNotePackage } from '@/features/noteShareService';
 import { appAlert } from '@/features/alert';
 import { noteImportMessage } from '@/features/noteImportMessage';
 
-export function NoteImportAction({ db, ownerId, subjectId, disabled, onImported }: {
+export function NoteImportAction({ db, ownerId, subjectId, disabled, onImported, renderToolbar }: {
   db: SQLiteDatabase; ownerId: string; subjectId: string; disabled: boolean; onImported: (id: string) => void | Promise<void>;
+  renderToolbar?: (importButton: ReactNode) => ReactNode;
 }) {
   const palette = usePalette(); const styles = useThemedStyles(createStyles);
   const [archive, setArchive] = useState<InspectedNotePackage | null>(null);
@@ -87,10 +88,10 @@ export function NoteImportAction({ db, ownerId, subjectId, disabled, onImported 
     }
   }
   const root = archive?.data.tables.subject_notes.find((note) => note.parent_note_id === null);
+  const importButton = <IconActionButton label="Importar anotação" icon="download"
+    disabled={disabled || Boolean(archive)} busy={busy} onPress={() => void choose()} />;
   return <>
-    <Pressable accessibilityRole="button" accessibilityLabel="Importar anotação" disabled={disabled || busy} onPress={() => void choose()} style={styles.action}>
-      <FontAwesome name="download" size={12} color={palette.secondary} /><Text style={styles.link}>{busy && !archive ? 'Abrindo…' : 'Importar'}</Text>
-    </Pressable>
+    {renderToolbar ? renderToolbar(importButton) : importButton}
     {importedId && <View>
       <Text accessibilityRole="alert" style={styles.error}>{error}</Text>
       <Pressable accessibilityRole="button" disabled={busy} onPress={() => {

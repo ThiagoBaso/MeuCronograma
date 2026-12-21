@@ -93,7 +93,7 @@ function NoteTrash() {
       {refreshing && loaded && <Text accessibilityLiveRegion="polite" style={styles.description}>Atualizando lixeira…</Text>}
       {!loaded && !readFailed && (refreshing || !isReady) ? <ActivityIndicator accessibilityLabel="Carregando lixeira" color={palette.accent} />
         : (!loaded || readFailed || restoreFailure || refreshing) && notes.length === 0 ? null
-        : notes.length === 0 ? <EmptyState title="Sua lixeira está vazia" description="As anotações excluídas aparecem aqui para recuperação." />
+        : notes.length === 0 ? <EmptyState centered title="Sua lixeira está vazia" description="As anotações excluídas aparecem aqui para recuperação." />
         : notes.map((note) => <View key={note.id} style={styles.note}>
           <FontAwesome name="file-text-o" size={18} color={palette.muted} />
           <View style={styles.body}>
@@ -113,7 +113,7 @@ function NoteTrash() {
 
 const createStyles = (palette: Palette) => StyleSheet.create({
   screen: { flex: 1, backgroundColor: palette.background },
-  content: { padding: 20, paddingBottom: 36, gap: 14 },
+  content: { flexGrow: 1, padding: 20, paddingBottom: 36, gap: 14 },
   description: { color: palette.muted, fontSize: 13, lineHeight: 20 },
   note: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 16,
     borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.border },

@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ColorOptions } from '@/components/ColorOptions';
+import { AddButton } from '@/components/AddButton';
 import { ChoicePopup } from '@/components/ChoicePopup';
 import { DateField } from '@/components/DateField';
 import { EmptyState } from '@/components/EmptyState';
@@ -23,14 +24,38 @@ import { FREQUENCY_LABELS, RecurrenceOptions, type FrequencyChoice } from '@/com
 import { useSQLiteContext } from 'expo-sqlite';
 import { deleteTask, listSubjects, listTasks, saveTask, setTaskCompleted } from '@/data/repositories';
 import { formatDateDisplay, localDateKey, parseDateInput, toDateInput } from '@/data/time';
-import { refreshRecurringTasks, saveRecurringTask, stopRecurringTask } from '@/data/recurringTasks';
-import { dateFromKey } from '@/data/recurrence';
+import { getRoutineForEdit, listRoutineDates, openRoutineDate, refreshRecurringTasks, saveRecurringTask, stopRecurringTask, updateRoutine, type RoutineOccurrencePreview } from '@/data/recurringTasks';
+import { dateFromKey, shiftDateKey } from '@/data/recurrence';
 import { REMINDER_OFFSETS, reminderDate, type ReminderOffset } from '@/data/reminderTime';
 import { formatTimeInput } from '@/data/timeInput';
 import { reconcileReminders, requestExactReminderPermission, requestReminderPermission } from '@/features/reminders';
 import { useTaskRefresh } from '@/features/useTaskRefresh';
 import { useAuth } from '@/features/auth/AuthProvider';
-import { SUBJECT_COLORS, type ColorId, type MissedPolicy, type SubjectWithSchedule, type TaskWithSubject } from '@/types/domain';
+import { displayColor, type ColorId, type MissedPolicy, type SubjectWithSchedule, type TaskWithSubject } from '@/types/domain';
+import { addThemeColorChoice } from '@/data/customThemes';
+
+function taskDate(task: TaskWithSubject) {
+  return task.dueDate ?? task.occurrenceDate;
+}
+
+function occurrenceLabel(task: TaskWithSubject) {
+  const date = taskDate(task);
+  return `${date ? formatDateDisplay(date) : 'Sem data'}${task.dueTime ? ` · ${task.dueTime}` : ''}`;
+}
+
+function summarizeRoutine(occurrences: TaskWithSubject[], today: string) {
+  const overdue: TaskWithSubject[] = [];
+  const todayTasks: TaskWithSubject[] = [];
+  const upcoming: TaskWithSubject[] = [];
+  // listTasks provides the chronological order by due date and time.
+  for (const task of occurrences) {
+    const date = taskDate(task);
+    if (date && date < today) overdue.push(task);
+    else if (date === today) todayTasks.push(task);
+    else upcoming.push(task);
+  }
+  return { overdue, todayTasks, upcoming, featured: todayTasks[0] ?? upcoming[0] ?? overdue[0] };
+}
 
 export default function TasksScreen() {
   const { ownerId, isReady } = useAuth();
@@ -67,6 +92,15 @@ function TaskSession() {
   const pendingCompletions = useRef(new Set<string>());
   const [completingIds, setCompletingIds] = useState(new Set<string>());
   const [tasks, setTasks] = useState<TaskWithSubject[]>([]);
+  const [selectedRoutine, setSelectedRoutine] = useState<{ id: string; title: string } | null>(null);
+  const [showOccurrences, setShowOccurrences] = useState(false);
+  const [futurePage, setFuturePage] = useState<number | null>(null);
+  const [futureDates, setFutureDates] = useState<Awaited<ReturnType<typeof listRoutineDates>> | null>(null);
+  const [futureError, setFutureError] = useState(false);
+  const [futureAttempt, setFutureAttempt] = useState(0);
+  const [openingRoutine, setOpeningRoutine] = useState(false);
+  const openingRoutineRef = useRef(false);
+  const [routineEdit, setRoutineEdit] = useState<Awaited<ReturnType<typeof getRoutineForEdit>> | null>(null);
   const [subjects, setSubjects] = useState<SubjectWithSchedule[]>([]);
   const [showCompleted, setShowCompleted] = useState(false);
   const [visible, setVisible] = useState(false);
@@ -99,12 +133,31 @@ function TaskSession() {
   const [noteHasDraft, setNoteHasDraft] = useState(false);
   const [settingsExpanded, setSettingsExpanded] = useState(false);
   const [openChoice, setOpenChoice] = useState<'reminder' | 'frequency' | 'color' | null>(null);
-  const formLocked = saving || noteBusy || Boolean(editing && completingIds.has(editing.id));
+  const formLocked = saving || (visible && (noteBusy || Boolean(editing && completingIds.has(editing.id))));
+  const viewingRoutine = Boolean(selectedRoutine && !visible);
+  const viewingFuture = viewingRoutine && futurePage !== null;
+  const today = localDateKey();
+  const nextMonthEnd = shiftDateKey(today, 30);
+  const futureFrom = shiftDateKey(today, 31 + (futurePage ?? 0) * 30);
+  const futureThrough = shiftDateKey(today, Math.min(365, 60 + (futurePage ?? 0) * 30));
+  const selectedRootId = selectedRoutine?.id;
+  const historyRootId = visible ? editing?.recurrenceRootId : selectedRoutine?.id;
   const settingsSummary = [
     subjects.find((subject) => subject.id === subjectId)?.name ?? (subjectId ? editing?.subjectName : null) ?? 'Sem disciplina',
     dueDateInput.trim() || 'Sem data',
     frequency !== 'none' ? FREQUENCY_LABELS[frequency] : null,
   ].filter(Boolean).join(' · ');
+
+  useEffect(() => {
+    if (!viewingFuture || !selectedRootId) return;
+    let active = true;
+    setFutureDates(null);
+    setFutureError(false);
+    void listRoutineDates(db, ownerId, selectedRootId, futureFrom, futureThrough).then((dates) => {
+      if (active) setFutureDates(dates);
+    }).catch(() => { if (active) setFutureError(true); });
+    return () => { active = false; };
+  }, [db, ownerId, selectedRootId, viewingFuture, futureFrom, futureThrough, futureAttempt, tasks]);
 
   const reload = useCallback(async (isCurrent: () => boolean) => {
     if (!isReady || !ownerId) return;
@@ -119,22 +172,25 @@ function TaskSession() {
 
   const refresh = useTaskRefresh(reload, { inline: true, ready: isReady && Boolean(ownerId), scope: `${ownerId}:${showCompleted}` });
 
-  function openForm(task?: TaskWithSubject) {
+  function openForm(task?: TaskWithSubject, ruleDraft?: Awaited<ReturnType<typeof getRoutineForEdit>>) {
     if (!focused.current || savingRef.current || (task && pendingCompletions.current.has(task.id))) return;
     formVersion.current++;
     invalidateHistory();
+    setRoutineEdit(ruleDraft ?? null);
+    const values = ruleDraft?.input ?? task;
+    const rule = ruleDraft?.rule ?? task?.recurrence;
     setEditing(task ?? null);
-    setTitle(task?.title ?? '');
-    setDescription(task?.description ?? '');
-    setDueDateInput(task ? (task.dueDate ? formatDateDisplay(task.dueDate) : '') : toDateInput(new Date()));
-    setDueTimeInput(task?.dueTime ?? '');
-    setReminderMinutes(task?.reminderMinutes ?? null);
-    setSubjectId(task?.subjectId ?? '');
-    setColorId(task?.colorId ?? 'red');
-    setFrequency(task?.recurrence?.frequency ?? 'none');
-    setWeekdays(task?.recurrence?.weekdays ?? [new Date().getDay()]);
-    setEndDateInput(task?.recurrence?.endDate ? formatDateDisplay(task.recurrence.endDate) : '');
-    setMissedPolicy(task?.recurrence?.missedPolicy ?? 'carry');
+    setTitle(values?.title ?? '');
+    setDescription(values?.description ?? '');
+    setDueDateInput(values ? (values.dueDate ? formatDateDisplay(values.dueDate) : '') : toDateInput(new Date()));
+    setDueTimeInput(values?.dueTime ?? '');
+    setReminderMinutes(values?.reminderMinutes ?? null);
+    setSubjectId(values?.subjectId ?? '');
+    setColorId(values?.colorId ?? 'red');
+    setFrequency(rule?.frequency ?? 'none');
+    setWeekdays(rule?.weekdays ?? [new Date().getDay()]);
+    setEndDateInput(rule?.endDate ? formatDateDisplay(rule.endDate) : '');
+    setMissedPolicy(rule?.missedPolicy ?? 'carry');
     setEditScope('only');
     setRoutineHistory(null);
     setNoteBusy(false);
@@ -142,6 +198,45 @@ function TaskSession() {
     setSettingsExpanded(!task);
     setOpenChoice(null);
     setVisible(true);
+  }
+
+  function openRoutine(task: TaskWithSubject) {
+    if (!task.recurrenceRootId || !focused.current || savingRef.current) return;
+    invalidateHistory();
+    setRoutineHistory(null);
+    setShowOccurrences(false);
+    setFuturePage(null);
+    setSelectedRoutine({ id: task.recurrenceRootId, title: task.title });
+  }
+
+  async function openRoutineEditor(preview?: RoutineOccurrencePreview) {
+    if (!selectedRootId || openingRoutineRef.current || formLocked || !focused.current) return;
+    const isCurrent = captureFormSession();
+    openingRoutineRef.current = true;
+    setOpeningRoutine(true);
+    try {
+      if (!preview) {
+        const draft = await getRoutineForEdit(db, ownerId, selectedRootId);
+        if (isCurrent()) openForm(undefined, draft);
+        return;
+      }
+      const opened = await openRoutineDate(db, ownerId, selectedRootId, preview.date, preview.occurrenceDate);
+      if (opened?.changed && isCurrent()) void syncNow().catch(() => undefined);
+      if (!isCurrent()) return;
+      const task = opened && (await listTasks(db, ownerId, 'pending', opened.id))[0];
+      if (!isCurrent()) return;
+      if (task) openForm(task);
+      else {
+        setFutureAttempt((attempt) => attempt + 1);
+        Alert.alert('Ocorrência indisponível', 'A programação mudou. Confira as datas atualizadas.');
+      }
+    } catch (error) {
+      if (isCurrent()) Alert.alert(preview ? 'Não foi possível abrir a ocorrência' : 'Não foi possível abrir a edição da rotina', userMessage(error,
+        preview ? 'Tente novamente.' : 'Confira se a rotina ainda tem uma programação futura e tente novamente.'));
+    } finally {
+      openingRoutineRef.current = false;
+      if (mounted.current) setOpeningRoutine(false);
+    }
   }
 
   async function save() {
@@ -169,21 +264,43 @@ function TaskSession() {
         id: editing?.id, title, description, dueDate, dueTime, reminderMinutes, subjectId: subjectId || null, colorId,
         completed: editing?.completed ?? false,
       };
-      if (frequency === 'none') await saveTask(db, ownerId, input);
+      if (frequency === 'none' && !routineEdit) await saveTask(db, ownerId, input);
       else {
-        if (!dueDate) throw new Error('Informe a data inicial da atividade recorrente.');
+        if (!dueDate || frequency === 'none') throw new Error('Informe a data inicial da atividade recorrente.');
         const endDate = endDateInput.trim() ? parseDateInput(endDateInput) : null;
         if ((!editing?.seriesId || editScope === 'following') && endDateInput.trim() && !endDate) {
           throw new Error('Informe a data final no formato DD/MM/AAAA ou deixe em branco.');
         }
         const keepAnchor = editing?.recurrence?.frequency === frequency && editing.occurrenceDate === dueDate;
-        await saveRecurringTask(db, ownerId, input, {
+        const rule = {
           frequency, weekdays, startDate: dueDate, endDate,
           anchorDate: keepAnchor ? editing.recurrence!.anchorDate : dueDate, missedPolicy,
-        }, editScope);
+        };
+        if (routineEdit) await updateRoutine(db, ownerId, routineEdit, input, rule);
+        else await saveRecurringTask(db, ownerId, input, rule, editScope);
       }
       if (!isCurrent()) return;
-      if (reminderMinutes !== null) {
+      if (routineEdit) setSelectedRoutine({ id: routineEdit.rootId, title: title.trim() });
+      setVisible(false);
+      if (!editing || editing.colorId !== colorId || Boolean(routineEdit)) {
+        void addThemeColorChoice(db, ownerId, displayColor(colorId, palette.primary)).catch(() => undefined);
+      }
+      const mayShowReminderFeedback = captureFormSession();
+      void refresh.retry().then(() => { if (isCurrent()) void syncNow().catch(() => undefined); });
+      if (reminderMinutes !== null || routineEdit) void updateRemindersAfterSave(reminderMinutes !== null, mayShowReminderFeedback);
+    } catch (error) {
+      if (isCurrent()) {
+        setSettingsExpanded(true);
+        Alert.alert('Não foi possível salvar', userMessage(error, 'Tente novamente.'));
+      }
+    } finally {
+      savingRef.current = false;
+      if (mounted.current) setSaving(false);
+    }
+  }
+
+  async function updateRemindersAfterSave(checkPermission: boolean, isCurrent: () => boolean) {
+      if (checkPermission) {
         let permission: Awaited<ReturnType<typeof requestReminderPermission>> | null = null;
         try { permission = await requestReminderPermission(ownerId); }
         catch { if (isCurrent()) Alert.alert('Não foi possível verificar as notificações', 'A atividade foi salva, mas não foi possível solicitar ou conferir a permissão de notificações. Tente novamente ao editar o lembrete ou confira as configurações do aparelho.'); }
@@ -196,20 +313,9 @@ function TaskSession() {
         if (permission !== null && permission !== 'denied') await reconcileReminders(db, ownerId).catch(() => {
           if (isCurrent()) Alert.alert('Não foi possível programar o lembrete', 'A atividade foi salva. Abra novamente o aplicativo e confira as permissões de notificações.');
         });
-      }
-      if (!isCurrent()) return;
-      setVisible(false);
-      await refresh.retry();
-      if (isCurrent()) void syncNow().catch(() => undefined);
-    } catch (error) {
-      if (isCurrent()) {
-        setSettingsExpanded(true);
-        Alert.alert('Não foi possível salvar', userMessage(error, 'Tente novamente.'));
-      }
-    } finally {
-      savingRef.current = false;
-      if (mounted.current) setSaving(false);
-    }
+      } else await reconcileReminders(db, ownerId).catch(() => {
+        if (isCurrent()) Alert.alert('Não foi possível atualizar os lembretes', 'A rotina foi salva. Abra novamente o aplicativo para atualizar os avisos.');
+      });
   }
 
   async function runTaskChange(taskId: string, action: () => Promise<unknown>, isCurrent: () => boolean, errorTitle: string) {
@@ -289,10 +395,10 @@ function TaskSession() {
   }
 
   async function openHistory() {
-    if (!focused.current || !visible || !editing?.recurrenceRootId || formLocked || historyBusy.current) return;
-    if (noteHasDraft) { Alert.alert('Anotação em edição', 'Salve a anotação ou cancele a edição antes de abrir o histórico.'); return; }
+    if (!focused.current || !historyRootId || formLocked || historyBusy.current) return;
+    if (visible && noteHasDraft) { Alert.alert('Anotação em edição', 'Salve a anotação ou cancele a edição antes de abrir o histórico.'); return; }
     const request = ++historyRequest.current;
-    const rootId = editing.recurrenceRootId;
+    const rootId = historyRootId;
     historyBusy.current = true; setHistoryLoading(true); setHistoryError(null);
     try {
       const all = await listTasks(db, ownerId);
@@ -309,6 +415,8 @@ function TaskSession() {
     formVersion.current++;
     invalidateHistory();
     if (routineHistory) { setRoutineHistory(null); return; }
+    if (viewingFuture) { setFuturePage(null); return; }
+    if (viewingRoutine) { setSelectedRoutine(null); return; }
     if (noteHasDraft) {
       const isCurrent = captureFormSession();
       Alert.alert('Descartar anotação não salva?', 'O texto em edição ainda não foi salvo.', [
@@ -322,13 +430,64 @@ function TaskSession() {
     } else setVisible(false);
   }
 
+  const groups = new Map<string, TaskWithSubject[]>();
+  if (!showCompleted) for (const task of tasks) {
+    if (!task.recurrenceRootId) continue;
+    const group = groups.get(task.recurrenceRootId);
+    if (group) group.push(task);
+    else groups.set(task.recurrenceRootId, [task]);
+  }
+  const routines = new Map(Array.from(groups, ([id, group]) => [id, summarizeRoutine(group, today)]));
+  const displayedTasks = tasks.filter((task) => {
+    const routine = task.recurrenceRootId ? routines.get(task.recurrenceRootId) : undefined;
+    return !routine || routine.featured?.id === task.id;
+  });
+  const summaryCount = displayedTasks.length;
+  const routine = selectedRoutine ? routines.get(selectedRoutine.id) : undefined;
+  const featured = routine?.featured;
+  const routineSections = routine ? [
+    { label: 'Atrasadas', tasks: routine.overdue },
+    { label: 'Hoje', tasks: routine.todayTasks },
+    { label: 'Próximas', tasks: routine.upcoming.filter((task) => (taskDate(task) ?? '') <= nextMonthEnd) },
+  ] : [];
+
+  function changeFuturePage(page: number) {
+    setFutureDates(null);
+    setFutureError(false);
+    setFuturePage(page);
+  }
+
+  function renderOccurrence(task: TaskWithSubject, highlighted = false) {
+    const label = occurrenceLabel(task);
+    const actionTarget = highlighted ? 'ocorrência em destaque' : `ocorrência de ${label}`;
+    const updating = completingIds.has(task.id);
+    const disabled = updating || saving || refresh.error;
+    const actions = <View style={styles.occurrenceActions}>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Editar ${actionTarget}`} accessibilityHint={highlighted ? label : undefined} disabled={disabled}
+        accessibilityState={{ disabled }} style={[styles.occurrenceAction, disabled && styles.disabledAction]} onPress={() => openForm(task)}>
+        {highlighted ? <Text style={styles.clearDateText}>Editar ocorrência</Text> : <FontAwesome name="pencil" size={16} color={palette.secondary} />}
+      </Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Concluir ${actionTarget}`} accessibilityHint={highlighted ? label : undefined} disabled={disabled}
+        accessibilityState={{ disabled, busy: updating }} style={[styles.occurrenceAction, disabled && styles.disabledAction]} onPress={() => void toggle(task, true)}>
+        {highlighted ? <Text style={styles.clearDateText}>Concluir</Text> : <FontAwesome name="check" size={16} color={palette.secondary} />}
+      </Pressable>
+    </View>;
+    return <View key={task.id} style={highlighted ? styles.featuredOccurrence : styles.occurrenceRow}>
+      <View style={highlighted ? styles.routineIntro : styles.settingsLabel}>
+        <Text style={styles.settingsTitle}>{label}</Text>
+        {!highlighted && task.title !== featured?.title && <Text style={styles.description}>{task.title}</Text>}
+        {updating && <Text accessibilityLiveRegion="polite" style={styles.description}>Atualizando…</Text>}
+      </View>
+      {actions}
+    </View>;
+  }
   return (
     <View style={styles.screen}>
       <View style={styles.summary}>
         <View>
           <Text style={styles.summaryTitle}>Status geral</Text>
           {refresh.loaded || !refresh.error ? (
-            <Text style={styles.summaryText}>{refresh.loaded ? `${tasks.length} ${tasks.length === 1 ? 'atividade' : 'atividades'} ${showCompleted ? 'no histórico' : tasks.length === 1 ? 'pendente' : 'pendentes'}` : 'Carregando atividades'}</Text>
+            <Text style={styles.summaryText}>{refresh.loaded ? `${summaryCount} ${summaryCount === 1 ? 'atividade' : 'atividades'} ${showCompleted ? 'no histórico' : summaryCount === 1 ? 'pendente' : 'pendentes'}` : 'Carregando atividades'}</Text>
           ) : (
             <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.summaryText}>Não foi possível carregar as atividades</Text>
           )}
@@ -350,38 +509,39 @@ function TaskSession() {
         {refresh.loaded && refresh.loading && <Text accessibilityLiveRegion="polite" style={styles.description}>Atualizando atividades…</Text>}
         {!refresh.loaded && !refresh.error ? <ActivityIndicator accessibilityLabel="Carregando atividades" color={palette.accent} /> :
         !refresh.loaded ? null : tasks.length === 0 ? (
-          <View>
-          <EmptyState
+          <EmptyState centered
             title={showCompleted ? 'Nenhuma atividade no histórico' : 'Nenhuma atividade por enquanto'}
             description={showCompleted ? 'Conclusões, ocorrências não concluídas e atividades canceladas com anotações ficam aqui.' : 'Adicione uma atividade para acompanhar seus prazos.'}
           />
-          {!showCompleted && <Pressable accessibilityRole="button" disabled={!isReady}
-            onPress={() => openForm()} style={styles.emptyAction}>
-            <FontAwesome name="plus" size={14} color={palette.secondary} />
-            <Text style={styles.secondaryText}>Criar atividade</Text>
-          </Pressable>}
-          </View>
-        ) : tasks.map((task) => {
-          const subjectColor = SUBJECT_COLORS.find((color) => color.id === task.subjectColorId)?.value ?? palette.accent;
+        ) : displayedTasks.map((task) => {
+          const recurring = task.recurrenceRootId ? routines.get(task.recurrenceRootId) : undefined;
+          const overdue = recurring?.overdue.length ?? 0;
+          const date = taskDate(task);
+          const datePrefix = !recurring ? '' : date === today ? 'Hoje · ' : date && date < today ? 'Atraso mais antigo · ' : 'Próxima · ';
+          const subjectColor = displayColor(task.subjectColorId, palette.accent);
           const tagColor = mixColor(palette.surface, subjectColor, 0.14);
-          const taskColor = SUBJECT_COLORS.find((color) => color.id === task.colorId)?.value ?? palette.accent;
+          const taskColor = displayColor(task.colorId, palette.accent);
           return (
-            <View key={task.id} style={styles.card}>
+            <View key={recurring ? `routine:${task.recurrenceRootId}` : task.id} style={styles.card}>
               <View style={[styles.accent, { backgroundColor: taskColor }]} />
-              <Pressable accessibilityRole="button" accessibilityLabel={`Editar atividade ${task.title}`} disabled={completingIds.has(task.id) || saving}
-                accessibilityState={{ disabled: completingIds.has(task.id) || saving, busy: completingIds.has(task.id) }} style={styles.cardBody} onPress={() => openForm(task)}>
+              <Pressable accessibilityRole="button" accessibilityLabel={recurring ? `Abrir rotina ${task.title}` : `Editar atividade ${task.title}`}
+                accessibilityHint={recurring ? `${datePrefix}${occurrenceLabel(task)}${overdue ? `, ${overdue} ${overdue === 1 ? 'atraso' : 'atrasos'}` : ''}` : undefined}
+                disabled={completingIds.has(task.id) || saving} accessibilityState={{ disabled: completingIds.has(task.id) || saving, busy: completingIds.has(task.id) }}
+                style={styles.cardBody} onPress={() => recurring ? openRoutine(task) : openForm(task)}>
                 <View style={[styles.subjectTag, { backgroundColor: tagColor }]}>
                   <Text style={[styles.subjectText, { color: readableColor(subjectColor, tagColor) }]} numberOfLines={1}>{task.subjectName}{task.subjectArchivedAt ? ' · Arquivada' : ''}</Text>
                 </View>
                 <Text style={[styles.taskTitle, task.completed && styles.completedTitle]}>{task.title}</Text>
                 {task.description ? <Text style={styles.description} numberOfLines={2}>{task.description}</Text> : null}
-                <Text style={styles.date}><FontAwesome name="calendar-o" size={13} color={palette.muted} />  {task.dueDate ? formatDateDisplay(task.dueDate) : 'Sem data'}{task.dueTime ? ` · ${task.dueTime}` : ''}</Text>
+                <Text style={styles.date}><FontAwesome name="calendar-o" size={13} color={palette.muted} />  {datePrefix}{occurrenceLabel(task)}</Text>
                 {completingIds.has(task.id) && <Text accessibilityLiveRegion="polite" style={styles.description}>Atualizando atividade…</Text>}
-                {task.recurrence && <Text style={styles.description}><FontAwesome name="repeat" size={11} /> {FREQUENCY_LABELS[task.recurrence.frequency]}</Text>}
+                {task.recurrence && <Text style={styles.description}><FontAwesome name="repeat" size={11} color={palette.muted} /> {FREQUENCY_LABELS[task.recurrence.frequency]}</Text>}
+                {overdue > 0 && <Text style={styles.missed}>{overdue} {overdue === 1 ? 'atraso' : 'atrasos'}</Text>}
                 {task.status === 'missed' && <Text style={styles.missed}>Não concluída</Text>}
                 {task.status === 'cancelled' && <Text style={styles.description}>Cancelada · anotações preservadas</Text>}
+                {recurring && <View pointerEvents="none" style={styles.routineChevron}><FontAwesome name="angle-right" size={23} color={palette.muted} /></View>}
               </Pressable>
-              {task.status !== 'cancelled' && <Checkbox
+              {!recurring && task.status !== 'cancelled' && <Checkbox
                 accessibilityLabel={`${task.completed ? 'Reabrir' : 'Concluir'} ${task.title}`}
                 disabled={completingIds.has(task.id) || saving}
                 accessibilityState={{ busy: completingIds.has(task.id), disabled: completingIds.has(task.id) || saving }}
@@ -399,21 +559,19 @@ function TaskSession() {
         <Pressable style={styles.secondaryButton} onPress={() => { refresh.reset(); setShowCompleted((value) => !value); }}>
           <Text style={styles.secondaryText}>{showCompleted ? 'Ver pendentes' : 'Ver histórico'}</Text>
         </Pressable>
-        <Pressable accessibilityLabel="Adicionar atividade" disabled={!isReady} style={[styles.addButton, !isReady && { opacity: 0.55 }]} onPress={() => openForm()}>
-          <FontAwesome name="plus" size={18} color={palette.onPrimary} />
-        </Pressable>
+        <AddButton label="Adicionar atividade" disabled={!isReady} onPress={() => openForm()} />
       </View>
 
-      <Modal visible={visible} animationType="slide" onRequestClose={closeForm}>
+      <Modal visible={visible || viewingRoutine} animationType="slide" onRequestClose={closeForm}>
         <KeyboardAvoidingView style={styles.modal} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <SafeAreaView edges={['top']} style={styles.headerSafe}><View style={styles.modalHeader}>
             <Pressable disabled={formLocked} onPress={closeForm} style={styles.headerAction}><Text style={styles.cancel}>Voltar</Text></Pressable>
-            <Text numberOfLines={1} style={styles.modalTitle}>{routineHistory ? 'Histórico da rotina' : editing?.status === 'cancelled' ? 'Histórico da atividade' : editing ? 'Editar atividade' : 'Adicionar atividade'}</Text>
-            {editing && editing.status !== 'cancelled' && !routineHistory ? <Pressable disabled={formLocked} style={styles.headerAction} accessibilityLabel={editing.seriesId ? 'Cancelar ocorrência' : 'Excluir atividade'} onPress={() => remove(editing)}><FontAwesome name="trash-o" size={21} color={palette.onChrome} /></Pressable> : <View style={{ width: 44 }} />}
+            <Text numberOfLines={1} style={styles.modalTitle}>{routineHistory ? 'Histórico da rotina' : viewingFuture ? 'Próximas datas' : viewingRoutine ? 'Detalhes da rotina' : routineEdit ? 'Editar rotina' : editing?.status === 'cancelled' ? 'Histórico da atividade' : editing ? 'Editar atividade' : 'Adicionar atividade'}</Text>
+            {visible && editing && editing.status !== 'cancelled' && !routineHistory ? <Pressable disabled={formLocked} style={styles.headerAction} accessibilityLabel={editing.seriesId ? 'Cancelar ocorrência' : 'Excluir atividade'} onPress={() => remove(editing)}><FontAwesome name="trash-o" size={21} color={palette.onChrome} /></Pressable> : <View style={{ width: 44 }} />}
           </View></SafeAreaView>
-          <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+          <ScrollView key={routineHistory ? 'history' : viewingFuture ? `future:${futurePage}` : viewingRoutine ? 'routine' : 'editor'} contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
             {routineHistory ? <>
-              {routineHistory.length === 0 && <EmptyState title="Sem ocorrências anteriores" description="O andamento desta rotina ficará disponível aqui." />}
+              {routineHistory.length === 0 && <EmptyState centered title="Sem ocorrências anteriores" description="O andamento desta rotina ficará disponível aqui." />}
               {routineHistory.map((task) => <View key={task.id} style={styles.historyCard}>
                 <Text style={styles.taskTitle}>{task.title}</Text>
                 <Text style={styles.date}>{task.dueDate ? formatDateDisplay(task.dueDate) : 'Sem data'}{task.dueTime ? ` · ${task.dueTime}` : ''}</Text>
@@ -422,8 +580,90 @@ function TaskSession() {
                 </Text>
                 {task.completedAt && <Text style={styles.description}>Concluída em {new Date(task.completedAt).toLocaleString('pt-BR')}</Text>}
               </View>)}
-              {visible && editing?.recurrenceRootId && <TaskNotes key={`routine:${editing.recurrenceRootId}`} rootId={editing.recurrenceRootId} />}
-            </> : editing?.status === 'cancelled' ? <>
+              {historyRootId && <TaskNotes key={`routine:${historyRootId}`} rootId={historyRootId} />}
+            </> : viewingFuture && futurePage !== null ? <View style={styles.routineDetails}>
+              <Text accessibilityRole="header" style={styles.routineTitle}>{selectedRoutine?.title}</Text>
+              <Text accessibilityLiveRegion="polite" style={styles.description}>{formatDateDisplay(futureFrom)} a {formatDateDisplay(futureThrough)}</Text>
+              <View style={styles.footer}>
+                <Pressable accessibilityRole="button" disabled={futurePage === 0 || openingRoutine} onPress={() => changeFuturePage(futurePage - 1)}
+                  style={[styles.secondaryButton, (futurePage === 0 || openingRoutine) && styles.disabledAction]}>
+                  <Text style={styles.secondaryText}>Período anterior</Text>
+                </Pressable>
+                <Pressable accessibilityRole="button" disabled={openingRoutine || !futureDates?.hasLaterDates || futureThrough === shiftDateKey(today, 365)}
+                  onPress={() => changeFuturePage(futurePage + 1)}
+                  style={[styles.secondaryButton, (openingRoutine || !futureDates?.hasLaterDates || futureThrough === shiftDateKey(today, 365)) && styles.disabledAction]}>
+                  <Text style={styles.secondaryText}>Próximo período</Text>
+                </Pressable>
+              </View>
+              {futureError ? <View>
+                <Text accessibilityRole="alert" style={styles.missed}>Não foi possível carregar as datas.</Text>
+                <Pressable accessibilityRole="button" style={styles.retryAction} onPress={() => setFutureAttempt((attempt) => attempt + 1)}>
+                  <Text style={styles.secondaryText}>Tentar novamente</Text>
+                </Pressable>
+              </View> : !futureDates ? <ActivityIndicator accessibilityLabel="Carregando próximas datas" color={palette.accent} />
+                : futureDates.occurrences.length === 0 ? <EmptyState centered title="Nenhuma ocorrência neste período" description="Consulte outro período ou volte aos detalhes da rotina." />
+                : <View>{futureDates.occurrences.map((preview) => {
+                  const label = `${formatDateDisplay(preview.date)}${preview.time ? ` · ${preview.time}` : ''}`;
+                  return <View key={preview.occurrenceDate} style={styles.occurrenceRow}>
+                    <View style={styles.settingsLabel}>
+                      <Text style={styles.settingsTitle}>{label}</Text>
+                      {preview.title !== selectedRoutine?.title && <Text style={styles.description}>{preview.title}</Text>}
+                    </View>
+                    <Pressable accessibilityRole="button" accessibilityLabel={`Editar ocorrência de ${label}`} disabled={openingRoutine}
+                      onPress={() => void openRoutineEditor(preview)} style={[styles.occurrenceAction, openingRoutine && styles.disabledAction]}>
+                      <FontAwesome name="pencil" size={16} color={palette.secondary} />
+                    </Pressable>
+                  </View>;
+                })}</View>}
+              {openingRoutine && <Text accessibilityLiveRegion="polite" style={styles.description}>Abrindo ocorrência…</Text>}
+            </View> : viewingRoutine ? <View style={styles.routineDetails}>
+              <View style={styles.routineIntro}>
+                <Text accessibilityRole="header" style={styles.routineTitle}>{featured?.title ?? selectedRoutine?.title}</Text>
+                {featured?.recurrence && <Text style={styles.description}>{FREQUENCY_LABELS[featured.recurrence.frequency]} · {featured.subjectName}</Text>}
+                {featured?.description ? <Text style={styles.description}>{featured.description}</Text> : null}
+                <Pressable accessibilityRole="button" accessibilityState={{ busy: openingRoutine, disabled: openingRoutine || saving }} disabled={openingRoutine || saving}
+                  onPress={() => void openRoutineEditor()} style={styles.historyLink}>
+                  <FontAwesome name="pencil" size={15} color={palette.secondary} />
+                  <Text style={styles.clearDateText}>{openingRoutine ? 'Abrindo edição…' : 'Editar rotina'}</Text>
+                </Pressable>
+              </View>
+              {refresh.error && <View>
+                <Text accessibilityRole="alert" style={styles.missed}>Não foi possível atualizar as ocorrências.</Text>
+                <Pressable accessibilityRole="button" accessibilityState={{ busy: refresh.loading, disabled: refresh.loading }}
+                  disabled={refresh.loading} onPress={refresh.retryIfIdle} style={styles.retryAction}>
+                  <Text style={styles.secondaryText}>{refresh.loading ? 'Tentando novamente…' : 'Tentar novamente'}</Text>
+                </Pressable>
+              </View>}
+              {featured ? <View style={styles.routineIntro}>
+                <Text accessibilityRole="header" style={styles.settingsTitle}>
+                  {taskDate(featured) === today ? 'Ocorrência de hoje' : routine?.upcoming.length ? 'Próxima ocorrência' : 'Ocorrência atrasada mais antiga'}
+                </Text>
+                {renderOccurrence(featured, true)}
+                {routine && routine.overdue.length > 0 && <Text style={styles.missed}>{routine.overdue.length} {routine.overdue.length === 1 ? 'atraso' : 'atrasos'}</Text>}
+              </View> : <EmptyState centered title="Nenhuma ocorrência pendente" description="As ocorrências anteriores ficam no histórico da rotina." />}
+              <>
+                <Pressable accessibilityRole="button" accessibilityState={{ expanded: showOccurrences }} style={styles.settingsBar}
+                  onPress={() => setShowOccurrences((value) => !value)}>
+                  <Text style={[styles.settingsLabel, styles.settingsTitle]}>{showOccurrences ? 'Ocultar ocorrências' : 'Ver todas as ocorrências'}</Text>
+                  <FontAwesome name={showOccurrences ? 'angle-up' : 'angle-down'} size={20} color={palette.muted} />
+                </Pressable>
+                {showOccurrences && routineSections.filter((section) => section.tasks.length > 0).map((section) => <View key={section.label} style={styles.routineIntro}>
+                  <Text accessibilityRole="header" style={styles.settingsTitle}>{section.label}</Text>
+                  {section.tasks.map((task) => renderOccurrence(task))}
+                </View>)}
+                {showOccurrences && <Pressable accessibilityRole="button" style={styles.historyLink} onPress={() => changeFuturePage(0)}>
+                  <FontAwesome name="calendar-o" size={15} color={palette.secondary} />
+                  <Text style={styles.clearDateText}>Ver próximas datas</Text>
+                </Pressable>}
+              </>
+              {historyLoading && <Text accessibilityLiveRegion="polite" style={styles.description}>Carregando histórico da rotina…</Text>}
+              {historyError && <Text accessibilityRole="alert" style={styles.missed}>{historyError}</Text>}
+              <Pressable accessibilityRole="button" accessibilityState={{ busy: historyLoading, disabled: saving || historyLoading }}
+                disabled={saving || historyLoading} style={styles.historyLink} onPress={() => void openHistory()}>
+                <FontAwesome name="history" size={15} color={palette.secondary} />
+                <Text style={styles.clearDateText}>Ver histórico da rotina</Text>
+              </Pressable>
+            </View> : editing?.status === 'cancelled' ? <>
               <Text style={styles.taskTitle}>{editing.title}</Text>
               <Text style={styles.description}>Esta atividade foi cancelada. Suas anotações continuam disponíveis para consulta.</Text>
               {visible && <TaskNotes key={editing.id} taskId={editing.id} readOnly />}
@@ -431,6 +671,7 @@ function TaskSession() {
                 <Text style={styles.secondaryText}>Ver histórico da rotina</Text>
               </Pressable>}
             </> : <>
+            {routineEdit && <Text style={styles.reminderHint}>As mudanças valem de {dueDateInput} em diante. Histórico, conclusões e exceções individuais serão preservados.</Text>}
             <FormField label="Título" accessibilityLabel="Título da atividade" editable={!formLocked} value={title} onChangeText={(value) => { if (!savingRef.current) setTitle(value); }}
               placeholder="Título da atividade..." returnKeyType="next" style={styles.titleInput} />
             <FormField label="Descrição (opcional)" accessibilityLabel="Descrição da atividade" editable={!formLocked} value={description}
@@ -461,14 +702,14 @@ function TaskSession() {
             </>}
             <SelectField label="Disciplina (opcional)" disabled={formLocked} value={subjectId} onChange={setSubjectId} options={[
               { value: '', label: 'Sem disciplina' },
-              ...subjects.filter((subject) => !subject.archivedAt || subject.id === editing?.subjectId)
+                ...subjects.filter((subject) => !subject.archivedAt || subject.id === (routineEdit?.input.subjectId ?? editing?.subjectId))
                 .map((subject) => ({ value: subject.id, label: `${subject.name}${subject.archivedAt ? ' · Arquivada' : ''}` })),
             ]} />
             <View style={styles.dateTimeRow}>
             <View style={styles.dateColumn}>
             <DateField
-              disabled={formLocked}
-              label={frequency === 'none' ? 'Data' : editing?.seriesId && editScope === 'only' ? 'Data da ocorrência' : 'Data inicial'}
+              disabled={formLocked || Boolean(routineEdit)}
+              label={routineEdit ? 'Aplicar a partir de' : frequency === 'none' ? 'Data' : editing?.seriesId && editScope === 'only' ? 'Data da ocorrência' : 'Data inicial'}
               value={dueDateInput}
               onChangeText={setDueDateInput}
             />
@@ -504,7 +745,7 @@ function TaskSession() {
                 <Text style={styles.compactLabel}>Cor</Text>
                 <Pressable disabled={formLocked} accessibilityRole="button" accessibilityLabel="Escolher cor da atividade"
                   accessibilityState={{ expanded: openChoice === 'color', disabled: formLocked }} onPress={() => { Keyboard.dismiss(); setOpenChoice(openChoice === 'color' ? null : 'color'); }} style={styles.compactControl}>
-                  <View style={[styles.colorDot, { backgroundColor: SUBJECT_COLORS.find((color) => color.id === colorId)?.value }]} />
+                  <View style={[styles.colorDot, { backgroundColor: displayColor(colorId, palette.primary) }]} />
                   <FontAwesome name={openChoice === 'color' ? 'angle-up' : 'angle-down'} size={16} color={palette.muted} />
                 </Pressable>
               </View>
@@ -515,7 +756,7 @@ function TaskSession() {
               options={REMINDER_OFFSETS.map((offset) => ({ value: offset === null ? 'off' : String(offset),
                 label: offset === null ? 'Desativado' : offset === 0 ? 'No horário' : offset === 60 ? '1 hora antes' : `${offset} min antes` }))} /></ChoicePopup>}
             {openChoice === 'frequency' && !formLocked && <ChoicePopup title="Repetição" onClose={() => setOpenChoice(null)}><SelectOptionList value={frequency}
-              options={(Object.keys(FREQUENCY_LABELS) as FrequencyChoice[]).filter((value) => !editing?.seriesId || value !== 'none')
+              options={(Object.keys(FREQUENCY_LABELS) as FrequencyChoice[]).filter((value) => (!editing?.seriesId && !routineEdit) || value !== 'none')
                 .map((value) => ({ value, label: FREQUENCY_LABELS[value] }))}
               onChange={(value) => { setFrequency(value); setOpenChoice(null);
                 if (value === 'weekly' && weekdays.length === 0) {
@@ -523,7 +764,8 @@ function TaskSession() {
                   setWeekdays([date ? dateFromKey(date).getDay() : new Date().getDay()]);
                 }
               }} /></ChoicePopup>}
-            {openChoice === 'color' && !formLocked && <ChoicePopup title="Cor da atividade" onClose={() => setOpenChoice(null)}><ColorOptions value={colorId} onChange={(value) => { setColorId(value); setOpenChoice(null); }} /></ChoicePopup>}
+            {openChoice === 'color' && !formLocked && <ColorOptions title="Cor da atividade" value={colorId}
+              onClose={() => setOpenChoice(null)} onChange={(value) => { setColorId(value); setOpenChoice(null); }} />}
             {Platform.OS === 'web' && reminderMinutes !== null && <Text style={styles.reminderHint}>Os lembretes são exibidos no aplicativo do celular.</Text>}
             {Platform.OS !== 'web' && reminderMinutes !== null && frequency !== 'none' && <Text style={styles.reminderHint}>Abra o aplicativo periodicamente para renovar os lembretes das próximas ocorrências.</Text>}
             {(!editing?.seriesId || editScope === 'following') && !editing?.completed && <RecurrenceOptions
@@ -534,7 +776,7 @@ function TaskSession() {
               <Text style={styles.missed}>Encerrar próximas repetições</Text>
             </Pressable>}
             </View>}
-            {visible && <TaskNotes key={editing?.id ?? 'new'} taskId={editing?.id} disabled={saving}
+            {visible && !routineEdit && <TaskNotes key={editing?.id ?? 'new'} taskId={editing?.id} disabled={saving}
               onBusyChange={setNoteBusy} onDraftChange={setNoteHasDraft} />}
             {historyLoading && <Text accessibilityLiveRegion="polite" style={styles.description}>Carregando histórico da rotina…</Text>}
             {historyError && <Text accessibilityRole="alert" style={styles.missed}>{historyError}</Text>}
@@ -543,8 +785,8 @@ function TaskSession() {
             </Pressable>}
             </>}
           </ScrollView>
-          {!routineHistory && editing?.status !== 'cancelled' && <SafeAreaView edges={['bottom']} style={styles.saveFooter}>
-            <PrimaryButton label={editing ? 'Salvar alterações' : 'Salvar atividade'} onPress={() => void save()} loading={saving} disabled={noteBusy || historyLoading} />
+          {visible && !routineHistory && editing?.status !== 'cancelled' && <SafeAreaView edges={['bottom']} style={styles.saveFooter}>
+            <PrimaryButton label={routineEdit ? 'Salvar rotina' : editing ? 'Salvar alterações' : 'Salvar atividade'} onPress={() => void save()} loading={saving} disabled={noteBusy || historyLoading} />
           </SafeAreaView>}
         </KeyboardAvoidingView>
       </Modal>
@@ -558,8 +800,7 @@ const createStyles = (palette: Palette) => StyleSheet.create({
   summaryTitle: { color: palette.text, fontSize: 15 },
   summaryText: { color: palette.accent, fontSize: 16, marginTop: 3 },
   summaryIcon: { width: 46, height: 46, borderRadius: 23, backgroundColor: palette.dangerFill, alignItems: 'center', justifyContent: 'center' },
-  list: { gap: 12, paddingBottom: 8 },
-  emptyAction: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingHorizontal: 8 },
+  list: { flexGrow: 1, gap: 12, paddingBottom: 8 },
   card: { minHeight: 112, flexDirection: 'row', backgroundColor: palette.card, borderRadius: 13, borderWidth: 1, borderColor: palette.border, overflow: 'hidden', elevation: 1 },
   accent: { width: 7 },
   cardBody: { flex: 1, padding: 14, paddingRight: 58, gap: 5 },
@@ -570,18 +811,18 @@ const createStyles = (palette: Palette) => StyleSheet.create({
   description: { color: palette.muted, fontSize: 13 },
   date: { color: palette.muted, fontSize: 14, marginTop: 3 },
   checkbox: { position: 'absolute', top: 17, right: 16 },
+  routineChevron: { position: 'absolute', top: 0, bottom: 0, right: 18, justifyContent: 'center' },
   footer: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingTop: 7, paddingBottom: 4 },
   secondaryButton: { flex: 1, minHeight: 48, borderWidth: 1, borderColor: palette.inputBorder, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   secondaryText: { color: palette.secondary, fontSize: 15, fontWeight: '600' },
   retryAction: { alignSelf: 'flex-start', justifyContent: 'center', minHeight: 44 },
-  addButton: { width: 52, height: 52, borderRadius: 16, backgroundColor: palette.primary, alignItems: 'center', justifyContent: 'center', elevation: 2 },
   modal: { flex: 1, backgroundColor: palette.background },
   headerSafe: { backgroundColor: palette.chrome },
   modalHeader: { minHeight: 58, backgroundColor: palette.chrome, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   modalTitle: { flex: 1, textAlign: 'center', color: palette.onChrome, fontSize: 17, fontWeight: '700' },
   headerAction: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   cancel: { color: palette.onChrome, fontSize: 14 },
-  form: { padding: 16, paddingBottom: 24 },
+  form: { flexGrow: 1, padding: 16, paddingBottom: 24 },
   titleInput: { fontSize: 17, fontWeight: '600', minHeight: 46 },
   descriptionInput: { fontSize: 15, lineHeight: 21, minHeight: 76 },
   settingsBar: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 58, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, backgroundColor: palette.raised },
@@ -612,4 +853,13 @@ const createStyles = (palette: Palette) => StyleSheet.create({
   missed: { color: palette.danger, fontSize: 13 },
   historyLink: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, alignSelf: 'flex-start', marginTop: 6 },
   historyCard: { padding: 14, borderRadius: 12, backgroundColor: palette.card, gap: 6, marginBottom: 10 },
+  routineDetails: { flexGrow: 1, gap: 18 },
+  routineIntro: { gap: 8 },
+  routineTitle: { fontSize: 22, fontWeight: '700', color: palette.text },
+  featuredOccurrence: { backgroundColor: palette.surface, borderColor: palette.border, borderWidth: 1, borderRadius: 12,
+    gap: 4, paddingHorizontal: 12, paddingTop: 12 },
+  occurrenceRow: { flexDirection: 'row', alignItems: 'center', minHeight: 46, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.border },
+  occurrenceActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end' },
+  occurrenceAction: { minHeight: 44, minWidth: 44, paddingHorizontal: 6, justifyContent: 'center', alignItems: 'center' },
+  disabledAction: { opacity: 0.5 },
 });
