@@ -336,6 +336,8 @@ As regras abaixo estão implementadas; a validação no aparelho e na nuvem real
 
 ## Cards de andamento: anotações livres
 
+**Cópia de anotações (22/12):** o cabeçalho da nota oferece cópia do trecho selecionado ou, sem seleção, da nota inteira em texto. Na cópia integral, imagens, arquivos e tabelas são representados por marcadores de texto em suas posições; os anexos não são copiados como arquivos pela área de transferência.
+
 **Ajuste de 21/12:** título e cor lado a lado no editor de atividade, navegação por seta e salvamento por ícone no rodapé direito. O histórico da rotina usa apenas um ícone ao lado da barra de Configurações, que ocupa o espaço restante da linha. Os cards de andamento têm data e ações compactas no topo; criar e editar o texto abre um popup, com o rótulo pequeno “Andamento”, cancelar à esquerda, salvar à direita e preservação do rascunho novo ao fechar.
 
 O usuário aprovou e autorizou anotações livres em cards dentro dos detalhes de uma atividade para registrar seu andamento, inclusive em atividades recorrentes. A terceira etapa está implementada.

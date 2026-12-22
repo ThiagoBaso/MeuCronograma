@@ -21,6 +21,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEve
 import { DEFAULT_PALETTE, type Palette } from '@/features/appearance/palette';
 import type { DOMProps } from 'expo/dom';
 import { isNoteLink, noteBlockText, noteHeadings, noteLink, type NoteBlock, type NoteDocument } from '@/types/noteDocument';
+import { noteCopyText } from '@/types/noteCopyText';
 import type { NoteLinkTarget } from '@/data/subjectNotes';
 import { AttachmentContext, createFileAttachment, createImageAttachment, type AttachmentBridge } from './AttachmentBlock';
 import type { AttachmentDescriptor, AttachmentKind } from '@/types/noteAttachments';
@@ -128,6 +129,8 @@ export interface NoteBodyEditorProps {
   onResolveAttachment?: AttachmentBridge['onResolveAttachment'];
   onOpenAttachment?: AttachmentBridge['onOpenAttachment'];
   dom?: DOMProps;
+  copyRequest?: number;
+  onCopyContent?: (content: string, scope: 'selection' | 'note') => Promise<void>;
 }
 
 export default function NoteBodyEditor(props: NoteBodyEditorProps) {
@@ -151,7 +154,7 @@ export default function NoteBodyEditor(props: NoteBodyEditorProps) {
 }
 
 function MountedNoteBodyEditor({ palette = DEFAULT_PALETTE, initialDocument, editable, onDocumentChange, onOpenLink, onTitleChange, title, labels = [], onCreateBacklink, scrollOnWeb, linkTargets = [], backlinks = [],
-  onPickAttachment, onResolveAttachment, onOpenAttachment }: NoteBodyEditorProps) {
+  onPickAttachment, onResolveAttachment, onOpenAttachment, copyRequest = 0, onCopyContent }: NoteBodyEditorProps) {
   const [openMenu, setOpenMenu] = useState<'actions' | 'convert' | 'links' | 'backlinks' | null>(null);
   const scheme = palette.isDark ? 'dark' : 'light';
   const editorContext = useMemo<{ colorSchemePreference: 'light' | 'dark' }>(() => ({ colorSchemePreference: scheme }), [scheme]);
@@ -230,6 +233,20 @@ function MountedNoteBodyEditor({ palette = DEFAULT_PALETTE, initialDocument, edi
     domAttributes: { editor: { 'aria-label': 'Conteúdo da anotação' } },
     links: { isValidLink: isNoteLink },
   });
+  const handledCopyRequest = useRef(copyRequest);
+  useEffect(() => {
+    if (copyRequest === handledCopyRequest.current) return;
+    handledCopyRequest.current = copyRequest;
+    const selection = window.getSelection();
+    const selected = selection && !selection.isCollapsed && editor.domElement?.contains(selection.anchorNode)
+      && editor.domElement?.contains(selection.focusNode) ? selection.toString() : '';
+    const titleSelection = titleInput.current?.selectionStart !== titleInput.current?.selectionEnd
+      && document.activeElement === titleInput.current
+      ? localTitle.slice(titleInput.current?.selectionStart ?? 0, titleInput.current?.selectionEnd ?? 0) : '';
+    const content = selected || titleSelection || noteCopyText(localTitle, { version: 1, blocks: editor.document });
+    const scope = selected || titleSelection ? 'selection' : 'note';
+    void onCopyContent?.(content, scope);
+  }, [copyRequest, editor, localTitle, onCopyContent]);
   const headings = useEditorState({
     editor,
     selector: () => noteHeadings({ version: 1, blocks: editor.document }),

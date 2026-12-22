@@ -6,6 +6,7 @@ import { Stack, useFocusEffect, useLocalSearchParams, usePreventRemove, useRoute
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View, type AlertButton } from 'react-native';
 import { randomUUID } from 'expo-crypto';
+import * as Clipboard from 'expo-clipboard';
 import { useSQLiteContext, type SQLiteDatabase } from 'expo-sqlite';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import NoteBodyEditor from '@/components/blocks/NoteBodyEditor';
@@ -116,6 +117,8 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
   const [openingHistory, setOpeningHistory] = useState(false);
   const [headerMenu, setHeaderMenu] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [copyRequest, setCopyRequest] = useState(0);
+  const [copyMessage, setCopyMessage] = useState<string | null>(null);
   const shareOwner = useRef({ active: true, ownerId });
   shareOwner.current.ownerId = ownerId;
   useEffect(() => { shareOwner.current.active = true; return () => { shareOwner.current.active = false; }; }, [ownerId]);
@@ -364,7 +367,13 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
           <Pressable accessibilityRole="button" accessibilityLabel="Voltar" onPress={() => { if (router.canGoBack()) router.back(); else router.replace({ pathname: '/subjects/[id]', params: { id: subject.id } }); }} style={styles.headerAction}><FontAwesome name="arrow-left" size={18} color={palette.onChrome} /></Pressable>
           <Text numberOfLines={1} style={styles.compactTitle}>{subject.name}</Text>
           <View style={styles.headerActions}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Nova subpágina" onPress={() => void createChild()} style={styles.headerAction}><FontAwesome name="file-o" size={18} color={palette.onChrome} /></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Nova subpágina" onPress={() => void createChild()} style={styles.headerAction}>
+            <FontAwesome name="file-text-o" size={18} color={palette.onChrome} />
+            <View style={styles.subpageBadge}><FontAwesome name="plus" size={9} color={palette.chrome} /></View>
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Copiar seleção ou anotação" accessibilityHint="Copia o trecho selecionado ou a anotação inteira" onPress={() => { setCopyMessage(null); setCopyRequest((value) => value + 1); }} style={styles.headerAction}>
+            <FontAwesome name="copy" size={18} color={palette.onChrome} />
+          </Pressable>
           <NoteLabels db={db} ownerId={ownerId} ensureNoteId={ensureNoteId} syncNow={syncNow} onChanged={() => void labelsRefresh.retry()} />
           <Pressable accessibilityRole="button" accessibilityLabel="Mais opções da anotação" onPress={() => setHeaderMenu(true)} style={styles.headerAction}><FontAwesome name="ellipsis-v" size={19} color={palette.onChrome} /></Pressable>
           </View></View></View>,
@@ -386,6 +395,7 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
         </View></Pressable>
       </Modal>
       {sharing && <NoteSharePopup onClose={() => setSharing(false)} onShare={shareNote} />}
+      {copyMessage && <Text accessibilityLiveRegion="polite" accessibilityRole={copyMessage.startsWith('Não') ? 'alert' : undefined} style={styles.copyFeedback}>{copyMessage}</Text>}
       {saveError && <View style={styles.saveFeedback}>
         <Text accessibilityRole="alert" style={styles.saveError}>Não foi possível salvar. {saveError} Seu texto continua nesta tela.</Text>
         <Pressable accessibilityRole="button" disabled={saving || deleting} onPress={() => void flush()}>
@@ -443,6 +453,13 @@ function SubjectNoteEditor({ db, ownerId, subject, initialNote, parentId, syncNo
         </View>}
         <View style={styles.body}>
           <NoteBodyEditor key={editorGeneration} palette={palette} initialDocument={initialDocument} editable={!deleting && !importing && !history && !openingHistory} onDocumentChange={updateDocument}
+            copyRequest={copyRequest} onCopyContent={async (content, scope) => {
+              try {
+                if (!content.trim()) throw new Error('empty');
+                await Clipboard.setStringAsync(content);
+                setCopyMessage(scope === 'selection' ? 'Trecho copiado.' : 'Anotação copiada.');
+              } catch { setCopyMessage('Não foi possível copiar. Tente novamente.'); }
+            }}
             onOpenLink={openLink} linkTargets={linkTargets} backlinks={backlinks} scrollOnWeb={Platform.OS === 'web'}
             title={draft.title} labels={selectedLabels.map((label) => label.name)} onTitleChange={async (title) => updateDraft({ title })} onCreateBacklink={createBacklink}
             onPickAttachment={onPickAttachment} onResolveAttachment={onResolveAttachment} onOpenAttachment={onOpenAttachment}
@@ -463,8 +480,10 @@ const createStyles = (palette: Palette) => StyleSheet.create({
   body: { flex: 1, minHeight: 0, overflow: 'hidden' },
   webView: { flex: 1, backgroundColor: palette.background },
   saveFeedback: { gap: 8, paddingHorizontal: 20, paddingTop: 12 },
+  copyFeedback: { paddingHorizontal: 20, paddingVertical: 6, color: palette.muted, fontSize: 12 },
   saveError: { color: palette.danger, fontSize: 13, lineHeight: 19 },
   headerAction: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  subpageBadge: { position: 'absolute', right: 7, bottom: 7, width: 14, height: 14, borderRadius: 7, backgroundColor: palette.onChrome, alignItems: 'center', justifyContent: 'center' },
   headerActions: { flexDirection: 'row', alignItems: 'center' },
   compactHeader: { height: 44, flexDirection: 'row', alignItems: 'center' },
   compactTitle: { flex: 1, color: palette.onChrome, fontWeight: '600', fontSize: 16 },
