@@ -659,14 +659,16 @@ export function TaskSession({ overlay }: { overlay?: TaskOverlay }) {
               {openingRoutine && <Text accessibilityLiveRegion="polite" style={styles.description}>Abrindo ocorrência…</Text>}
             </View> : viewingRoutine ? <View style={styles.routineDetails}>
               <View style={styles.routineIntro}>
-                <Text accessibilityRole="header" style={styles.routineTitle}>{featured?.title ?? selectedRoutine?.title}</Text>
+                <View style={styles.routineTitleRow}>
+                  <Text accessibilityRole="header" style={[styles.routineTitle, styles.routineTitleFlex]}>{featured?.title ?? selectedRoutine?.title}</Text>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Editar rotina" accessibilityState={{ busy: openingRoutine, disabled: openingRoutine || saving }} disabled={openingRoutine || saving}
+                    onPress={() => void openRoutineEditor()} style={styles.routineEditIcon}>
+                    <FontAwesome name="pencil" size={17} color={palette.secondary} />
+                  </Pressable>
+                </View>
                 {featured?.recurrence && <Text style={styles.description}>{FREQUENCY_LABELS[featured.recurrence.frequency]} · {featured.subjectName}</Text>}
                 {featured?.description ? <Text style={styles.description}>{featured.description}</Text> : null}
-                <Pressable accessibilityRole="button" accessibilityState={{ busy: openingRoutine, disabled: openingRoutine || saving }} disabled={openingRoutine || saving}
-                  onPress={() => void openRoutineEditor()} style={styles.historyLink}>
-                  <FontAwesome name="pencil" size={15} color={palette.secondary} />
-                  <Text style={styles.clearDateText}>{openingRoutine ? 'Abrindo edição…' : 'Editar rotina'}</Text>
-                </Pressable>
+                {openingRoutine && <Text accessibilityLiveRegion="polite" style={styles.description}>Abrindo edição…</Text>}
               </View>
               {refresh.error && <View>
                 <Text accessibilityRole="alert" style={styles.missed}>Não foi possível atualizar as ocorrências.</Text>
@@ -682,12 +684,18 @@ export function TaskSession({ overlay }: { overlay?: TaskOverlay }) {
                 {renderOccurrence(featured, true)}
                 {routine && routine.overdue.length > 0 && <Text style={styles.missed}>{routine.overdue.length} {routine.overdue.length === 1 ? 'atraso' : 'atrasos'}</Text>}
               </View> : <EmptyState centered title="Nenhuma ocorrência pendente" description="As ocorrências anteriores ficam no histórico da rotina." />}
-              <>
-                <Pressable accessibilityRole="button" accessibilityState={{ expanded: showOccurrences }} style={styles.settingsBar}
+              <View style={styles.routineActionsRow}>
+                <Pressable accessibilityRole="button" accessibilityState={{ expanded: showOccurrences }} style={[styles.settingsBar, styles.routineOccurrencesButton]}
                   onPress={() => setShowOccurrences((value) => !value)}>
                   <Text style={[styles.settingsLabel, styles.settingsTitle]}>{showOccurrences ? 'Ocultar ocorrências' : 'Ver todas as ocorrências'}</Text>
                   <FontAwesome name={showOccurrences ? 'angle-up' : 'angle-down'} size={20} color={palette.muted} />
                 </Pressable>
+                <Pressable accessibilityRole="button" accessibilityState={{ busy: historyLoading, disabled: saving || historyLoading }}
+                  disabled={saving || historyLoading} style={styles.routineHistoryButton} onPress={() => void openHistory()}>
+                  <FontAwesome name="history" size={15} color={palette.secondary} />
+                  <Text style={styles.routineHistoryText}>Ver histórico da rotina</Text>
+                </Pressable>
+              </View>
                 {showOccurrences && routineSections.filter((section) => section.tasks.length > 0).map((section) => <View key={section.label} style={styles.routineIntro}>
                   <Text accessibilityRole="header" style={styles.settingsTitle}>{section.label}</Text>
                   {section.tasks.map((task) => renderOccurrence(task))}
@@ -696,14 +704,8 @@ export function TaskSession({ overlay }: { overlay?: TaskOverlay }) {
                   <FontAwesome name="calendar-o" size={15} color={palette.secondary} />
                   <Text style={styles.clearDateText}>Ver próximas datas</Text>
                 </Pressable>}
-              </>
               {historyLoading && <Text accessibilityLiveRegion="polite" style={styles.description}>Carregando histórico da rotina…</Text>}
               {historyError && <Text accessibilityRole="alert" style={styles.missed}>{historyError}</Text>}
-              <Pressable accessibilityRole="button" accessibilityState={{ busy: historyLoading, disabled: saving || historyLoading }}
-                disabled={saving || historyLoading} style={styles.historyLink} onPress={() => void openHistory()}>
-                <FontAwesome name="history" size={15} color={palette.secondary} />
-                <Text style={styles.clearDateText}>Ver histórico da rotina</Text>
-              </Pressable>
             </View> : editing?.status === 'cancelled' ? <>
               <Text style={styles.taskTitle}>{editing.title}</Text>
               <Text style={styles.description}>Esta atividade foi cancelada. Suas anotações continuam disponíveis para consulta.</Text>
@@ -730,7 +732,7 @@ export function TaskSession({ overlay }: { overlay?: TaskOverlay }) {
             <Pressable accessibilityRole="button" accessibilityLabel="Configurações da atividade"
               accessibilityHint="Disciplina, data, horário e repetição"
               accessibilityState={{ expanded: settingsExpanded, disabled: formLocked }}
-              disabled={formLocked} onPress={() => setSettingsExpanded((value) => !value)} style={styles.settingsBar}>
+              disabled={formLocked} onPress={() => setSettingsExpanded((value) => !value)} style={[styles.settingsBar, styles.settingsWidth]}>
               <FontAwesome name="sliders" size={17} color={palette.accent} />
               <View style={styles.settingsLabel}>
                 <Text style={styles.settingsTitle}>Configurações</Text>
@@ -873,7 +875,8 @@ const createStyles = (palette: Palette) => StyleSheet.create({
   descriptionInput: { fontSize: 15, lineHeight: 21, minHeight: 76 },
   settingsRow: { flexDirection: 'row', alignItems: 'stretch', gap: 10 },
   historyControl: { width: 48, minHeight: 58, borderRadius: 10, backgroundColor: palette.raised, alignItems: 'center', justifyContent: 'center' },
-  settingsBar: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 58, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, backgroundColor: palette.raised },
+  settingsWidth: { flex: 1, minWidth: 0 },
+  settingsBar: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 58, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, backgroundColor: palette.raised },
   settingsLabel: { flex: 1, gap: 3 },
   settingsTitle: { color: palette.text, fontSize: 14, fontWeight: '600' },
   settingsSummary: { color: palette.muted, fontSize: 12 },
@@ -907,6 +910,13 @@ const createStyles = (palette: Palette) => StyleSheet.create({
   routineDetails: { flexGrow: 1, gap: 18 },
   routineIntro: { gap: 8 },
   routineTitle: { fontSize: 22, fontWeight: '700', color: palette.text },
+  routineTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  routineTitleFlex: { flex: 1 },
+  routineEditIcon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  routineActionsRow: { flexDirection: 'row', alignItems: 'stretch', gap: 8 },
+  routineOccurrencesButton: { flex: 1, minWidth: 0, gap: 4, paddingHorizontal: 8 },
+  routineHistoryButton: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, minHeight: 58, paddingHorizontal: 6, borderRadius: 10, backgroundColor: palette.raised },
+  routineHistoryText: { flexShrink: 1, color: palette.secondary, fontSize: 12, fontWeight: '600' },
   featuredOccurrence: { backgroundColor: palette.surface, borderColor: palette.border, borderWidth: 1, borderRadius: 12,
     gap: 4, paddingHorizontal: 12, paddingTop: 12 },
   occurrenceRow: { flexDirection: 'row', alignItems: 'center', minHeight: 46, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.border },
