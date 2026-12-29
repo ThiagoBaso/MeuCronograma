@@ -148,6 +148,15 @@ async function moveGuestRecords(db: SQLiteDatabase, guestOwnerId: string, userId
         colorChoicesKey(userId), JSON.stringify(mergedColors));
     }
     await db.runAsync('DELETE FROM app_meta WHERE key=?', colorChoicesKey(guestOwnerId));
+    const draftPrefix = `note-draft:[${JSON.stringify(guestOwnerId)},`;
+    const drafts = await db.getAllAsync<{ key: string; value: string }>(
+      'SELECT key,value FROM app_meta WHERE substr(key,1,?)=?', draftPrefix.length, draftPrefix);
+    for (const draft of drafts) {
+      const parts = JSON.parse(draft.key.slice('note-draft:'.length));
+      parts[0] = userId;
+      await db.runAsync('INSERT INTO app_meta(key,value) VALUES (?,?)', `note-draft:${JSON.stringify(parts)}`, draft.value);
+      await db.runAsync('DELETE FROM app_meta WHERE key=?', draft.key);
+    }
     // File keys remain local when a visitor becomes an account. Storage uses
     // owner/id paths, independent from device paths and backup locations.
     await db.runAsync('UPDATE local_note_attachments SET owner_id=? WHERE owner_id=?', userId, guestOwnerId);

@@ -22,6 +22,7 @@ import { DEFAULT_PALETTE, type Palette } from '@/features/appearance/palette';
 import type { DOMProps } from 'expo/dom';
 import { isNoteLink, noteBlockText, noteHeadings, noteLink, type NoteBlock, type NoteDocument } from '@/types/noteDocument';
 import { noteCopyText } from '@/types/noteCopyText';
+import { noteSelectionText } from './noteSelectionText';
 import type { NoteLinkTarget } from '@/data/subjectNotes';
 import { AttachmentContext, createFileAttachment, createImageAttachment, type AttachmentBridge } from './AttachmentBlock';
 import type { AttachmentDescriptor, AttachmentKind } from '@/types/noteAttachments';
@@ -238,8 +239,7 @@ function MountedNoteBodyEditor({ palette = DEFAULT_PALETTE, initialDocument, edi
     if (copyRequest === handledCopyRequest.current) return;
     handledCopyRequest.current = copyRequest;
     const selection = window.getSelection();
-    const selected = selection && !selection.isCollapsed && editor.domElement?.contains(selection.anchorNode)
-      && editor.domElement?.contains(selection.focusNode) ? selection.toString() : '';
+    const selected = noteSelectionText(selection, editor.domElement);
     const titleSelection = titleInput.current?.selectionStart !== titleInput.current?.selectionEnd
       && document.activeElement === titleInput.current
       ? localTitle.slice(titleInput.current?.selectionStart ?? 0, titleInput.current?.selectionEnd ?? 0) : '';

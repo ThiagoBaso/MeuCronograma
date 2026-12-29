@@ -1,9 +1,15 @@
 import { usePalette } from '@/features/appearance/AppearanceProvider';
 import { FontAwesome } from '@react-native-vector-icons/fontawesome';
 import { Tabs } from 'expo-router';
+import { useWindowDimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export default function Layout() {
   const palette = usePalette();
+  const { fontScale } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const bottomPadding = Math.max(8, insets.bottom);
+  const tabHeight = 60 + bottomPadding + Math.ceil(Math.max(0, fontScale - 1) * 36);
   return (
     <Tabs screenOptions={{
       headerStyle: { backgroundColor: palette.chrome },
@@ -11,7 +17,7 @@ export default function Layout() {
       headerTitleStyle: { fontWeight: '700' },
       tabBarActiveTintColor: palette.tabActive,
       tabBarInactiveTintColor: palette.tabInactive,
-      tabBarStyle: { height: 68, paddingBottom: 8, paddingTop: 5, backgroundColor: palette.tabBar, borderTopColor: palette.border },
+      tabBarStyle: { height: tabHeight, paddingBottom: bottomPadding, paddingTop: 5, backgroundColor: palette.tabBar, borderTopColor: palette.border },
       sceneStyle: { backgroundColor: palette.background },
     }}>
       <Tabs.Screen name="index" options={{

@@ -23,7 +23,7 @@ export const BACKUP_COLUMNS: Record<BackupTable, string[]> = {
   note_label_links: ['id','note_id','label_id','created_at','updated_at','deleted_at'],
 };
 const numeric = new Set(['weekday','weekdays_mask','completed','is_override','reminder_minutes']);
-const nullable = new Set(['teacher','deleted_at','archived_at','ended_at','room','subject_id','due_date','due_time','series_id','recurrence_root_id','occurrence_date','completed_at','document_json','parent_note_id','favorited_at','reminder_minutes','custom_color']);
+const nullable = new Set(['teacher','deleted_at','archived_at','ended_at','room','subject_id','due_date','end_date','due_time','series_id','recurrence_root_id','occurrence_date','completed_at','document_json','parent_note_id','favorited_at','reminder_minutes','custom_color']);
 export function record(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value); }
 export function backupId(value: unknown): value is string { return typeof value === 'string' && /^[a-zA-Z0-9_-]{1,200}$/.test(value); }
 export function backupHash(value: unknown): value is string { return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value); }

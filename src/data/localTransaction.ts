@@ -9,12 +9,12 @@ export function onLocalDataChange(listener: () => void): () => void {
 
 // Serialize app writes on the shared Expo connection, so refresh, sync and forms
 // do not nest transactions or accidentally join one another's transaction.
-export function localTransaction<T>(db: SQLiteDatabase, task: () => Promise<T>): Promise<T> {
+export function localTransaction<T>(db: SQLiteDatabase, task: () => Promise<T>, notify = true): Promise<T> {
   const previous = pending.get(db) ?? Promise.resolve();
   const next = previous.catch(() => undefined).then(async () => {
     let result!: T;
     await db.withTransactionAsync(async () => { result = await task(); });
-    for (const listener of listeners) listener();
+    if (notify) for (const listener of listeners) listener();
     return result;
   });
   pending.set(db, next);

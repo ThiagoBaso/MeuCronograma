@@ -70,11 +70,11 @@ export async function getSubjectNote(db: SQLiteDatabase, ownerId: string, id: st
 }
 
 export async function saveSubjectNote(
-  db: SQLiteDatabase, ownerId: string, input: { id?: string; subjectId: string; title: string; parentNoteId?: string | null }
+  db: SQLiteDatabase, ownerId: string, input: { id?: string; subjectId: string; title: string; parentNoteId?: string | null; recovery?: { key: string; value: string; copy?: boolean } }
     & ({ content: string; document?: never } | { document: NoteDocument; content?: never }),
 ): Promise<string> {
-  const documentJson = input.document && JSON.stringify(input.document);
-  const content = documentJson ? noteDocumentText(readNoteDocument(documentJson)) : input.content ?? '';
+  let documentJson = input.document && JSON.stringify(input.document);
+  let content = documentJson ? noteDocumentText(readNoteDocument(documentJson)) : input.content ?? '';
   return localTransaction(db, async () => {
     const title = input.title.trim();
     if (!title) throw new Error('Informe o título da anotação.');
@@ -82,6 +82,25 @@ export async function saveSubjectNote(
       'SELECT id FROM subjects WHERE id=? AND owner_id=? AND deleted_at IS NULL', input.subjectId, ownerId,
     );
     if (!subject) throw new Error('Esta disciplina não está disponível.');
+    if (input.recovery && !input.recovery.key.startsWith(`note-draft:[${JSON.stringify(ownerId)},${JSON.stringify(input.subjectId)},`)) throw new Error('O rascunho não pertence a esta conta.');
+    if (input.recovery && !await db.getFirstAsync('SELECT key FROM app_meta WHERE key=? AND value=?', input.recovery.key, input.recovery.value)) {
+      // A normal autosave may have no journal if its asynchronous write failed.
+      if (input.recovery.copy) throw new Error('Este rascunho já foi recuperado. Abra novamente a anotação.');
+    }
+    if (input.recovery?.copy && documentJson) {
+      const document = readNoteDocument(documentJson);
+      const visit = async (blocks: typeof document.blocks): Promise<typeof document.blocks> => Promise.all(blocks.map(async block => {
+        const children = await visit(block.children);
+        if (block.type !== 'imageAttachment' && block.type !== 'fileAttachment') return { ...block, children };
+        const source = await db.getFirstAsync<{ note_id: string }>(
+          'SELECT a.note_id FROM local_note_attachments a JOIN subject_notes n ON n.id=a.note_id AND n.owner_id=a.owner_id WHERE a.id=? AND a.owner_id=? AND n.subject_id=? AND n.deleted_at IS NULL', block.props.attachmentId, ownerId, input.subjectId);
+        const text = `[${block.type === 'imageAttachment' ? 'Imagem' : 'Arquivo'}: ${block.props.name}]`;
+        return { id: block.id, type: 'paragraph', props: { backgroundColor: 'default', textColor: 'default', textAlignment: 'left' }, children,
+          content: source ? [{ type: 'link', href: noteLink(source.note_id), content: [{ type: 'text', text, styles: {} }] }] : [{ type: 'text', text, styles: {} }] };
+      }));
+      document.blocks = await visit(document.blocks);
+      documentJson = JSON.stringify(document); content = noteDocumentText(document);
+    }
     const old = input.id ? await db.getFirstAsync<SubjectNoteRow>(
       'SELECT * FROM subject_notes WHERE id=? AND owner_id=? AND deleted_at IS NULL', input.id, ownerId,
     ) : null;
@@ -123,6 +142,7 @@ export async function saveSubjectNote(
     await queueSync(db, 'subject_notes', id, ownerId, version);
     if (!old) await recordNoteVersion(db, ownerId, { id, title, content,
       document_json: documentJson ?? null, updated_at: updatedAt }, 'automatic');
+    if (input.recovery) await db.runAsync('DELETE FROM app_meta WHERE key=? AND value=?', input.recovery.key, input.recovery.value);
     return id;
   });
 }

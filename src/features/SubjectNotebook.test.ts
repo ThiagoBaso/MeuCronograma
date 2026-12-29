@@ -16,11 +16,17 @@ import { appendIncomingNoteReference, deleteSubjectNote, getSubjectNote, listSub
 import { checkpointSubjectNote, getNoteVersion, listNoteVersions, restoreNoteVersion, type NoteVersionDocument } from '@/data/noteVersions';
 import { exportNotePdf, importNotePackage, inspectNotePackage } from '@/features/noteShareService';
 import { localDateKey } from '@/data/time';
+import { readNoteDraft, writeNoteDraft } from '@/data/noteDrafts';
 import type { SubjectNote, SubjectWithSchedule, TaskWithSubject } from '@/types/domain';
 import { noteDocumentText, textNoteDocument } from '@/types/noteDocument';
 import type { NoteBodyEditorProps } from '@/components/blocks/NoteBodyEditor';
 
 const mockDb = {};
+jest.mock('@/data/noteDrafts', () => ({
+  noteDraftKey: jest.requireActual('@/data/noteDrafts').noteDraftKey,
+  readNoteDraft: jest.fn(async () => null),
+  writeNoteDraft: jest.fn(async () => undefined),
+}));
 const mockPush = jest.fn();
 const mockBack = jest.fn();
 const mockReplace = jest.fn();
@@ -435,6 +441,17 @@ it('searches all notebooks by accentless content and filters favorites before op
   expect(mockPush).toHaveBeenLastCalledWith({ pathname: '/notes/[id]', params: { id: 'note-1' } });
 });
 
+it('opens a separately recovered copy before mounting the editor', async () => {
+  const document = textNoteDocument('Texto recuperado', () => 'p');
+  jest.mocked(readNoteDraft).mockResolvedValueOnce({ key: 'journal', value: 'snapshot', title: 'Rascunho', document });
+  await render(createElement(SubjectNoteScreen));
+  await waitFor(() => expect(mockReplace).toHaveBeenCalledWith({ pathname: '/notes/[id]', params: { id: 'note-1' } }));
+  expect(saveSubjectNote).toHaveBeenCalledWith(mockDb, 'guest', {
+    subjectId: 'subject', title: 'Rascunho (rascunho recuperado)', document,
+    recovery: { key: 'journal', value: 'snapshot', copy: true },
+  });
+});
+
 it('autosaves a new class note after typing without a save button or leaving the editor', async () => {
   mockParams = { id: 'new', subjectId: 'subject' };
   await render(createElement(SubjectNoteScreen));
@@ -446,9 +463,10 @@ it('autosaves a new class note after typing without a save button or leaving the
     expect(screen.queryByRole('button', { name: 'Salvar anotação' })).toBeNull();
     await act(async () => { jest.advanceTimersByTime(699); });
     expect(saveSubjectNote).not.toHaveBeenCalled();
+    expect(writeNoteDraft).toHaveBeenLastCalledWith(mockDb, expect.stringContaining('note-draft:'), expect.stringContaining('Primeira linha'));
     await act(async () => { jest.advanceTimersByTime(1); });
     expect(saveSubjectNote).toHaveBeenCalledTimes(1);
-    expect(saveSubjectNote).toHaveBeenCalledWith(mockDb, 'guest', {
+    expect(saveSubjectNote).toHaveBeenCalledWith(mockDb, 'guest', { recovery: expect.any(Object),
       id: undefined, subjectId: 'subject', title: 'Aula de hoje', document: expect.any(Object),
     });
     expect(noteDocumentText(jest.mocked(saveSubjectNote).mock.calls[0][2].document!)).toBe('Primeira linha\n\n    exemplo');
@@ -465,7 +483,7 @@ it('flushes pending text before navigating back without asking to discard', asyn
   await fireEvent.changeText(await screen.findByLabelText('Conteúdo da anotação'), 'Texto sem título');
   const repeat = jest.fn();
   await act(async () => { mockPrevention.callback({ repeat }); });
-  expect(saveSubjectNote).toHaveBeenCalledWith(mockDb, 'guest', {
+  expect(saveSubjectNote).toHaveBeenCalledWith(mockDb, 'guest', { recovery: expect.any(Object),
     id: undefined, subjectId: 'subject', title: 'Sem título', document: expect.any(Object),
   });
   expect(mockDisablePrevention).toHaveBeenCalled();
@@ -490,7 +508,7 @@ it('retains an editable draft and blocks leaving on failure, then retries the la
   expect(mockPrevention.enabled).toBe(false);
   await fireEvent.changeText(screen.getByLabelText('Conteúdo da anotação'), 'Rascunho corrigido');
   await act(async () => { mockPrevention.callback({ repeat }); });
-  expect(saveSubjectNote).toHaveBeenLastCalledWith(mockDb, 'guest', {
+  expect(saveSubjectNote).toHaveBeenLastCalledWith(mockDb, 'guest', { recovery: expect.any(Object),
     id: 'note-1', subjectId: 'subject', title: 'Funções', document: expect.any(Object),
   });
   expect(noteDocumentText(jest.mocked(saveSubjectNote).mock.calls.at(-1)![2].document!)).toBe('Rascunho corrigido');
@@ -511,7 +529,7 @@ it('saves edits typed during an in-flight insert in order with the same note ID'
   expect(repeat).not.toHaveBeenCalled();
   await act(async () => { resolveInsert('created-id'); });
   expect(saveSubjectNote).toHaveBeenCalledTimes(2);
-  expect(saveSubjectNote).toHaveBeenLastCalledWith(mockDb, 'guest', {
+  expect(saveSubjectNote).toHaveBeenLastCalledWith(mockDb, 'guest', { recovery: expect.any(Object),
     id: 'created-id', subjectId: 'subject', title: 'Aula', document: expect.any(Object),
   });
   expect(noteDocumentText(jest.mocked(saveSubjectNote).mock.calls.at(-1)![2].document!)).toBe('Texto durante a gravação');
@@ -549,7 +567,7 @@ it('flushes text when the app goes to the background', async () => {
   await fireEvent.changeText(await screen.findByLabelText('Conteúdo da anotação'), 'Antes de sair do app');
   const listener = subscribe.mock.calls.find(([event]) => event === 'change')![1];
   await act(async () => { listener('background'); });
-  expect(saveSubjectNote).toHaveBeenLastCalledWith(mockDb, 'guest', {
+  expect(saveSubjectNote).toHaveBeenLastCalledWith(mockDb, 'guest', { recovery: expect.any(Object),
     id: 'note-1', subjectId: 'subject', title: 'Funções', document: expect.any(Object),
   });
   expect(noteDocumentText(jest.mocked(saveSubjectNote).mock.calls.at(-1)![2].document!)).toBe('Antes de sair do app');

@@ -142,7 +142,7 @@ function SubjectEditorForm({ subject, onClose, onSaved }: SubjectEditorProps) {
           <SafeAreaView edges={['top', 'left', 'right']} style={styles.headerSafe}>
             <View style={styles.modalHeader}>
               <Pressable accessibilityRole="button" disabled={saving} onPress={onClose} style={[styles.headerAction, styles.cancelAction]}>
-                <Text style={styles.cancel}>Cancelar</Text>
+                <Text numberOfLines={1} style={styles.cancel}>Cancelar</Text>
               </Pressable>
               <Text accessibilityRole="header" style={styles.modalTitle}>{editing ? 'Editar disciplina' : 'Adicionar disciplina'}</Text>
               {editing ? <Pressable accessibilityRole="button" disabled={saving} accessibilityLabel={editing.archivedAt ? 'Restaurar disciplina' : 'Arquivar disciplina'}
@@ -216,7 +216,7 @@ const createStyles = (palette: Palette) => StyleSheet.create({
   headerSafe: { backgroundColor: palette.chrome },
   modalHeader: { minHeight: 58, paddingHorizontal: 16, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 8 },
   modalTitle: { flex: 1, minWidth: 0, textAlign: 'center', color: palette.onChrome, fontSize: 17, fontWeight: '700' },
-  headerAction: { width: 64, minHeight: 44, justifyContent: 'center' },
+  headerAction: { minWidth: 64, flexShrink: 0, minHeight: 44, justifyContent: 'center' },
   cancelAction: { alignItems: 'flex-start' },
   archiveAction: { alignItems: 'flex-end' },
   cancel: { color: palette.onChrome },

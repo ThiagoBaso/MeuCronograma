@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { saveSubjectNote } from '@/data/subjectNotes';
+import { noteDraftKey, writeNoteDraft } from '@/data/noteDrafts';
 import type { SubjectNote } from '@/types/domain';
 import { noteHasContent, type NoteDocument } from '@/types/noteDocument';
 
@@ -26,6 +27,7 @@ export function useSubjectNoteAutosave({ db, ownerId, subjectId, parentNoteId, i
   const inFlight = useRef<Promise<boolean> | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const mounted = useRef(true);
+  const recoveryKey = useRef(noteDraftKey(ownerId, subjectId, initialNote?.id, parentNoteId)).current;
 
   const needsSave = useCallback(() => !sameDraft(latest.current, saved.current)
     && Boolean(persistedId.current || latest.current.title.trim() || noteHasContent(latest.current.document)), []);
@@ -35,7 +37,12 @@ export function useSubjectNoteAutosave({ db, ownerId, subjectId, parentNoteId, i
     latest.current = { ...latest.current, ...patch };
     setDraft(latest.current);
     setSaveError(null);
-  }, []);
+    if (persistedId.current || latest.current.title.trim() || noteHasContent(latest.current.document)) {
+      void writeNoteDraft(db, recoveryKey, JSON.stringify(latest.current)).catch(() => {
+        if (mounted.current) setSaveError('Não foi possível guardar a cópia de recuperação. Tente salvar novamente.');
+      });
+    }
+  }, [db, recoveryKey]);
 
   const flush = useCallback((): Promise<boolean> => {
     clearTimeout(timer.current);
@@ -54,6 +61,7 @@ export function useSubjectNoteAutosave({ db, ownerId, subjectId, parentNoteId, i
             id: persistedId.current, subjectId,
             title: snapshot.title.trim() || 'Sem título', document: snapshot.document,
             ...(parentNoteId ? { parentNoteId } : {}),
+            recovery: { key: recoveryKey, value: JSON.stringify(snapshot) },
           });
           persistedId.current = id;
           saved.current = snapshot;
@@ -76,7 +84,7 @@ export function useSubjectNoteAutosave({ db, ownerId, subjectId, parentNoteId, i
       }
     });
     return inFlight.current;
-  }, [db, ownerId, subjectId, parentNoteId, needsSave, syncNow]);
+  }, [db, ownerId, subjectId, parentNoteId, needsSave, syncNow, recoveryKey]);
 
   useEffect(() => {
     if (needsSave()) timer.current = setTimeout(() => { void flush(); }, 700);

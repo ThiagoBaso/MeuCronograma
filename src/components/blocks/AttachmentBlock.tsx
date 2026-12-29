@@ -59,7 +59,8 @@ export function AttachmentContent({ id, name, size, image, onRemove }: { id: str
     finally { openingRef.current = false; setOpening(false); }
   }
 
-  return <div ref={container} className={image ? 'mc-note-attachment mc-note-image' : 'mc-note-attachment mc-note-file'} contentEditable={false}>
+  return <div ref={container} className={image ? 'mc-note-attachment mc-note-image' : 'mc-note-attachment mc-note-file'}
+    data-copy-text={`[${image ? 'Imagem' : 'Arquivo'}: ${asset?.name ?? name}]`} contentEditable={false}>
     {image && !error && (asset?.src
       ? <img src={asset.src} alt={asset.name} loading="lazy" onError={() => setError('Não foi possível exibir esta imagem. Você ainda pode abrir o arquivo.')} />
       : <div className="mc-note-image-placeholder" role={ready ? 'status' : undefined} aria-live="polite" aria-label={ready ? `Carregando imagem ${name}` : undefined}>{ready ? 'Carregando imagem…' : name}</div>)}

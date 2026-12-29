@@ -21,6 +21,8 @@ import { backupIO } from '@/features/backupFiles';
 import { listLabels, type NoteLabel } from '@/data/noteLabels';
 import { restoreNoteVersion } from '@/data/noteVersions';
 import { getSubject } from '@/data/repositories';
+import { noteDraftKey, readNoteDraft } from '@/data/noteDrafts';
+import { saveSubjectNote } from '@/data/subjectNotes';
 import { appendIncomingNoteReference, deleteSubjectNote, getSubjectNote, listSubjectNotes, listNoteLinkTargets, listNoteBacklinks, setSubjectNoteFavorite, type NoteLinkTarget } from '@/data/subjectNotes';
 import { useAuth } from '@/features/auth/AuthProvider';
 import { useSubjectNoteAutosave } from '@/features/useSubjectNoteAutosave';
@@ -62,6 +64,18 @@ export default function SubjectNoteScreen() {
       if (!isNew && !current) throw new Error('Esta anotação não está disponível nesta conta.');
       const parent = await getSubject(db, ownerId, current?.subjectId ?? subjectId);
       if (!parent) throw new Error('A disciplina desta anotação não está disponível.');
+      const key = noteDraftKey(ownerId, parent.id, current?.id, parentId);
+      const recovered = await readNoteDraft(db, key);
+      if (!active) return;
+      if (recovered) {
+        const recoveredId = await saveSubjectNote(db, ownerId, {
+          subjectId: parent.id, title: `${recovered.title.trim() || 'Sem título'} (rascunho recuperado)`,
+          document: recovered.document,
+          recovery: { key: recovered.key, value: recovered.value, copy: true },
+        });
+        if (active) router.replace({ pathname: '/notes/[id]', params: { id: recoveredId } });
+        return;
+      }
       if (!active) return;
       const document = { key: loadKey, note: current, subject: parent };
       loadedRef.current = document;

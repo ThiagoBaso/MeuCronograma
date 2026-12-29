@@ -376,5 +376,7 @@ export async function clearOwnerData(db: SQLiteDatabase, ownerId: string): Promi
     await db.runAsync('DELETE FROM subject_pauses WHERE owner_id=?', ownerId);
     await db.runAsync('DELETE FROM schedule_slots WHERE owner_id=?', ownerId);
     await db.runAsync('DELETE FROM subjects WHERE owner_id=?', ownerId);
+    await db.runAsync('DELETE FROM app_meta WHERE substr(key,1,?)=?',
+      `note-draft:[${JSON.stringify(ownerId)},`.length, `note-draft:[${JSON.stringify(ownerId)},`);
   });
 }

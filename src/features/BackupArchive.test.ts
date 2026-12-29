@@ -34,6 +34,18 @@ it('rejects a changed attachment even inside a well-formed ZIP and cleans all st
   expect([...store.files.keys()].sort()).toEqual(before);
 });
 
+it('exports and reads an open-ended recurring routine', async () => {
+  const { store, data } = await fixture();
+  data.tables.task_series.push({ id: 'series', root_id: 'root', subject_id: null, title: 'Rotina diária', description: '',
+    color_id: 'blue', custom_color: null, due_time: null, frequency: 'daily', weekdays_mask: 0,
+    start_date: '2026-12-22', end_date: null, anchor_date: '2026-12-22', missed_policy: 'carry',
+    updated_at: '2026-12-22T12:00:00Z', deleted_at: null, reminder_minutes: null });
+  const archive = await writeBackupArchive(store.io, data, new Map([['asset', store.io.attachmentKey('asset.pdf')]]));
+  const restored = await readBackupArchive(store.io, archive.key);
+  expect(restored.data.tables.task_series[0].end_date).toBeNull();
+  expect(restored.data.tables.task_series[0].title).toBe('Rotina diária');
+});
+
 it('accepts a verified backup from before labels existed', async () => {
   const { store, entries } = await fixture();
   const envelope = JSON.parse(strFromU8(entries['manifest.json']));

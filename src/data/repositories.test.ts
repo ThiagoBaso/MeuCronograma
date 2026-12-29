@@ -1,5 +1,6 @@
 /// <reference types="node" />
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { noteDraftKey, readNoteDraft, writeNoteDraft } from './noteDrafts';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { migrateDatabase } from './database';
 import { loadDemoData } from './demoData';
@@ -66,6 +67,61 @@ function connection(sqlite: DatabaseSync): SQLiteDatabase {
 beforeEach(() => {
   sqlite = new DatabaseSync(':memory:');
   db = connection(sqlite);
+});
+
+it('recovers a durable draft as one separate note without overwriting the original or leaking another owner', async () => {
+  await migrateDatabase(db);
+  const subjectId = await saveSubject(db, ownerId, { name: 'Rascunhos', colorId: 'blue', kind: 'academic' });
+  const id = await saveSubjectNote(db, ownerId, { subjectId, title: 'Original', content: 'Salvo' });
+  const key = noteDraftKey(ownerId, subjectId, id);
+  const value = JSON.stringify({ title: 'Edição', document: textNoteDocument('Texto ainda não salvo', () => 'p') });
+  await writeNoteDraft(db, key, value);
+  expect(await readNoteDraft(db, noteDraftKey('outra-conta', subjectId, id))).toBeNull();
+  const draft = (await readNoteDraft(db, key))!;
+  const recoveredId = await saveSubjectNote(db, ownerId, { subjectId, title: 'Edição (rascunho recuperado)', document: draft.document, recovery: { key, value, copy: true } });
+  expect((await getSubjectNote(db, ownerId, id))!.content).toBe('Salvo');
+  expect((await getSubjectNote(db, ownerId, recoveredId))!.content).toBe('Texto ainda não salvo');
+  expect(await readNoteDraft(db, key)).toBeNull();
+  await expect(saveSubjectNote(db, ownerId, { subjectId, title: 'Repetida', document: draft.document, recovery: { key, value, copy: true } })).rejects.toThrow('já foi recuperado');
+});
+
+it('recovers attachment blocks as links to the original note without breaking ownership of files', async () => {
+  await migrateDatabase(db);
+  const subjectId = await saveSubject(db, ownerId, { name: 'Rascunhos', colorId: 'blue', kind: 'academic' });
+  const id = await saveSubjectNote(db, ownerId, { subjectId, title: 'Original', content: 'Texto' });
+  await registerNoteAttachment(db, ownerId, { id: 'file1', noteId: id, name: 'Aula.png', mimeType: 'image/png', size: 3, storageKey: 'file1.png' });
+  const document = readNoteDocument(JSON.stringify({ version: 1, blocks: [{ id: 'image', type: 'imageAttachment', props: { attachmentId: 'file1', name: 'Aula.png', mimeType: 'image/png', size: 3 }, children: [] }] }));
+  const key = noteDraftKey(ownerId, subjectId, id), value = JSON.stringify({ title: 'Recuperada', document });
+  await writeNoteDraft(db, key, value);
+  const recoveredId = await saveSubjectNote(db, ownerId, { subjectId, title: 'Recuperada', document, recovery: { key, value, copy: true } });
+  const recovered = (await getSubjectNote(db, ownerId, recoveredId))!;
+  expect(linkedNoteIds(recovered.document!)).toEqual(new Set([id]));
+  expect(noteAttachmentIds(recovered.document!)).toEqual(new Set());
+  expect((await getNoteAttachment(db, ownerId, 'file1')).noteId).toBe(id);
+});
+
+it('keeps a newer journal snapshot when saving an older snapshot and removes only the committed snapshot', async () => {
+  await migrateDatabase(db);
+  const subjectId = await saveSubject(db, ownerId, { name: 'Rascunhos', colorId: 'blue', kind: 'academic' });
+  const key = noteDraftKey(ownerId, subjectId);
+  const document = textNoteDocument('Novo', () => 'p');
+  const value = JSON.stringify({ title: 'Novo', document });
+  await writeNoteDraft(db, key, value);
+  const id = await saveSubjectNote(db, ownerId, { subjectId, title: 'Antigo', content: 'Antigo', recovery: { key, value: 'anterior' } });
+  expect((await readNoteDraft(db, noteDraftKey(ownerId, subjectId, id)))!.value).toBe(value);
+  await saveSubjectNote(db, ownerId, { id, subjectId, title: 'Novo', document, recovery: { key, value } });
+  expect(await readNoteDraft(db, key)).toBeNull();
+});
+
+it('does not consume a draft from another account even when the key is supplied explicitly', async () => {
+  await migrateDatabase(db);
+  const subjectId = await saveSubject(db, ownerId, { name: 'Rascunhos', colorId: 'blue', kind: 'academic' });
+  const key = noteDraftKey('outra-conta', subjectId);
+  const document = textNoteDocument('Privado', () => 'p');
+  const value = JSON.stringify({ title: 'Privado', document });
+  await writeNoteDraft(db, key, value);
+  await expect(saveSubjectNote(db, ownerId, { subjectId, title: 'Cópia', document, recovery: { key, value, copy: true } })).rejects.toThrow('não pertence');
+  expect((await readNoteDraft(db, key))!.value).toBe(value);
 });
 
 it('rolls back the subject and its schedule when a schedule write fails', async () => {
